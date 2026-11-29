@@ -1,0 +1,98 @@
+name: CI
+
+on:
+  pull_request:
+    branches:
+      - dev
+      - master
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    name: Doğrulama (Lint, Typecheck & Build)
+    runs-on: ubuntu-latest
+    env:
+      TURBO_TELEMETRY_DISABLED: "1"
+
+    steps:
+      - name: Kodu indir
+        uses: actions/checkout@v4
+
+      - name: pnpm kur (packageManager sürümü)
+        uses: pnpm/action-setup@v4
+
+      - name: Node.js 22 kur
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Bağımlılıkları yükle
+        run: pnpm install --frozen-lockfile
+
+      # Prisma client tipleri lint/typecheck/build için gerekli (Dockerfile'daki adımın karşılığı)
+      - name: Prisma client üret
+        run: pnpm --filter api exec prisma generate
+
+      - name: Turborepo önbelleğini yükle
+        uses: actions/cache@v4
+        with:
+          path: .turbo
+          key: ${{ runner.os }}-turbo-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-turbo-
+
+      - name: Lint kontrolü
+        run: pnpm lint
+
+      - name: Tip kontrolü
+        run: pnpm check-types
+
+      - name: Uygulamaları ve paketleri derle
+        run: pnpm build
+
+  docker-build:
+    name: Docker Build Doğrulama
+    runs-on: ubuntu-latest
+    needs: validate
+    env:
+      # GitHub runner'ının builder'ı compose'daki `build.network: host` için ek yetki
+      # (entitlement) ister; CI'da build ağı override dosyasıyla `default` yapılır.
+      # Sunucuda host ağı gerekli ve sorunsuz çalıştığı için compose dosyası değişmez.
+      COMPOSE_FILES: -f docker-compose.prod.yml -f docker-compose.ci.yml --env-file .env.docker
+
+    steps:
+      - name: Kodu indir
+        uses: actions/checkout@v4
+
+      - name: Test için geçici .env.docker ve CI build override'ı oluştur
+        run: |
+          cat <<'EOF' > .env.docker
+          POSTGRES_PASSWORD=ci_mock_postgres_password
+          RUSTFS_ACCESS_KEY=ci_mock_rustfs_access
+          RUSTFS_SECRET_KEY=ci_mock_rustfs_secret
+          JWT_SECRET=ci_mock_jwt_secret_value_for_docker_build_validation
+          ADMIN_PASSWORD=ci_mock_admin_password
+          EOF
+          cat <<'EOF' > docker-compose.ci.yml
+          services:
+            api: { build: { network: default } }
+            admin: { build: { network: default } }
+            storefront: { build: { network: default } }
+            nginx: { build: { network: default } }
+          EOF
+
+      - name: Paylaşımlı ağı oluştur ve Compose yapılandırmasını doğrula
+        run: |
+          docker network inspect peyker_shared >/dev/null 2>&1 || docker network create peyker_shared
+          docker compose $COMPOSE_FILES config -q
+
+      - name: Production Docker image'larını derle
+        run: docker compose $COMPOSE_FILES build api admin storefront nginx

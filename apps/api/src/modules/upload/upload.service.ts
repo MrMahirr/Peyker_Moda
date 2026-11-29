@@ -47,15 +47,15 @@ export class UploadService implements OnModuleInit {
         'S3_ENDPOINT',
         'http://localhost:9000',
       ),
-      forcePathStyle: true, // MinIO için gerekli
+      forcePathStyle: true, // RustFS (S3 uyumlu) için gerekli
       credentials: {
         accessKeyId: this.configService.get<string>(
           'S3_ACCESS_KEY',
-          'minioadmin',
+          'rustfsadmin',
         ),
         secretAccessKey: this.configService.get<string>(
           'S3_SECRET_KEY',
-          'minioadmin',
+          'rustfsadmin',
         ),
       },
     });
@@ -134,14 +134,14 @@ export class UploadService implements OnModuleInit {
       }
     } catch (error: any) {
       this.logger.error(
-        `MinIO/S3 başlatma hatası: ${error.message}`,
+        `RustFS/S3 başlatma hatası: ${error.message}`,
         error.stack,
       );
     }
   }
 
   /**
-   * S3 (MinIO) sunucusuna dosya yükler ve DB'ye Media kaydı açar
+   * S3 (RustFS) sunucusuna dosya yükler ve DB'ye Media kaydı açar
    */
   async uploadFile(file: Express.Multer.File, folder: string = 'general') {
     const ext = path.extname(file.originalname);
@@ -161,7 +161,7 @@ export class UploadService implements OnModuleInit {
           Key: key,
           Body: fileStream,
           ContentType: file.mimetype,
-          // Eğer MinIO ACL desteklemiyorsa bu satırı silebilirsiniz, default public bucket yapısı
+          // Eğer RustFS ACL desteklemiyorsa bu satırı silebilirsiniz, default public bucket yapısı
           // ACL: 'public-read',
         }),
       );

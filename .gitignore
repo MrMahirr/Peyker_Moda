@@ -52,3 +52,11 @@ apps/api/logs
 /backups
 *.sql.gz
 /.aiassistant/
+# pnpm kullanılıyor; npm lockfile commit edilmez
+package-lock.json
+
+# Pazarlama görselleri (repo dışı)
+linkedin-assets/
+
+# Deploy geçmişi (sunucu yerel kaydı)
+.deploy-history

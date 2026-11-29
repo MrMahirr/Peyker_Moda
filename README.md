@@ -219,6 +219,8 @@ Tüm servisler `peyker-network` adlı izole bir Docker bridge ağında; dışar�
 
 ### Deploy akışı
 
+> **Otomatik CI/CD:** `dev` (staging) ve `master` (production) branch'lerine yapılan push'lar GitHub Actions üzerinden doğrulanır ve self-hosted runner aracılığıyla sunucuya deploy edilir. Mimari, onay/rollback akışı ve runner yönetimi için bkz. [docs/ci-cd.md](docs/ci-cd.md).
+
 Kod değişikliği → GitHub → sunucu akışı:
 
 ```bash

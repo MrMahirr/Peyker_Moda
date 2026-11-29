@@ -26,13 +26,13 @@ export const PosLayout = () => {
             onClick={() => navigate('/')}
             aria-label="Yönetim Paneli"
             title="Yönetim Paneli"
-            className="h-10 w-10 sm:w-auto sm:px-3 inline-flex items-center justify-center gap-1.5 rounded-xl text-zinc-600 text-[13px] font-bold hover:text-zinc-900 hover:bg-zinc-100 border border-transparent motion-safe:transition-all"
+            className="h-11 w-11 min-h-11 min-w-11 sm:w-auto sm:px-3 inline-flex items-center justify-center gap-1.5 rounded-xl text-zinc-600 text-[13px] font-bold hover:text-zinc-900 hover:bg-zinc-100 border border-transparent motion-safe:transition-all"
           >
             <Store className="h-4 w-4 shrink-0" />
             <span className="hidden sm:inline">Yönetim Paneli</span>
           </button>
 
-          <ThemeToggle />
+          <ThemeToggle className="h-11 w-11 min-h-11 min-w-11" />
 
           <div className="h-5 w-px bg-zinc-200 mx-0.5 sm:mx-1" />
 
@@ -44,7 +44,7 @@ export const PosLayout = () => {
             }}
             aria-label="Çıkış yap"
             title="Çıkış yap"
-            className="h-10 w-10 inline-flex items-center justify-center rounded-xl text-zinc-500 hover:text-red-600 hover:bg-red-50 motion-safe:transition-all"
+            className="h-11 w-11 min-h-11 min-w-11 inline-flex items-center justify-center rounded-xl text-zinc-500 hover:text-red-600 hover:bg-red-50 motion-safe:transition-all"
           >
             <LogOut className="h-4 w-4" />
           </button>

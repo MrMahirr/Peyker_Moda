@@ -1,8 +1,13 @@
-import React, { useEffect, useState } from 'react';
+import React, { useId, useState } from 'react';
 import { Modal } from '@/components/ui/Modal';
 import { Input } from '@/components/ui/Input';
+import { Textarea } from '@/components/ui/Textarea';
 import { Button } from '@/components/ui/Button';
-import { customersService, Customer, CreateCustomerDto } from '../api/customerService';
+import {
+    customersService,
+    type CreateCustomerDto,
+    type Customer,
+} from '../api/customerService';
 import { toast } from 'sonner';
 
 interface CustomerFormModalProps {
@@ -12,42 +17,63 @@ interface CustomerFormModalProps {
     onSuccess: () => void;
 }
 
-export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({ isOpen, onClose, customerToEdit, onSuccess }) => {
-    const [formData, setFormData] = useState<CreateCustomerDto>({
+const buildInitialForm = (customer?: Customer | null): CreateCustomerDto => {
+    if (customer) {
+        return {
+            firstName: customer.firstName,
+            lastName: customer.lastName,
+            email: customer.email || '',
+            phone: customer.phone || '',
+            address: customer.address || '',
+            notes: customer.notes || '',
+        };
+    }
+
+    return {
         firstName: '',
         lastName: '',
         email: '',
         phone: '',
         address: '',
         notes: '',
-    });
+    };
+};
+
+const getErrorMessage = (error: unknown, fallback: string): string => {
+    if (typeof error === 'object' && error !== null && 'response' in error) {
+        const response = (error as { response?: { data?: { message?: string } } }).response;
+        if (response?.data?.message) {
+            return response.data.message;
+        }
+    }
+    return fallback;
+};
+
+export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
+    isOpen,
+    onClose,
+    customerToEdit,
+    onSuccess,
+}) => {
+    const formId = useId();
+    const [formData, setFormData] = useState<CreateCustomerDto>(() =>
+        buildInitialForm(customerToEdit),
+    );
     const [loading, setLoading] = useState(false);
 
-    useEffect(() => {
-        if (customerToEdit) {
-            setFormData({
-                firstName: customerToEdit.firstName,
-                lastName: customerToEdit.lastName,
-                email: customerToEdit.email || '',
-                phone: customerToEdit.phone || '',
-                address: customerToEdit.address || '',
-                notes: customerToEdit.notes || '',
-            });
-        } else {
-            setFormData({
-                firstName: '',
-                lastName: '',
-                email: '',
-                phone: '',
-                address: '',
-                notes: '',
-            });
+    const syncKey = `${isOpen}-${customerToEdit?.id ?? 'new'}`;
+    const [prevSyncKey, setPrevSyncKey] = useState(syncKey);
+
+    if (syncKey !== prevSyncKey) {
+        setPrevSyncKey(syncKey);
+        if (isOpen) {
+            setFormData(buildInitialForm(customerToEdit));
         }
-    }, [customerToEdit, isOpen]);
+    }
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
-        
+
         if (!formData.firstName || !formData.lastName || !formData.phone) {
             toast.error('Lütfen zorunlu alanları doldurun (Ad, Soyad, Telefon)');
             return;
@@ -67,9 +93,9 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({ isOpen, on
             }
             onSuccess();
             onClose();
-        } catch (error: any) {
+        } catch (error: unknown) {
             console.error('Customer save error:', error);
-            toast.error(error.response?.data?.message || 'Müşteri kaydedilirken bir hata oluştu');
+            toast.error(getErrorMessage(error, 'Müşteri kaydedilirken bir hata oluştu'));
         } finally {
             setLoading(false);
         }
@@ -82,9 +108,31 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({ isOpen, on
             title={customerToEdit ? 'Müşteriyi Düzenle' : 'Yeni Müşteri Ekle'}
             description="Müşterinin temel iletişim ve detay bilgilerini giriniz."
             size="md"
+            footer={
+                <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2.5">
+                    <Button
+                        type="button"
+                        variant="secondary"
+                        onClick={onClose}
+                        disabled={loading}
+                        className="w-full sm:w-auto font-semibold"
+                    >
+                        İptal
+                    </Button>
+                    <Button
+                        type="submit"
+                        form={formId}
+                        variant="primary"
+                        loading={loading}
+                        className="w-full sm:w-auto sm:min-w-32 font-semibold"
+                    >
+                        {customerToEdit ? 'Güncelle' : 'Kaydet'}
+                    </Button>
+                </div>
+            }
         >
-            <form onSubmit={handleSubmit} className="space-y-4">
-                <div className="grid grid-cols-2 gap-4">
+            <form id={formId} onSubmit={handleSubmit} className="space-y-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <Input
                         label="Ad"
                         value={formData.firstName}
@@ -98,8 +146,8 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({ isOpen, on
                         required
                     />
                 </div>
-                
-                <div className="grid grid-cols-2 gap-4">
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <Input
                         label="Telefon Numarası"
                         type="tel"
@@ -124,21 +172,13 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({ isOpen, on
                     placeholder="Tam adres bilgisi"
                 />
 
-                <Input
+                <Textarea
                     label="Notlar"
                     value={formData.notes}
                     onChange={(e) => setFormData({ ...formData, notes: e.target.value })}
                     placeholder="Müşteri hakkında özel notlar..."
+                    className="min-h-24"
                 />
-
-                <div className="flex justify-end gap-3 pt-4 border-t border-zinc-100 mt-6">
-                    <Button type="button" variant="secondary" onClick={onClose} disabled={loading}>
-                        İptal
-                    </Button>
-                    <Button type="submit" variant="primary" loading={loading}>
-                        {customerToEdit ? 'Güncelle' : 'Kaydet'}
-                    </Button>
-                </div>
             </form>
         </Modal>
     );

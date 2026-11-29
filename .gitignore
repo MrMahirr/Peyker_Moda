@@ -57,3 +57,6 @@ package-lock.json
 
 # Pazarlama görselleri (repo dışı)
 linkedin-assets/
+
+# Deploy geçmişi (sunucu yerel kaydı)
+.deploy-history

@@ -1,0 +1,149 @@
+name: CD
+
+on:
+  push:
+    branches:
+      - dev
+      - master
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Deploy edilecek ortam (staging -> dev, production -> master)
+        required: true
+        type: choice
+        default: staging
+        options:
+          - staging
+          - production
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    name: CI
+    uses: ./.github/workflows/ci.yml
+
+  # Self-hosted runner güvenlik nedeniyle yalnızca push ve doğrulanmış workflow_dispatch
+  # olaylarında çalışır; pull_request olaylarında asla tetiklenmez.
+  deploy-staging:
+    name: Staging Deploy
+    needs: ci
+    if: >-
+      (github.event_name == 'push' && github.ref == 'refs/heads/dev') ||
+      (github.event_name == 'workflow_dispatch' && inputs.environment == 'staging' && github.ref == 'refs/heads/dev')
+    runs-on:
+      - self-hosted
+      - linux
+      - peyker-server
+    environment:
+      name: staging
+      url: https://staging.peykermoda.com
+    concurrency:
+      group: deploy-staging
+      cancel-in-progress: false
+
+    steps:
+      - name: Hedef commit'ten deploy scriptini çalıştır
+        env:
+          DEPLOY_ENV: staging
+          DEPLOY_DIR: /var/www/peyker-app-staging
+          DEPLOY_BRANCH: dev
+          EXPECTED_REF: refs/heads/dev
+          CURRENT_REF: ${{ github.ref }}
+          DEPLOY_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if [[ "${CURRENT_REF}" != "${EXPECTED_REF}" ]]; then
+            echo "::error::Beklenmeyen branch ref: ${CURRENT_REF} (beklenen: ${EXPECTED_REF})."
+            exit 1
+          fi
+          git -C "${DEPLOY_DIR}" fetch --prune origin "${DEPLOY_BRANCH}"
+          if ! git -C "${DEPLOY_DIR}" merge-base --is-ancestor "${DEPLOY_SHA}" "origin/${DEPLOY_BRANCH}"; then
+            echo "::error::Hedef commit (${DEPLOY_SHA}) origin/${DEPLOY_BRANCH} geçmişinde değil."
+            exit 1
+          fi
+          deploy_script="${RUNNER_TEMP}/deploy-${DEPLOY_ENV}-${DEPLOY_SHA}.sh"
+          trap 'rm -f "${deploy_script}"' EXIT
+          git -C "${DEPLOY_DIR}" show "${DEPLOY_SHA}:scripts/deploy.sh" > "${deploy_script}"
+          bash "${deploy_script}" "${DEPLOY_ENV}" "${DEPLOY_SHA}"
+
+      - name: Deploy özetini yaz
+        if: always()
+        env:
+          DEPLOY_ENV: staging
+          DEPLOY_URL: https://staging.peykermoda.com
+          DEPLOY_SHA: ${{ github.sha }}
+          DEPLOY_STATUS: ${{ job.status }}
+        run: |
+          {
+            echo "### Deploy Özeti"
+            echo ""
+            echo "| Alan | Değer |"
+            echo "| --- | --- |"
+            echo "| Ortam | \`${DEPLOY_ENV}\` |"
+            echo "| Commit SHA | \`${DEPLOY_SHA}\` |"
+            echo "| URL | ${DEPLOY_URL} |"
+            echo "| Durum | \`${DEPLOY_STATUS}\` |"
+          } >> "${GITHUB_STEP_SUMMARY}"
+
+  deploy-production:
+    name: Production Deploy
+    needs: ci
+    if: >-
+      (github.event_name == 'push' && github.ref == 'refs/heads/master') ||
+      (github.event_name == 'workflow_dispatch' && inputs.environment == 'production' && github.ref == 'refs/heads/master')
+    runs-on:
+      - self-hosted
+      - linux
+      - peyker-server
+    environment:
+      name: production
+      url: https://peykermoda.com
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+
+    steps:
+      - name: Hedef commit'ten deploy scriptini çalıştır
+        env:
+          DEPLOY_ENV: production
+          DEPLOY_DIR: /var/www/peyker-app
+          DEPLOY_BRANCH: master
+          EXPECTED_REF: refs/heads/master
+          CURRENT_REF: ${{ github.ref }}
+          DEPLOY_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if [[ "${CURRENT_REF}" != "${EXPECTED_REF}" ]]; then
+            echo "::error::Beklenmeyen branch ref: ${CURRENT_REF} (beklenen: ${EXPECTED_REF})."
+            exit 1
+          fi
+          git -C "${DEPLOY_DIR}" fetch --prune origin "${DEPLOY_BRANCH}"
+          if ! git -C "${DEPLOY_DIR}" merge-base --is-ancestor "${DEPLOY_SHA}" "origin/${DEPLOY_BRANCH}"; then
+            echo "::error::Hedef commit (${DEPLOY_SHA}) origin/${DEPLOY_BRANCH} geçmişinde değil."
+            exit 1
+          fi
+          deploy_script="${RUNNER_TEMP}/deploy-${DEPLOY_ENV}-${DEPLOY_SHA}.sh"
+          trap 'rm -f "${deploy_script}"' EXIT
+          git -C "${DEPLOY_DIR}" show "${DEPLOY_SHA}:scripts/deploy.sh" > "${deploy_script}"
+          bash "${deploy_script}" "${DEPLOY_ENV}" "${DEPLOY_SHA}"
+
+      - name: Deploy özetini yaz
+        if: always()
+        env:
+          DEPLOY_ENV: production
+          DEPLOY_URL: https://peykermoda.com
+          DEPLOY_SHA: ${{ github.sha }}
+          DEPLOY_STATUS: ${{ job.status }}
+        run: |
+          {
+            echo "### Deploy Özeti"
+            echo ""
+            echo "| Alan | Değer |"
+            echo "| --- | --- |"
+            echo "| Ortam | \`${DEPLOY_ENV}\` |"
+            echo "| Commit SHA | \`${DEPLOY_SHA}\` |"
+            echo "| URL | ${DEPLOY_URL} |"
+            echo "| Durum | \`${DEPLOY_STATUS}\` |"
+          } >> "${GITHUB_STEP_SUMMARY}"

@@ -75,8 +75,8 @@ jobs:
           echo "POSTGRES_USER=peyker_user" > .env.docker
           echo "POSTGRES_PASSWORD=mock_secure_password" >> .env.docker
           echo "POSTGRES_DB=peyker_db" >> .env.docker
-          echo "MINIO_ROOT_USER=minioadmin" >> .env.docker
-          echo "MINIO_ROOT_PASSWORD=minioadmin" >> .env.docker
+          echo "RUSTFS_ACCESS_KEY=rustfsadmin" >> .env.docker
+          echo "RUSTFS_SECRET_KEY=rustfsadmin" >> .env.docker
           echo "JWT_SECRET=mock_jwt_secret" >> .env.docker
           echo "ADMIN_PASSWORD=mock_admin_password" >> .env.docker
 

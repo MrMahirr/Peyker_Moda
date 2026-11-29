@@ -9,7 +9,7 @@
 # Kullanım:
 #   docker compose -p peyker_staging \
 #     -f docker-compose.prod.yml -f docker-compose.staging.yml \
-#     --env-file .env.staging up -d postgres redis minio api admin storefront
+#     --env-file .env.staging up -d postgres redis rustfs api admin storefront
 #
 # nginx servisi kasıtlı olarak başlatılmaz — production'daki sertleştirilmiş
 # nginx, staging.peykermoda.com / admin-staging.peykermoda.com isteklerini,
@@ -24,9 +24,9 @@ services:
   redis:
     container_name: peyker_staging_redis
 
-  minio:
-    container_name: peyker_staging_minio
-    # Host'a yayınlanan portlar sadece geliştiricinin SSH tüneliyle MinIO
+  rustfs:
+    container_name: peyker_staging_rustfs
+    # Host'a yayınlanan portlar sadece geliştiricinin SSH tüneliyle RustFS
     # konsoluna bakabilmesi için (127.0.0.1 = sadece sunucudan erişilir).
     # Base dosya zaten ports tanımlıyor; Compose liste alanlarını
     # değiştirmek yerine birleştirdiği için burada sıfırlamak gerekiyor.

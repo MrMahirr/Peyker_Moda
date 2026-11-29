@@ -4,6 +4,7 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
+import { PasswordInput } from '@/components/ui/PasswordInput';
 import { useAuth } from '@/context/AuthContext';
 import { useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
@@ -56,9 +57,8 @@ export const LoginForm = () => {
                 />
                 
                 <div className="space-y-1">
-                    <Input
+                    <PasswordInput
                         label="Şifre"
-                        type="password"
                         placeholder="••••••"
                         error={errors.password?.message}
                         {...register('password')}

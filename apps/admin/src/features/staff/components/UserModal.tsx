@@ -4,6 +4,7 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { Modal } from '@/components/ui/Modal';
 import { Input } from '@/components/ui/Input';
+import { PasswordInput } from '@/components/ui/PasswordInput';
 import { Select } from '@/components/ui/Select';
 import { Button } from '@/components/ui/Button';
 import { staffService, User } from '../services/staff.service';
@@ -125,9 +126,8 @@ export const UserModal = ({ isOpen, onClose, user, onSuccess }: UserModalProps) 
                     {...register('email')}
                 />
 
-                <Input
+                <PasswordInput
                     label={isEdit ? "Şifre (Değiştirmek istemiyorsanız boş bırakın)" : "Şifre"}
-                    type="password"
                     placeholder="******"
                     error={errors.password?.message}
                     {...register('password')}

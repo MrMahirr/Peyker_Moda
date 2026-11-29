@@ -3,7 +3,7 @@ import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import * as z from 'zod';
 import { Button } from '@/components/ui/Button';
-import { Input } from '@/components/ui/Input';
+import { PasswordInput } from '@/components/ui/PasswordInput';
 import { Lock, RefreshCcw, Loader2 } from 'lucide-react';
 import { settingsService } from '../services/settings.service';
 import { toast } from 'sonner';
@@ -54,9 +54,8 @@ export const PasswordChangeForm: React.FC = () => {
       </div>
 
       <form onSubmit={handleSubmit(onSubmit)} className="space-y-5">
-        <Input
+        <PasswordInput
           label="Mevcut Şifre"
-          type="password"
           placeholder="••••••••"
           error={errors.currentPassword?.message}
           {...register('currentPassword')}
@@ -64,17 +63,15 @@ export const PasswordChangeForm: React.FC = () => {
         
         <div className="h-px bg-zinc-50 my-2" />
 
-        <Input
+        <PasswordInput
           label="Yeni Şifre"
-          type="password"
           placeholder="••••••••"
           error={errors.newPassword?.message}
           {...register('newPassword')}
         />
         
-        <Input
+        <PasswordInput
           label="Yeni Şifre (Tekrar)"
-          type="password"
           placeholder="••••••••"
           error={errors.confirmPassword?.message}
           {...register('confirmPassword')}

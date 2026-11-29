@@ -6,6 +6,8 @@ import { Input } from '@/components/ui/Input';
 import { Plus, Trash, X } from 'lucide-react';
 import { Controller } from 'react-hook-form';
 import { StockAdjuster } from './StockAdjuster';
+import { buildVariantName, variantKey } from '../../utils/variant';
+import type { VariantFormData } from '../../schemas/product.schema';
 
 interface VariantMatrixProps {
     form: UseFormReturn<any>;
@@ -29,10 +31,10 @@ export const VariantMatrix = ({ form }: VariantMatrixProps) => {
     // Initial load from existing variants (if edit mode)
     useEffect(() => {
         if (isInitialized) return;
-        const existingVariants = getValues('variants') || [];
+        const existingVariants: VariantFormData[] = getValues('variants') || [];
         if (existingVariants.length > 0) {
             const groups: Record<string, string[]> = {};
-            existingVariants.forEach((v: any) => {
+            existingVariants.forEach((v: VariantFormData) => {
                 const c = v.color || '';
                 if (!groups[c]) groups[c] = [];
                 if (v.size && !groups[c].includes(v.size)) {
@@ -54,7 +56,7 @@ export const VariantMatrix = ({ form }: VariantMatrixProps) => {
     useEffect(() => {
         if (!isInitialized) return;
 
-        const newVariants: any[] = [];
+        const newVariants: VariantFormData[] = [];
 
         if (colorGroups.length === 0) {
             setValue('variants', []);
@@ -69,7 +71,7 @@ export const VariantMatrix = ({ form }: VariantMatrixProps) => {
                 // Just a color without sizes
                 if (group.color.trim()) {
                     newVariants.push({
-                        name: colorName,
+                        name: buildVariantName(group.color),
                         sku: `${baseSku || 'SKU'}-${colorCode}`,
                         price: Number(basePrice) || 0,
                         stock: 0,
@@ -80,7 +82,7 @@ export const VariantMatrix = ({ form }: VariantMatrixProps) => {
             } else {
                 // Color + Sizes
                 group.sizes.forEach(size => {
-                    const name = group.color.trim() ? `${colorName} / ${size}` : size;
+                    const name = buildVariantName(group.color, size);
                     const suffix = group.color.trim() ? `${colorCode}-${size.toUpperCase()}` : size.toUpperCase();
                     newVariants.push({
                         name,
@@ -94,9 +96,14 @@ export const VariantMatrix = ({ form }: VariantMatrixProps) => {
             }
         });
 
-        const currentVariants = getValues('variants') || [];
-        const mergedVariants = newVariants.map((nv: any) => {
-            const existing = currentVariants.find((cv: any) => cv.name === nv.name);
+        const currentVariants: VariantFormData[] = getValues('variants') || [];
+        const existingMap = new Map<string, VariantFormData>();
+        currentVariants.forEach((cv: VariantFormData) => {
+            existingMap.set(variantKey(cv.color, cv.size), cv);
+        });
+
+        const mergedVariants: VariantFormData[] = newVariants.map((nv: VariantFormData) => {
+            const existing = existingMap.get(variantKey(nv.color, nv.size));
             if (existing) {
                 return { ...nv, price: existing.price, stock: existing.stock, sku: existing.sku || nv.sku };
             }
@@ -259,7 +266,7 @@ export const VariantMatrix = ({ form }: VariantMatrixProps) => {
                             </thead>
                             <tbody className="divide-y divide-zinc-100">
                                 { }
-                                {getValues('variants').map((_: any, index: number) => (
+                                {(getValues('variants') || []).map((_: VariantFormData, index: number) => (
                                     <tr key={index} className="hover:bg-zinc-50/50 transition-colors">
                                         <td className="p-3 font-medium text-zinc-900">
                                             {watch(`variants.${index}.name`)}

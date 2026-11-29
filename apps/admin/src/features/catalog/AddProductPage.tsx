@@ -1,10 +1,15 @@
 import { useState, useEffect } from 'react';
 import { useForm, SubmitHandler } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { z } from 'zod';
 import { Button } from '@/components/ui/Button';
 import { BasicInfo } from './components/ProductForm/BasicInfo';
 import { VariantMatrix } from './components/ProductForm/VariantMatrix';
+import { buildVariantName } from './utils/variant';
+import {
+    productSchema,
+    type ProductFormData,
+    type ProductFormInput,
+} from './schemas/product.schema';
 import { ChevronLeft, Save, Loader2, Check } from 'lucide-react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { cn } from '@/lib/utils';
@@ -12,34 +17,6 @@ import { ImageUpload } from '@/components/shared/ImageUpload';
 import { productsService } from './services/products.service';
 import { PageHeader } from '@/components/shared/PageHeader';
 import { toast } from 'sonner';
-
-const productSchema = z.object({
-    name: z.string().min(3, 'Ürün adı en az 3 karakter olmalıdır'),
-    description: z.string().optional(),
-    category: z.string().min(1, 'Kategori seçilmelidir'),
-    sku: z.string().min(3, 'SKU en az 3 karakter olmalıdır'),
-    price: z.coerce.number().min(0.01, 'Fiyat 0 dan büyük olmalıdır'),
-    costPrice: z.coerce.number().min(0, 'Maliyet 0 veya büyük olmalıdır').optional(),
-    manageStock: z.boolean().default(true),
-    hasVariants: z.boolean().default(false),
-    stock: z.coerce.number().min(0).optional(),
-    options: z.array(z.object({
-        name: z.string(),
-        values: z.array(z.string())
-    })).optional(),
-    variants: z.array(z.object({
-        name: z.string(),
-        sku: z.string(),
-        price: z.coerce.number(),
-        stock: z.coerce.number(),
-        color: z.string().optional(),
-        size: z.string().optional()
-    })).optional(),
-    images: z.array(z.any()).optional(),
-});
-
-type ProductFormData = z.infer<typeof productSchema>;
-type ProductFormInput = z.input<typeof productSchema>;
 
 const STEPS = [
     { id: 1, title: 'Temel Bilgiler' },
@@ -99,7 +76,7 @@ export const AddProductPage = ({ onClose, onSuccess, isModal }: AddProductPagePr
                     hasVariants: (product.variants?.length || 0) > 1,
                     images: product.images || [],
                     variants: product.variants?.map(v => ({
-                        name: v.sku,
+                        name: buildVariantName(v.color, v.size, v.sku),
                         sku: v.sku,
                         price: v.price || product.basePrice,
                         stock: v.stock,
@@ -145,7 +122,7 @@ export const AddProductPage = ({ onClose, onSuccess, isModal }: AddProductPagePr
             };
 
             if (data.hasVariants && data.variants && data.variants.length > 0) {
-                productData.variants = data.variants.map((v: any) => ({
+                productData.variants = data.variants.map((v) => ({
                     sku: v.sku,
                     price: v.price,
                     stock: Number.isFinite(v.stock) ? Math.max(0, Math.round(v.stock)) : 0,

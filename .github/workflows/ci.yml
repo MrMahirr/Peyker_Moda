@@ -37,6 +37,10 @@ jobs:
       - name: Bağımlılıkları yükle
         run: pnpm install --frozen-lockfile
 
+      # Prisma client tipleri lint/typecheck/build için gerekli (Dockerfile'daki adımın karşılığı)
+      - name: Prisma client üret
+        run: pnpm --filter api exec prisma generate
+
       - name: Turborepo önbelleğini yükle
         uses: actions/cache@v4
         with:

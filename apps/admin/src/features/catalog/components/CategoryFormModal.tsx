@@ -66,6 +66,7 @@ export const CategoryFormModal = ({
       <Select
         label="Üst Kategori"
         placeholder="(Ana Kategori)"
+        placeholderSelectable
         options={parentOptions}
         value={values.parentId}
         onChange={(e) => onChange({ ...values, parentId: e.target.value })}

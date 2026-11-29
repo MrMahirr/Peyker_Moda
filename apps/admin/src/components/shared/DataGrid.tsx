@@ -87,7 +87,7 @@ export function DataGrid<TData, TValue>({
                                 data-state={row.getIsSelected() && 'selected'}
                                 onClick={() => onRowClick?.(row.original)}
                                 className={cn(
-                                    'bg-surface rounded-xl border border-zinc-200/80 p-4 shadow-sm transition-colors',
+                                    'bg-surface rounded-xl border border-zinc-200/80 p-4 shadow-sm motion-safe:transition-colors',
                                     onRowClick && 'cursor-pointer hover:border-zinc-300 active:bg-zinc-50',
                                 )}
                             >
@@ -170,7 +170,7 @@ export function DataGrid<TData, TValue>({
                                         key={row.id}
                                         data-state={row.getIsSelected() && 'selected'}
                                         className={cn(
-                                            'group border-b border-zinc-100 transition-colors hover:bg-zinc-50/50 data-[state=selected]:bg-zinc-50',
+                                            'group border-b border-zinc-100 motion-safe:transition-colors hover:bg-zinc-50/50 data-[state=selected]:bg-zinc-50',
                                             onRowClick && 'cursor-pointer',
                                         )}
                                         onClick={() => onRowClick?.(row.original)}
@@ -210,13 +210,15 @@ export function DataGrid<TData, TValue>({
                         : `Toplam ${totalFiltered} kayıt`}
                 </div>
                 <div className="flex items-center justify-between sm:justify-end gap-3">
-                    <span className="text-xs font-medium text-zinc-500">
-                        Sayfa {currentPage} / {pageCount}
+                    <span className="text-xs font-medium text-zinc-500 tabular-nums">
+                        <span className="sr-only sm:not-sr-only">Sayfa </span>
+                        {currentPage} / {pageCount}
                     </span>
                     <div className="flex items-center gap-2">
                         <Button
                             variant="secondary"
                             size="sm"
+                            className="min-h-11 min-w-11 sm:min-h-9 sm:min-w-9 px-0 sm:px-3"
                             onClick={() => table.previousPage()}
                             disabled={!table.getCanPreviousPage()}
                             aria-label="Önceki sayfa"
@@ -226,6 +228,7 @@ export function DataGrid<TData, TValue>({
                         <Button
                             variant="secondary"
                             size="sm"
+                            className="min-h-11 min-w-11 sm:min-h-9 sm:min-w-9 px-0 sm:px-3"
                             onClick={() => table.nextPage()}
                             disabled={!table.getCanNextPage()}
                             aria-label="Sonraki sayfa"

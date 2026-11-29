@@ -3,7 +3,7 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
-import { cn } from '@/lib/utils';
+import { TabStrip, type TabStripItem } from '@/components/ui/TabStrip';
 import { formatCurrency } from '@/utils/formatters';
 import {
     AlertCircle,
@@ -141,9 +141,9 @@ export const CustomerDetail = () => {
     }
 
     const formattedCreatedAt = formatDate(customer.createdAt);
-    const tabs: { key: DetailTab; label: string; icon: typeof User }[] = [
-        { key: 'overview', label: 'Genel Bilgiler', icon: User },
-        { key: 'orders', label: `Satış Geçmişi (${customer.orderCount || 0})`, icon: ShoppingBag },
+    const tabs: TabStripItem<DetailTab>[] = [
+        { id: 'overview', label: 'Genel Bilgiler', icon: User },
+        { id: 'orders', label: `Satış Geçmişi (${customer.orderCount || 0})`, icon: ShoppingBag },
     ];
 
     return (
@@ -209,34 +209,12 @@ export const CustomerDetail = () => {
                 </div>
             </div>
 
-            <div
-                role="tablist"
-                aria-label="Müşteri detay sekmeleri"
-                className="flex items-center gap-1 overflow-x-auto snap-x snap-mandatory [scrollbar-width:none] [&::-webkit-scrollbar]:hidden rounded-xl border border-zinc-200/80 bg-zinc-100/70 p-1"
-            >
-                {tabs.map((tab) => {
-                    const Icon = tab.icon;
-                    const isActive = activeTab === tab.key;
-                    return (
-                        <button
-                            key={tab.key}
-                            role="tab"
-                            type="button"
-                            aria-selected={isActive}
-                            onClick={() => setActiveTab(tab.key)}
-                            className={cn(
-                                'snap-start min-h-11 inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg text-sm font-semibold whitespace-nowrap shrink-0 motion-safe:transition-colors motion-safe:duration-150',
-                                isActive
-                                    ? 'bg-white text-zinc-900 shadow-sm border border-zinc-200/70'
-                                    : 'text-zinc-500 hover:text-zinc-800 hover:bg-zinc-50 border border-transparent',
-                            )}
-                        >
-                            <Icon className="h-4 w-4 shrink-0" />
-                            <span>{tab.label}</span>
-                        </button>
-                    );
-                })}
-            </div>
+            <TabStrip
+                tabs={tabs}
+                value={activeTab}
+                onChange={setActiveTab}
+                ariaLabel="Müşteri detay sekmeleri"
+            />
 
             {activeTab === 'overview' ? (
                 <CustomerOverviewTab

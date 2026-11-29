@@ -113,7 +113,7 @@ export const Modal = ({
                 type="button"
                 onClick={onClose}
                 aria-label="Kapat"
-                className="h-10 w-10 -mr-2 -mt-1 shrink-0 inline-flex items-center justify-center rounded-lg text-zinc-400 hover:text-zinc-600 hover:bg-zinc-100 transition-colors"
+                className="size-11 sm:size-10 -mr-2 -mt-1 shrink-0 inline-flex items-center justify-center rounded-lg text-zinc-400 hover:text-zinc-600 hover:bg-zinc-100 motion-safe:transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 focus-visible:ring-offset-2"
               >
                 <X className="h-5 w-5" />
               </button>
@@ -126,7 +126,7 @@ export const Modal = ({
             type="button"
             onClick={onClose}
             aria-label="Kapat"
-            className="absolute right-3 top-3 z-20 h-10 w-10 inline-flex items-center justify-center rounded-lg text-zinc-400 hover:text-zinc-600 hover:bg-zinc-100 transition-colors"
+            className="absolute right-3 top-3 z-20 size-11 sm:size-10 inline-flex items-center justify-center rounded-lg text-zinc-400 hover:text-zinc-600 hover:bg-zinc-100 motion-safe:transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 focus-visible:ring-offset-2"
           >
             <X className="h-5 w-5" />
           </button>

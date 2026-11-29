@@ -19,19 +19,19 @@ import { toast } from 'sonner';
 import { transactionsService } from './services/transactions.service';
 import { PageHeader } from '@/components/shared/PageHeader';
 import { Button } from '@/components/ui/Button';
+import { TabStrip, type TabStripItem } from '@/components/ui/TabStrip';
 import { formatCurrency } from '@/utils/formatters';
-import { cn } from '@/lib/utils';
 
 type AccountingTab = 'transactions' | 'invoices' | 'reports';
 type ReportSubTab = 'z-report' | 'vat' | 'period';
 
-const MAIN_TABS: { id: AccountingTab; label: string; icon: typeof Wallet }[] = [
+const MAIN_TABS: TabStripItem<AccountingTab>[] = [
     { id: 'transactions', label: 'Kasa Hareketleri', icon: Wallet },
     { id: 'invoices', label: 'Faturalar', icon: FileText },
     { id: 'reports', label: 'Raporlar', icon: PieChart },
 ];
 
-const REPORT_TABS: { id: ReportSubTab; label: string }[] = [
+const REPORT_TABS: TabStripItem<ReportSubTab>[] = [
     { id: 'z-report', label: 'Satış Raporları (Z-Raporu)' },
     { id: 'vat', label: 'KDV Raporu' },
     { id: 'period', label: 'Dönem Sonu Kapanış' },
@@ -89,38 +89,13 @@ export const AccountingPage = () => {
                     subtitle="Gelir/gider takibi, faturalar ve finansal raporlar."
                 />
 
-                {/* Responsive yatay kaydırılabilir sekme şeridi */}
-                <div className="w-full lg:w-auto max-w-full overflow-x-auto snap-x snap-mandatory [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-                    <div
-                        role="tablist"
-                        aria-label="Ön muhasebe sekmeleri"
-                        className="inline-flex min-w-max bg-zinc-100/80 p-1 rounded-xl border border-zinc-200/70 gap-1"
-                    >
-                        {MAIN_TABS.map((tab) => {
-                            const Icon = tab.icon;
-                            const isActive = activeTab === tab.id;
-                            return (
-                                <button
-                                    key={tab.id}
-                                    type="button"
-                                    role="tab"
-                                    aria-selected={isActive}
-                                    onClick={() => setActiveTab(tab.id)}
-                                    className={cn(
-                                        'inline-flex items-center justify-center gap-2 min-h-11 sm:min-h-10 px-3.5 sm:px-4 rounded-lg text-sm font-semibold whitespace-nowrap shrink-0 snap-start',
-                                        'motion-safe:transition-all motion-safe:duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40',
-                                        isActive
-                                            ? 'bg-white text-zinc-900 shadow-sm border border-zinc-200/70'
-                                            : 'text-zinc-600 hover:text-zinc-900 hover:bg-white/60 border border-transparent',
-                                    )}
-                                >
-                                    <Icon className="w-4 h-4 shrink-0" />
-                                    <span>{tab.label}</span>
-                                </button>
-                            );
-                        })}
-                    </div>
-                </div>
+                <TabStrip
+                    tabs={MAIN_TABS}
+                    value={activeTab}
+                    onChange={setActiveTab}
+                    ariaLabel="Ön muhasebe sekmeleri"
+                    className="w-full lg:w-fit"
+                />
             </div>
 
             {hasError && (
@@ -257,34 +232,13 @@ const ReportsContainer = () => {
 
     return (
         <div className="flex flex-col w-full h-full min-w-0">
-            <div className="border-b border-zinc-200/80 bg-zinc-50/70 px-3 py-2 sm:px-4 overflow-x-auto snap-x snap-mandatory [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-                <div
-                    role="tablist"
-                    aria-label="Finansal rapor türleri"
-                    className="inline-flex min-w-max gap-1.5"
-                >
-                    {REPORT_TABS.map((tab) => {
-                        const isActive = activeReport === tab.id;
-                        return (
-                            <button
-                                key={tab.id}
-                                type="button"
-                                role="tab"
-                                aria-selected={isActive}
-                                onClick={() => setActiveReport(tab.id)}
-                                className={cn(
-                                    'min-h-11 sm:min-h-10 px-3.5 sm:px-4 text-sm font-semibold rounded-lg whitespace-nowrap shrink-0 snap-start',
-                                    'motion-safe:transition-all motion-safe:duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40',
-                                    isActive
-                                        ? 'bg-white text-zinc-900 shadow-sm border border-zinc-200/80'
-                                        : 'text-zinc-600 hover:text-zinc-900 hover:bg-zinc-100 border border-transparent',
-                                )}
-                            >
-                                {tab.label}
-                            </button>
-                        );
-                    })}
-                </div>
+            <div className="border-b border-zinc-200/80 bg-zinc-50/70 px-3 py-2.5 sm:px-4">
+                <TabStrip
+                    tabs={REPORT_TABS}
+                    value={activeReport}
+                    onChange={setActiveReport}
+                    ariaLabel="Finansal rapor türleri"
+                />
             </div>
             <div className="flex-1 min-w-0">
                 {activeReport === 'z-report' && <ZReport />}

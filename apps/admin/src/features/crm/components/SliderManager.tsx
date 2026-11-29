@@ -21,6 +21,7 @@ export function SliderManager() {
         title: '',
         subtitle: '',
         imageUrl: '',
+        linkUrl: '',
         ctaText: '',
         ctaLink: '',
         position: 1,
@@ -30,13 +31,23 @@ export function SliderManager() {
     const handleOpenModal = (banner?: Banner) => {
         if (banner) {
             setEditingBanner(banner);
-            setFormData(banner);
+            setFormData({
+                title: banner.title || '',
+                subtitle: banner.subtitle || '',
+                imageUrl: banner.imageUrl || '',
+                linkUrl: banner.linkUrl || '',
+                ctaText: banner.ctaText || '',
+                ctaLink: banner.ctaLink || '',
+                position: typeof banner.position === 'number' ? banner.position : Number(banner.position) || 1,
+                isActive: banner.isActive ?? true,
+            });
         } else {
             setEditingBanner(null);
             setFormData({
                 title: '',
                 subtitle: '',
                 imageUrl: '',
+                linkUrl: '',
                 ctaText: '',
                 ctaLink: '',
                 position: banners.length + 1,
@@ -270,10 +281,14 @@ export function SliderManager() {
                             label="Sıra No"
                             type="number"
                             min="1"
-                            value={formData.position || 1}
-                            onChange={(e) =>
-                                setFormData({ ...formData, position: Number(e.target.value) })
-                            }
+                            value={formData.position ?? 1}
+                            onChange={(e) => {
+                                const parsed = parseInt(e.target.value, 10);
+                                setFormData({
+                                    ...formData,
+                                    position: Number.isNaN(parsed) ? 1 : Math.max(1, parsed),
+                                });
+                            }}
                         />
                         <label
                             htmlFor={activeCheckboxId}

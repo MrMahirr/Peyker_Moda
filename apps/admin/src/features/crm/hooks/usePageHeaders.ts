@@ -2,8 +2,28 @@ import { useState, useEffect, useCallback } from 'react';
 import type { PageHeader, PageSlug } from '../types/content.types';
 import { pageHeaderService } from '../services/contentService';
 import { toast } from 'sonner';
+import { isAxiosError } from 'axios';
 
 const getErrorMessage = (err: unknown, fallback: string): string => {
+    if (isAxiosError(err)) {
+        const responseData = err.response?.data;
+        if (
+            responseData &&
+            typeof responseData === 'object' &&
+            'message' in responseData
+        ) {
+            const apiMessage = (responseData as { message: unknown }).message;
+            if (Array.isArray(apiMessage)) {
+                const combined = apiMessage.map(String).join(', ');
+                if (combined.trim().length > 0) {
+                    return combined;
+                }
+            } else if (typeof apiMessage === 'string' && apiMessage.trim().length > 0) {
+                return apiMessage;
+            }
+        }
+        return fallback;
+    }
     if (err instanceof Error && err.message) {
         return err.message;
     }
@@ -22,8 +42,9 @@ export function usePageHeaders() {
             const data = await pageHeaderService.getAll();
             setHeaders(data);
         } catch (err: unknown) {
+            const message = getErrorMessage(err, 'Sayfa başlıkları yüklenemedi');
             setError(getErrorMessage(err, 'Sayfa başlıkları yüklenirken bir hata oluştu'));
-            toast.error('Sayfa başlıkları yüklenemedi');
+            toast.error(message);
         } finally {
             setLoading(false);
         }
@@ -44,7 +65,7 @@ export function usePageHeaders() {
             toast.success('Sayfa başlığı başarıyla güncellendi');
             return updatedHeader;
         } catch (err: unknown) {
-            toast.error('Sayfa başlığı güncellenemedi');
+            toast.error(getErrorMessage(err, 'Sayfa başlığı güncellenemedi'));
             throw err;
         }
     };
@@ -61,8 +82,9 @@ export function usePageHeaders() {
                 }
             } catch (err: unknown) {
                 if (!cancelled) {
+                    const message = getErrorMessage(err, 'Sayfa başlıkları yüklenemedi');
                     setError(getErrorMessage(err, 'Sayfa başlıkları yüklenirken bir hata oluştu'));
-                    toast.error('Sayfa başlıkları yüklenemedi');
+                    toast.error(message);
                 }
             } finally {
                 if (!cancelled) {

@@ -39,12 +39,22 @@ export function PageHeaderManager() {
         if (forms[slug]) return forms[slug];
 
         const existing = headers.find((h) => h.pageSlug === slug);
-        if (existing) return existing;
+        if (existing) {
+            return {
+                title: existing.title || '',
+                subtitle: existing.subtitle || '',
+                imageUrl: existing.imageUrl || '',
+                iconName: existing.iconName || '',
+                isActive: existing.isActive ?? true,
+                pageSlug: slug,
+            };
+        }
 
         return {
             title: '',
             subtitle: '',
             imageUrl: '',
+            iconName: '',
             isActive: true,
             pageSlug: slug,
         };

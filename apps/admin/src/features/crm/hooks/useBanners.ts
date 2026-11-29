@@ -2,8 +2,28 @@ import { useState, useEffect, useCallback } from 'react';
 import type { Banner } from '../types/content.types';
 import { bannerService } from '../services/contentService';
 import { toast } from 'sonner';
+import { isAxiosError } from 'axios';
 
 const getErrorMessage = (err: unknown, fallback: string): string => {
+    if (isAxiosError(err)) {
+        const responseData = err.response?.data;
+        if (
+            responseData &&
+            typeof responseData === 'object' &&
+            'message' in responseData
+        ) {
+            const apiMessage = (responseData as { message: unknown }).message;
+            if (Array.isArray(apiMessage)) {
+                const combined = apiMessage.map(String).join(', ');
+                if (combined.trim().length > 0) {
+                    return combined;
+                }
+            } else if (typeof apiMessage === 'string' && apiMessage.trim().length > 0) {
+                return apiMessage;
+            }
+        }
+        return fallback;
+    }
     if (err instanceof Error && err.message) {
         return err.message;
     }
@@ -22,8 +42,9 @@ export function useBanners() {
             const data = await bannerService.getAll();
             setBanners(data);
         } catch (err: unknown) {
+            const message = getErrorMessage(err, 'Bannerlar yüklenemedi');
             setError(getErrorMessage(err, 'Bannerlar yüklenirken bir hata oluştu'));
-            toast.error('Bannerlar yüklenemedi');
+            toast.error(message);
         } finally {
             setLoading(false);
         }
@@ -36,7 +57,7 @@ export function useBanners() {
             toast.success('Banner başarıyla oluşturuldu');
             return newBanner;
         } catch (err: unknown) {
-            toast.error('Banner oluşturulamadı');
+            toast.error(getErrorMessage(err, 'Banner oluşturulamadı'));
             throw err;
         }
     };
@@ -48,7 +69,7 @@ export function useBanners() {
             toast.success('Banner başarıyla güncellendi');
             return updatedBanner;
         } catch (err: unknown) {
-            toast.error('Banner güncellenemedi');
+            toast.error(getErrorMessage(err, 'Banner güncellenemedi'));
             throw err;
         }
     };
@@ -59,7 +80,7 @@ export function useBanners() {
             setBanners((prev) => prev.filter((b) => b.id !== id));
             toast.success('Banner başarıyla silindi');
         } catch (err: unknown) {
-            toast.error('Banner silinemedi');
+            toast.error(getErrorMessage(err, 'Banner silinemedi'));
             throw err;
         }
     };
@@ -76,8 +97,9 @@ export function useBanners() {
                 }
             } catch (err: unknown) {
                 if (!cancelled) {
+                    const message = getErrorMessage(err, 'Bannerlar yüklenemedi');
                     setError(getErrorMessage(err, 'Bannerlar yüklenirken bir hata oluştu'));
-                    toast.error('Bannerlar yüklenemedi');
+                    toast.error(message);
                 }
             } finally {
                 if (!cancelled) {

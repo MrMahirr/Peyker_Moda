@@ -67,8 +67,8 @@ jobs:
       - name: Kodu indir
         uses: actions/checkout@v4
 
-      - name: Docker Buildx kur
-        uses: docker/setup-buildx-action@v3
+      # setup-buildx-action kullanılmaz: docker-container sürücüsü compose'daki
+      # `network: host` için ek yetki ister. Sunucudaki gibi varsayılan sürücü kullanılır.
 
       - name: Test için geçici .env.docker oluştur
         run: |

@@ -60,6 +60,10 @@ const PaymentModalContent = ({
   // Order.barcodeValue: orderNumber'ın görünen formatından (PM-...) bağımsız,
   // kısa ve sadece rakam olan ayrı bir alan — fiş barkodu bunu kodluyor.
   const [receiptBarcodeValue, setReceiptBarcodeValue] = useState("");
+  const [receiptTendered, setReceiptTendered] = useState<number | undefined>(
+    undefined,
+  );
+  const [receiptChange, setReceiptChange] = useState(0);
 
   useEffect(() => {
     let isMounted = true;
@@ -116,6 +120,9 @@ const PaymentModalContent = ({
             ? "CREDIT_CARD"
             : "BANK_TRANSFER";
 
+      const submittedAmount =
+        paymentMethod === "cash" ? Number(receivedAmount) || total : total;
+
       // Map cart items to API format
       const saleData = {
         items: saleItems.map((item) => ({
@@ -126,10 +133,7 @@ const PaymentModalContent = ({
         payments: [
           {
             method: apiPaymentMethod,
-            amount:
-              paymentMethod === "cash"
-                ? Number(receivedAmount) || total
-                : total,
+            amount: submittedAmount,
           },
         ],
         notes: `POS Odeme - ${new Date().toLocaleString("tr-TR")}`,
@@ -148,6 +152,13 @@ const PaymentModalContent = ({
       );
       setReceiptCart(saleItems);
       setReceiptTotal(total);
+      const resolvedTendered = result.receipt?.tendered ?? submittedAmount;
+      const resolvedChange =
+        result.receipt?.change ??
+        result.change ??
+        Math.max(0, Number((resolvedTendered - total).toFixed(2)));
+      setReceiptTendered(resolvedTendered);
+      setReceiptChange(resolvedChange);
 
       toast.success(`Ödeme Başarılı: ${formatCurrency(total)}`, {
         className: "font-medium py-3 px-4 shadow-xl",
@@ -184,6 +195,8 @@ const PaymentModalContent = ({
         cart={receiptCart}
         total={receiptTotal}
         paymentMethod={paymentMethod}
+        tendered={receiptTendered}
+        change={receiptChange}
         receiptNo={receiptNo}
         barcodeValue={receiptBarcodeValue}
         cashierName={user ? `${user.firstName} ${user.lastName}` : "Kasiyer"}

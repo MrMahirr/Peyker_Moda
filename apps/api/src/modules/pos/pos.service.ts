@@ -17,12 +17,35 @@ import {
 } from '../../common/utils';
 import {
   OrderStatus,
-  PaymentStatus,
   PaymentMethod,
+  PaymentStatus,
   OrderSource,
   Prisma,
+  TransactionType,
 } from '@prisma/client';
 import { NOT_DELETED } from '../products/products.constants';
+import { settlePayments } from './utils/settle-payments';
+
+export interface SessionCashSummary {
+  totalSales: number;
+  totalTransactions: number;
+  cashSales: number;
+  cashRefunds: number;
+  expectedBalance: number;
+}
+
+interface SessionSummaryTarget {
+  userId: string;
+  openingBalance: Prisma.Decimal | number | string;
+  openedAt: Date;
+  closedAt: Date | null;
+}
+
+interface SessionPaymentGroup {
+  method: PaymentMethod;
+  _sum: { amount: Prisma.Decimal | number | null };
+  _count: number;
+}
 
 @Injectable()
 export class PosService {
@@ -178,18 +201,13 @@ export class PosService {
 
       // İndirim ve toplam
       const discountAmount = saleDto.discountAmount || 0;
-      const totalAmount = subtotal - discountAmount;
+      const totalAmount = Number((subtotal - discountAmount).toFixed(2));
 
-      // Ödeme kontrolü
-      const totalPayment = saleDto.payments.reduce(
-        (sum, p) => sum + p.amount,
-        0,
+      // Ödeme kontrolü ve para üstü mahsuplaşması
+      const { settled, change, tendered } = settlePayments(
+        saleDto.payments,
+        totalAmount,
       );
-      if (totalPayment < totalAmount) {
-        throw new BadRequestException(
-          `Yetersiz ödeme. Toplam: ${totalAmount.toFixed(2)} TL, Ödenen: ${totalPayment.toFixed(2)} TL`,
-        );
-      }
 
       // Sipariş numarası
       const orderNumber = await this.generateUniqueOrderNumber(tx);
@@ -205,7 +223,7 @@ export class PosService {
           subtotal,
           discountAmount,
           totalAmount,
-          paidAmount: totalPayment,
+          paidAmount: totalAmount,
           notes: saleDto.notes,
           source: OrderSource.POS,
           status: OrderStatus.COMPLETED,
@@ -214,10 +232,11 @@ export class PosService {
             create: orderItems,
           },
           payments: {
-            create: saleDto.payments.map((p) => ({
+            create: settled.map((p) => ({
               method: p.method,
               amount: p.amount,
               status: PaymentStatus.COMPLETED,
+              ...(p.notes ? { notes: p.notes } : {}),
             })),
           },
         },
@@ -246,17 +265,15 @@ export class PosService {
         }
       }
 
-      // Para üstü hesapla
       return {
         order,
         subtotal,
         discountAmount,
         totalAmount,
-        totalPayment,
+        change,
+        tendered,
       };
     });
-
-    const change = result.totalPayment - result.totalAmount;
 
     this.logger.log(
       `POS Satış: ${result.order.orderNumber} - ${result.totalAmount.toFixed(2)} TL`,
@@ -264,7 +281,7 @@ export class PosService {
 
     return {
       order: result.order,
-      change,
+      change: result.change,
       receipt: {
         orderNumber: result.order.orderNumber,
         barcodeValue: result.order.barcodeValue,
@@ -273,7 +290,8 @@ export class PosService {
         discount: result.discountAmount,
         total: result.totalAmount,
         payments: result.order.payments,
-        change,
+        tendered: result.tendered,
+        change: result.change,
         date: result.order.createdAt,
       },
     };
@@ -352,10 +370,25 @@ export class PosService {
    * Kasa oturumu (aktif)
    */
   async getCurrentSession(userId: string) {
-    return this.prisma.posSession.findFirst({
+    const session = await this.prisma.posSession.findFirst({
       where: { userId, closedAt: null },
       orderBy: { openedAt: 'desc' },
     });
+
+    if (!session) {
+      return null;
+    }
+
+    const summary = await this.calculateSessionCashSummary(session);
+
+    return {
+      ...session,
+      totalSales: summary.totalSales,
+      totalTransactions: summary.totalTransactions,
+      cashSales: summary.cashSales,
+      cashRefunds: summary.cashRefunds,
+      expectedBalance: summary.expectedBalance,
+    };
   }
 
   /**
@@ -394,7 +427,14 @@ export class PosService {
 
     this.logger.log(`Kasa oturumu açıldı: ${session.id}`);
 
-    return session;
+    return {
+      ...session,
+      totalSales: 0,
+      totalTransactions: 0,
+      cashSales: 0,
+      cashRefunds: 0,
+      expectedBalance: this.roundCurrency(Number(session.openingBalance)),
+    };
   }
 
   /**
@@ -417,36 +457,37 @@ export class PosService {
       throw new BadRequestException('Bu oturumu sadece açan kişi kapatabilir');
     }
 
-    // Oturum süresince yapılan satışları hesapla
-    const salesSummary = await this.prisma.payment.aggregate({
-      where: {
-        createdAt: { gte: session.openedAt },
-        order: { userId },
-      },
-      _sum: { amount: true },
-      _count: true,
+    const closedAt = new Date();
+    const summary = await this.calculateSessionCashSummary({
+      userId: session.userId,
+      openingBalance: session.openingBalance,
+      openedAt: session.openedAt,
+      closedAt,
     });
-
-    const totalSales = salesSummary._sum.amount || 0;
-    const expectedBalance = Number(session.openingBalance) + Number(totalSales);
-    const difference = closeDto.closingBalance - expectedBalance;
+    const difference = this.roundCurrency(
+      closeDto.closingBalance - summary.expectedBalance,
+    );
 
     const closedSession = await this.prisma.posSession.update({
       where: { id },
       data: {
-        closedAt: new Date(),
+        closedAt,
         closingBalance: closeDto.closingBalance,
-        expectedBalance,
+        expectedBalance: summary.expectedBalance,
         difference,
-        totalSales,
-        totalTransactions: salesSummary._count,
+        totalSales: summary.totalSales,
+        totalTransactions: summary.totalTransactions,
         notes: closeDto.notes,
       },
     });
 
     this.logger.log(`Kasa oturumu kapatıldı: ${session.id}`);
 
-    return closedSession;
+    return {
+      ...closedSession,
+      cashSales: summary.cashSales,
+      cashRefunds: summary.cashRefunds,
+    };
   }
 
   /**
@@ -464,27 +505,108 @@ export class PosService {
       throw new NotFoundException('Oturum bulunamadı');
     }
 
-    // Ödeme yöntemine göre dağılım
-    const paymentsByMethod = await this.prisma.payment.groupBy({
+    const paymentsByMethod = await this.getSessionPaymentsByMethod(session);
+    const summary = await this.calculateSessionCashSummary(
+      session,
+      paymentsByMethod,
+    );
+
+    return {
+      session,
+      paymentsByMethod: paymentsByMethod.map((p) => ({
+        method: p.method,
+        total: this.roundCurrency(Number(p._sum.amount ?? 0)),
+        count: p._count,
+      })),
+      totalSales: summary.totalSales,
+      totalTransactions: summary.totalTransactions,
+      cashSales: summary.cashSales,
+      cashRefunds: summary.cashRefunds,
+      expectedBalance: summary.expectedBalance,
+    };
+  }
+
+  private roundCurrency(amount: number): number {
+    return Number(amount.toFixed(2));
+  }
+
+  private buildSessionDateRange(session: {
+    openedAt: Date;
+    closedAt: Date | null;
+  }): Prisma.DateTimeFilter {
+    return {
+      gte: session.openedAt,
+      ...(session.closedAt ? { lte: session.closedAt } : {}),
+    };
+  }
+
+  private async getSessionPaymentsByMethod(
+    session: Pick<SessionSummaryTarget, 'userId' | 'openedAt' | 'closedAt'>,
+  ): Promise<SessionPaymentGroup[]> {
+    const dateRange = this.buildSessionDateRange(session);
+
+    const groups = await this.prisma.payment.groupBy({
       by: ['method'],
       where: {
-        createdAt: {
-          gte: session.openedAt,
-          ...(session.closedAt && { lte: session.closedAt }),
-        },
+        createdAt: dateRange,
         order: { userId: session.userId },
       },
       _sum: { amount: true },
       _count: true,
     });
 
+    return groups;
+  }
+
+  private async calculateSessionCashSummary(
+    session: SessionSummaryTarget,
+    precomputedPaymentsByMethod?: SessionPaymentGroup[],
+  ): Promise<SessionCashSummary> {
+    const dateRange = this.buildSessionDateRange(session);
+
+    const [paymentsByMethod, cashRefundSummary] = await Promise.all([
+      precomputedPaymentsByMethod
+        ? Promise.resolve(precomputedPaymentsByMethod)
+        : this.getSessionPaymentsByMethod(session),
+      this.prisma.transaction.aggregate({
+        where: {
+          userId: session.userId,
+          type: TransactionType.EXPENSE,
+          category: 'RETURN_REFUND',
+          paymentMethod: PaymentMethod.CASH,
+          transactionDate: dateRange,
+        },
+        _sum: { amount: true },
+      }),
+    ]);
+
+    const totalSales = this.roundCurrency(
+      paymentsByMethod.reduce(
+        (sum, payment) => sum + Number(payment._sum.amount ?? 0),
+        0,
+      ),
+    );
+    const totalTransactions = paymentsByMethod.reduce(
+      (sum, payment) => sum + payment._count,
+      0,
+    );
+    const cashPayment = paymentsByMethod.find(
+      (payment) => payment.method === PaymentMethod.CASH,
+    );
+    const cashSales = this.roundCurrency(Number(cashPayment?._sum.amount ?? 0));
+    const cashRefunds = this.roundCurrency(
+      Number(cashRefundSummary._sum.amount ?? 0),
+    );
+    const expectedBalance = this.roundCurrency(
+      Number(session.openingBalance) + cashSales - cashRefunds,
+    );
+
     return {
-      session,
-      paymentsByMethod: paymentsByMethod.map((p) => ({
-        method: p.method,
-        total: p._sum.amount || 0,
-        count: p._count,
-      })),
+      totalSales,
+      totalTransactions,
+      cashSales,
+      cashRefunds,
+      expectedBalance,
     };
   }
 

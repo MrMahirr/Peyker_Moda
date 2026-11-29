@@ -11,6 +11,14 @@ interface CashDrawerProps {
   onSessionChange?: () => void;
 }
 
+const toFiniteNumber = (value: unknown): number | undefined => {
+  if (value === null || value === undefined || value === "") {
+    return undefined;
+  }
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : undefined;
+};
+
 export const CashDrawer = ({ onSessionChange }: CashDrawerProps = {}) => {
   const [session, setSession] = useState<PosSession | null>(null);
   const [loading, setLoading] = useState(true);
@@ -70,7 +78,7 @@ export const CashDrawer = ({ onSessionChange }: CashDrawerProps = {}) => {
       setSession(null);
       setClosingBalance("");
       toast.success(
-        `Kasa kapatıldı. Fark: ${formatCurrency(closed.difference || 0)}`,
+        `Kasa kapatıldı. Fark: ${formatCurrency(toFiniteNumber(closed.difference) ?? 0)}`,
       );
       onSessionChange?.();
     } catch (err) {
@@ -132,9 +140,19 @@ export const CashDrawer = ({ onSessionChange }: CashDrawerProps = {}) => {
     );
   }
 
+  const openingBalanceAmount = toFiniteNumber(session.openingBalance) ?? 0;
+  const totalSalesAmount = toFiniteNumber(session.totalSales) ?? 0;
+  const cashSales = toFiniteNumber(session.cashSales);
+  const cashRefunds = toFiniteNumber(session.cashRefunds);
+  const expectedBalance = toFiniteNumber(session.expectedBalance);
+  const hasCashBreakdown =
+    cashSales !== undefined ||
+    cashRefunds !== undefined ||
+    expectedBalance !== undefined;
+
   return (
     <div className="w-full max-w-lg mx-auto space-y-4 sm:space-y-5">
-      {/* Active Session Metrics — single column on phone, 2 columns on sm+ */}
+      {/* Active Session Metrics */}
       <div className="bg-zinc-50 border border-zinc-200/80 rounded-2xl p-4 sm:p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-zinc-200/70">
           <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-widest text-zinc-700">
@@ -149,20 +167,20 @@ export const CashDrawer = ({ onSessionChange }: CashDrawerProps = {}) => {
           </span>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <div className="rounded-xl bg-white border border-zinc-200/70 p-3.5">
             <p className="text-xs font-semibold text-zinc-500">
               Açılış Bakiyesi
             </p>
             <p className="text-lg font-black text-zinc-900 mt-1 tabular-nums">
-              {formatCurrency(session.openingBalance)}
+              {formatCurrency(openingBalanceAmount)}
             </p>
           </div>
 
           <div className="rounded-xl bg-white border border-zinc-200/70 p-3.5">
             <p className="text-xs font-semibold text-zinc-500">Toplam Satış</p>
             <p className="text-lg font-black text-emerald-600 mt-1 tabular-nums">
-              {formatCurrency(session.totalSales || 0)}
+              {formatCurrency(totalSalesAmount)}
             </p>
           </div>
 
@@ -172,16 +190,42 @@ export const CashDrawer = ({ onSessionChange }: CashDrawerProps = {}) => {
               {session.totalTransactions || 0}
             </p>
           </div>
-
-          <div className="rounded-xl bg-white border border-zinc-200/70 p-3.5">
-            <p className="text-xs font-semibold text-zinc-500">
-              Beklenen Bakiye
-            </p>
-            <p className="text-lg font-black text-zinc-900 mt-1 tabular-nums">
-              {formatCurrency(session.expectedBalance || 0)}
-            </p>
-          </div>
         </div>
+
+        {hasCashBreakdown && (
+          <div className="rounded-xl bg-white border border-zinc-200/70 p-3.5 space-y-2">
+            {cashSales !== undefined && (
+              <div className="flex items-center justify-between text-sm">
+                <span className="font-medium text-zinc-500">Nakit satış</span>
+                <span className="font-bold text-emerald-600 tabular-nums">
+                  {formatCurrency(cashSales)}
+                </span>
+              </div>
+            )}
+
+            {cashRefunds !== undefined && (
+              <div className="flex items-center justify-between text-sm">
+                <span className="font-medium text-zinc-500">Nakit iade</span>
+                <span className="font-bold text-rose-600 tabular-nums">
+                  {cashRefunds > 0
+                    ? `-${formatCurrency(cashRefunds)}`
+                    : formatCurrency(0)}
+                </span>
+              </div>
+            )}
+
+            {expectedBalance !== undefined && (
+              <div className="flex items-center justify-between pt-2 border-t border-zinc-200/70">
+                <span className="text-sm font-bold text-zinc-900">
+                  Beklenen nakit
+                </span>
+                <span className="text-lg font-black text-zinc-900 tabular-nums">
+                  {formatCurrency(expectedBalance)}
+                </span>
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Close Register Section */}

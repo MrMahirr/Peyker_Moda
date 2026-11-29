@@ -1,5 +1,6 @@
 import { forwardRef, useEffect, useRef } from "react";
 import JsBarcode from "jsbarcode";
+import { formatCurrency } from "@/utils/formatters";
 
 // PosContext'teki CartItem bu şekli sağlar (yapısal olarak uyumludur);
 // bileşen paylaşılan olduğu için POS context'ine bağımlı olmamalı.
@@ -17,6 +18,8 @@ interface ReceiptProps {
   cart: ReceiptLineItem[];
   total: number;
   paymentMethod: string;
+  tendered?: number;
+  change?: number;
   date: Date;
   receiptNo: string;
   // Order.barcodeValue: orderNumber'ın görünen formatından (PM-YYYYMMDD-NNNNN)
@@ -43,6 +46,8 @@ export const Receipt = forwardRef<HTMLDivElement, ReceiptProps>(
       cart,
       total,
       paymentMethod,
+      tendered,
+      change,
       date,
       receiptNo,
       barcodeValue,
@@ -97,6 +102,17 @@ export const Receipt = forwardRef<HTMLDivElement, ReceiptProps>(
     const taxFreeTotal = total / (1 + rate / 100);
     const taxAmount = total - taxFreeTotal;
     const showLogoResolved = showLogo ?? true;
+    const isCashPayment = paymentMethod.toLowerCase() === "cash";
+    const cashTendered =
+      isCashPayment && typeof tendered === "number" && tendered > 0
+        ? tendered
+        : undefined;
+    const resolvedChange =
+      typeof change === "number"
+        ? change
+        : cashTendered !== undefined
+          ? Math.max(0, cashTendered - total)
+          : 0;
 
     return (
       // Not: sabit min-height/box-shadow kasıtlı olarak yok — bu bileşen hem
@@ -209,6 +225,18 @@ export const Receipt = forwardRef<HTMLDivElement, ReceiptProps>(
             <span>KDV (%{rate}):</span>
             <span>{taxAmount.toFixed(2)} TL</span>
           </div>
+          {cashTendered !== undefined && (
+            <>
+              <div className="flex justify-between mt-1 font-medium">
+                <span>Alınan:</span>
+                <span>{formatCurrency(cashTendered)}</span>
+              </div>
+              <div className="flex justify-between mt-1 font-medium">
+                <span>Para Üstü:</span>
+                <span>{formatCurrency(resolvedChange)}</span>
+              </div>
+            </>
+          )}
         </div>
 
         {/* Payment Type */}

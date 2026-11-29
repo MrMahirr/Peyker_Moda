@@ -4,6 +4,8 @@ import { ArrowRight, CheckCircle2, Printer } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
 import { Receipt } from "@/components/shared/Receipt";
+import { cn } from "@/lib/utils";
+import { formatCurrency } from "@/utils/formatters";
 import type { CartItem } from "@/context/PosContext";
 import type { StoreSettings } from "@/features/settings/services/settings.service";
 import type { PosPaymentMethod } from "./payment.types";
@@ -15,6 +17,8 @@ interface PaymentSuccessViewProps {
   cart: CartItem[];
   total: number;
   paymentMethod: PosPaymentMethod;
+  tendered?: number;
+  change?: number;
   receiptNo: string;
   barcodeValue: string;
   cashierName: string;
@@ -28,6 +32,8 @@ export const PaymentSuccessView = ({
   cart,
   total,
   paymentMethod,
+  tendered,
+  change,
   receiptNo,
   barcodeValue,
   cashierName,
@@ -39,6 +45,8 @@ export const PaymentSuccessView = ({
     cart,
     total,
     paymentMethod,
+    tendered,
+    change,
     date: receiptDate,
     receiptNo,
     barcodeValue,
@@ -73,6 +81,32 @@ export const PaymentSuccessView = ({
           <p className="text-sm font-medium text-zinc-500 mt-1 mb-5">
             Satış belgesi oluşturuldu ve kaydedildi.
           </p>
+
+          {paymentMethod === "cash" && typeof tendered === "number" && (
+            <div className="mb-5 grid grid-cols-2 gap-2.5 rounded-xl bg-zinc-50 border border-zinc-200/80 p-3 text-left">
+              <div>
+                <p className="text-[11px] font-bold uppercase tracking-wider text-zinc-500">
+                  Alınan
+                </p>
+                <p className="text-base font-black text-zinc-900 tabular-nums mt-0.5">
+                  {formatCurrency(tendered)}
+                </p>
+              </div>
+              <div>
+                <p className="text-[11px] font-bold uppercase tracking-wider text-zinc-500">
+                  Para Üstü
+                </p>
+                <p
+                  className={cn(
+                    "text-base font-black tabular-nums mt-0.5",
+                    (change ?? 0) > 0 ? "text-emerald-600" : "text-zinc-500",
+                  )}
+                >
+                  {formatCurrency(change ?? 0)}
+                </p>
+              </div>
+            </div>
+          )}
 
           {/* Action Buttons */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">

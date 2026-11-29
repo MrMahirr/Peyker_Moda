@@ -204,8 +204,14 @@ export const PaymentModal = ({ isOpen, onClose, total }: PaymentModalProps) => {
 
     return (
       <>
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-900/40 backdrop-blur-sm p-4">
-          <div className="w-full max-w-lg h-[90vh] sm:h-auto max-h-[90vh] flex flex-col bg-zinc-100 rounded-3xl overflow-hidden shadow-2xl animate-in zoom-in-95 duration-200 border border-white/20">
+        <Modal
+          isOpen={isOpen}
+          onClose={handleClose}
+          size="lg"
+          closeButton
+          className="bg-zinc-100 border border-white/20"
+          bodyClassName="p-0 flex flex-col overflow-hidden"
+        >
             {/* Success Header */}
             <div className="bg-white p-8 text-center shrink-0 shadow-sm relative z-10">
               <div className="w-16 h-16 bg-emerald-50 rounded-2xl flex items-center justify-center mx-auto mb-4 text-emerald-500 ring-4 ring-emerald-50/50">
@@ -245,8 +251,7 @@ export const PaymentModal = ({ isOpen, onClose, total }: PaymentModalProps) => {
                 <Receipt {...receiptProps} />
               </div>
             </div>
-          </div>
-        </div>
+        </Modal>
 
         {/* Gerçek yazdırma çıktısı: #print-root'a portallanır (bkz. index.html
             ve index.css @media print). Bu, yukarıdaki dekoratif önizleme
@@ -265,8 +270,9 @@ export const PaymentModal = ({ isOpen, onClose, total }: PaymentModalProps) => {
       isOpen={isOpen}
       onClose={onClose}
       title="Ödeme İşlemi"
-      size="lg"
+      size="xl"
       className="p-0 overflow-hidden"
+      bodyClassName="p-0"
     >
       <div className="flex flex-col md:flex-row h-[560px] max-h-[85vh] bg-white">
         {/* Left: Payment Methods */}

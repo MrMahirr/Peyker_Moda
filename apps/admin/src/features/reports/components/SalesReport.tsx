@@ -93,12 +93,12 @@ export const SalesReport = () => {
                                         <stop offset="95%" stopColor="#10b981" stopOpacity={0} />
                                     </linearGradient>
                                 </defs>
-                                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e4e4e7" />
+                                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="var(--color-zinc-200)" />
                                 <XAxis 
                                     dataKey="date" 
                                     axisLine={false} 
                                     tickLine={false} 
-                                    tick={{ fill: '#71717a', fontSize: 12 }} 
+                                    tick={{ fill: 'var(--color-zinc-500)', fontSize: 12 }} 
                                     dy={10}
                                     tickFormatter={(val) => {
                                         const d = new Date(val);
@@ -108,14 +108,20 @@ export const SalesReport = () => {
                                 <YAxis 
                                     axisLine={false} 
                                     tickLine={false} 
-                                    tick={{ fill: '#71717a', fontSize: 12 }}
+                                    tick={{ fill: 'var(--color-zinc-500)', fontSize: 12 }}
                                     tickFormatter={(val) => `₺${val >= 1000 ? (val / 1000).toFixed(0) + 'k' : val}`}
                                 />
                                 <Tooltip 
-                                    contentStyle={{ borderRadius: '12px', border: 'none', boxShadow: '0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1)' }}
-                                    labelStyle={{ fontWeight: 'bold', color: '#18181b', marginBottom: '4px' }}
-                                    formatter={(value: any, name: any) => [
-                                        formatCurrency(Number(value) || 0), 
+                                    contentStyle={{
+                                        backgroundColor: 'var(--color-surface)',
+                                        borderRadius: '12px',
+                                        border: '1px solid var(--color-zinc-200)',
+                                        boxShadow: '0 10px 15px -3px rgb(0 0 0 / 0.12), 0 4px 6px -4px rgb(0 0 0 / 0.08)',
+                                        color: 'var(--color-zinc-900)',
+                                    }}
+                                    labelStyle={{ fontWeight: 'bold', color: 'var(--color-zinc-900)', marginBottom: '4px' }}
+                                    formatter={(value, name) => [
+                                        formatCurrency(Number(value ?? 0) || 0), 
                                         name === 'revenue' ? 'Ciro' : 'Net Kâr'
                                     ]}
                                     labelFormatter={(label) => new Date(label).toLocaleDateString('tr-TR', { day: 'numeric', month: 'long', year: 'numeric' })}

@@ -42,9 +42,12 @@ export const SidebarItem = ({ item, isSidebarOpen, Icon, isActiveParent, locatio
     return (
       <li>
         <button
+          type="button"
           onClick={handleToggle}
+          aria-label={!isSidebarOpen ? item.title : undefined}
+          title={!isSidebarOpen ? item.title : undefined}
           className={cn(
-            "w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-[13px] font-bold transition-all duration-150 group",
+            "w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-[13px] font-bold motion-safe:transition-all motion-safe:duration-150 group",
             isActiveParent
               ? "text-zinc-900 bg-sidebar-hover shadow-sm"
               : "text-zinc-500 hover:text-zinc-900 hover:bg-sidebar-hover"
@@ -105,9 +108,11 @@ export const SidebarItem = ({ item, isSidebarOpen, Icon, isActiveParent, locatio
     <li>
       <NavLink
         to={item.path}
+        aria-label={!isSidebarOpen ? item.title : undefined}
+        title={!isSidebarOpen ? item.title : undefined}
         className={({ isActive }) =>
           cn(
-            "flex items-center gap-3 px-3 py-2.5 rounded-lg text-[13px] font-bold transition-all duration-150 group",
+            "flex items-center gap-3 px-3 py-2.5 rounded-lg text-[13px] font-bold motion-safe:transition-all motion-safe:duration-150 group",
             isActive
               ? "text-primary-dark bg-white border border-sidebar-active shadow-sm"
               : "text-zinc-500 hover:text-zinc-900 hover:bg-sidebar-hover"

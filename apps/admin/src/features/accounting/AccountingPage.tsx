@@ -99,7 +99,7 @@ export const AccountingPage = () => {
                     <div className="absolute top-0 right-0 -mt-6 -mr-6 w-32 h-32 bg-white/5 rounded-full blur-2xl group-hover:bg-white/10 transition-colors duration-500" />
                     <div className="relative z-10 flex justify-between items-start">
                         <div>
-                            <p className="text-emerald-100/70 text-xs font-bold uppercase tracking-widest">Nakit Kasa</p>
+                            <p className="text-emerald-100/80 text-xs font-bold uppercase tracking-widest">Nakit Kasa</p>
                             <h3 className="text-2xl font-black mt-2 tracking-tight flex items-center gap-1">
                                 {isLoading ? <Loader2 className="h-6 w-6 animate-spin mt-1 text-emerald-200/50" /> : formatCurrency(cashBalance)}
                             </h3>
@@ -115,7 +115,7 @@ export const AccountingPage = () => {
                     <div className="absolute top-0 right-0 -mt-6 -mr-6 w-32 h-32 bg-white/5 rounded-full blur-2xl group-hover:bg-white/10 transition-colors duration-500" />
                     <div className="relative z-10 flex justify-between items-start">
                         <div>
-                            <p className="text-indigo-100/70 text-xs font-bold uppercase tracking-widest">Banka Bakiyesi</p>
+                            <p className="text-indigo-100/80 text-xs font-bold uppercase tracking-widest">Banka Bakiyesi</p>
                             <h3 className="text-2xl font-black mt-2 tracking-tight flex items-center gap-1">
                                 {isLoading ? <Loader2 className="h-6 w-6 animate-spin mt-1 text-indigo-200/50" /> : formatCurrency(bankBalance)}
                             </h3>

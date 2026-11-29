@@ -11,7 +11,7 @@ interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
 
 export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
   ({ variant = 'primary', size = 'md', loading, icon, children, className, disabled, ...props }, ref) => {
-    const base = 'inline-flex items-center justify-center gap-2 font-medium rounded-lg transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 focus-visible:ring-offset-2 disabled:opacity-50 disabled:pointer-events-none cursor-pointer select-none';
+    const base = 'inline-flex items-center justify-center gap-2 font-medium rounded-lg motion-safe:transition-all motion-safe:duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 focus-visible:ring-offset-2 disabled:opacity-50 disabled:pointer-events-none cursor-pointer select-none';
 
     const variants: Record<string, string> = {
       primary: 'bg-primary text-white hover:bg-primary-dark shadow-sm shadow-primary/20',
@@ -22,10 +22,10 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
     };
 
     const sizes: Record<string, string> = {
-      sm: 'h-8 px-3 text-xs',
-      md: 'h-9 px-4 text-sm',
-      lg: 'h-11 px-6 text-sm',
-      icon: 'h-9 w-9 flex items-center justify-center',
+      sm: 'h-9 px-3 text-xs',
+      md: 'min-h-11 sm:min-h-10 px-4 text-base sm:text-sm',
+      lg: 'min-h-11 px-6 text-base sm:text-sm',
+      icon: 'h-10 w-10 min-h-10 min-w-10 flex items-center justify-center',
     };
 
     return (

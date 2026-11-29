@@ -76,16 +76,16 @@ export const SalesChart = ({ dateRange }: { dateRange?: { startDate: string, end
                                 <stop offset="95%" stopColor="#f59e0b" stopOpacity={0} />
                             </linearGradient>
                         </defs>
-                        <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" vertical={false} />
+                        <CartesianGrid strokeDasharray="3 3" stroke="var(--color-zinc-200)" vertical={false} />
                         <XAxis
                             dataKey="name"
-                            stroke="#94a3b8"
+                            stroke="var(--color-zinc-400)"
                             fontSize={11}
                             tickLine={false}
                             axisLine={false}
                         />
                         <YAxis
-                            stroke="#94a3b8"
+                            stroke="var(--color-zinc-400)"
                             fontSize={11}
                             tickLine={false}
                             axisLine={false}
@@ -93,16 +93,16 @@ export const SalesChart = ({ dateRange }: { dateRange?: { startDate: string, end
                         />
                         <Tooltip
                             contentStyle={{
-                                backgroundColor: '#fff',
+                                backgroundColor: 'var(--color-surface)',
                                 borderRadius: '10px',
-                                border: '1px solid #e2e8f0',
-                                boxShadow: '0 4px 12px rgb(0 0 0 / 0.06)',
+                                border: '1px solid var(--color-zinc-200)',
+                                boxShadow: '0 4px 12px rgb(0 0 0 / 0.12)',
                                 padding: '10px 14px',
                                 fontSize: '12px',
+                                color: 'var(--color-zinc-900)',
                             }}
-                             
-                            formatter={(value: any) => [`₺${Number(value).toLocaleString('tr-TR')}`, '']}
-                            labelStyle={{ fontSize: '11px', color: '#94a3b8', marginBottom: '4px' }}
+                            formatter={(value) => [`₺${Number(value ?? 0).toLocaleString('tr-TR')}`, '']}
+                            labelStyle={{ fontSize: '11px', color: 'var(--color-zinc-500)', marginBottom: '4px' }}
                         />
                         {showGelir && (
                             <Area
@@ -113,7 +113,7 @@ export const SalesChart = ({ dateRange }: { dateRange?: { startDate: string, end
                                 fill="url(#colorGelir)"
                                 strokeWidth={2}
                                 dot={false}
-                                activeDot={{ r: 4, fill: '#7c3aed', stroke: '#fff', strokeWidth: 2 }}
+                                activeDot={{ r: 4, fill: '#7c3aed', stroke: 'var(--color-surface)', strokeWidth: 2 }}
                             />
                         )}
                         {showGider && (
@@ -125,7 +125,7 @@ export const SalesChart = ({ dateRange }: { dateRange?: { startDate: string, end
                                 fill="url(#colorGider)"
                                 strokeWidth={2}
                                 dot={false}
-                                activeDot={{ r: 4, fill: '#f59e0b', stroke: '#fff', strokeWidth: 2 }}
+                                activeDot={{ r: 4, fill: '#f59e0b', stroke: 'var(--color-surface)', strokeWidth: 2 }}
                             />
                         )}
                     </AreaChart>

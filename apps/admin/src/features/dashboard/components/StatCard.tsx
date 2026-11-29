@@ -12,12 +12,12 @@ interface StatCardProps {
 }
 
 const colorMap = {
-    green: { bg: 'bg-emerald-500/10', text: 'text-emerald-600', trend: 'text-emerald-500', iconBg: 'bg-emerald-100/50' },
-    emerald: { bg: 'bg-emerald-500/10', text: 'text-emerald-600', trend: 'text-emerald-500', iconBg: 'bg-emerald-100/50' },
-    blue: { bg: 'bg-blue-500/10', text: 'text-blue-600', trend: 'text-blue-500', iconBg: 'bg-blue-100/50' },
-    indigo: { bg: 'bg-indigo-500/10', text: 'text-indigo-600', trend: 'text-indigo-500', iconBg: 'bg-indigo-100/50' },
-    orange: { bg: 'bg-amber-500/10', text: 'text-amber-600', trend: 'text-amber-500', iconBg: 'bg-amber-100/50' },
-    pink: { bg: 'bg-rose-500/10', text: 'text-rose-600', trend: 'text-rose-500', iconBg: 'bg-rose-100/50' },
+    green: { bg: 'bg-emerald-500/10', text: 'text-emerald-600', trend: 'text-emerald-600', iconBg: 'bg-emerald-100/50' },
+    emerald: { bg: 'bg-emerald-500/10', text: 'text-emerald-600', trend: 'text-emerald-600', iconBg: 'bg-emerald-100/50' },
+    blue: { bg: 'bg-blue-500/10', text: 'text-blue-600', trend: 'text-blue-600', iconBg: 'bg-blue-100/50' },
+    indigo: { bg: 'bg-indigo-500/10', text: 'text-indigo-600', trend: 'text-indigo-600', iconBg: 'bg-indigo-100/50' },
+    orange: { bg: 'bg-amber-500/10', text: 'text-amber-600', trend: 'text-amber-600', iconBg: 'bg-amber-100/50' },
+    pink: { bg: 'bg-rose-500/10', text: 'text-rose-600', trend: 'text-rose-600', iconBg: 'bg-rose-100/50' },
 };
 
 export const StatCard = ({ title, value, change, icon: Icon, trend, color }: StatCardProps) => {

@@ -2,29 +2,32 @@ import { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
-import { Printer } from 'lucide-react';
+import { Textarea } from '@/components/ui/Textarea';
+import { Printer, Save, Loader2, AlertCircle } from 'lucide-react';
 import { toast } from 'sonner';
 import { settingsService } from '../services/settings.service';
 import { PageHeader } from '@/components/shared/PageHeader';
-import { Receipt, ReceiptLineItem } from '@/components/shared/Receipt';
+import { Receipt, type ReceiptLineItem } from '@/components/shared/Receipt';
+import { SettingsTabs } from '../components/SettingsTabs';
 
 // Ayarlar sayfasındaki önizleme, POS'ta gerçekte basılan fişle birebir aynı
 // bileşeni (Receipt) kullanır — böylece "Test Yazdır" gerçek çıktıyı yansıtır.
 const PREVIEW_CART: ReceiptLineItem[] = [
-    { id: 'preview-1', name: 'Keten Gomlek (M)', price: 450, quantity: 1, lineType: 'SALE' },
+    { id: 'preview-1', name: 'Keten Gömlek (M)', price: 450, quantity: 1, lineType: 'SALE' },
     { id: 'preview-2', name: 'Kot Pantolon (32)', price: 600, quantity: 2, lineType: 'SALE' },
 ];
 const PREVIEW_TOTAL = PREVIEW_CART.reduce((sum, item) => sum + item.price * item.quantity, 0);
 
 export const ReceiptDesigner = () => {
     const [headerText, setHeaderText] = useState('Peyker Moda');
-    const [footerText, setFooterText] = useState('Tesekkur ederiz, yine bekleriz.');
-    const [address, setAddress] = useState('Bagdat Cad. No:123\nKadikoy / Istanbul');
+    const [footerText, setFooterText] = useState('Teşekkür ederiz, yine bekleriz.');
+    const [address, setAddress] = useState('Bağdat Cad. No:123\nKadıköy / İstanbul');
     const [phone, setPhone] = useState('(555) 123 45 67');
-    const [taxRate, setTaxRate] = useState('10'); // Stored as string for input
+    const [taxRate, setTaxRate] = useState('10');
     const [showLogo, setShowLogo] = useState(true);
     const [logoUrl, setLogoUrl] = useState<string | null>(null);
     const [loading, setLoading] = useState(true);
+    const [error, setError] = useState(false);
     const [saving, setSaving] = useState(false);
 
     useEffect(() => {
@@ -36,15 +39,19 @@ export const ReceiptDesigner = () => {
                 if (!isMounted) return;
 
                 setHeaderText(data.receiptHeader || data.storeName || 'Peyker Moda');
-                setFooterText(data.receiptFooter || 'Tesekkur ederiz, yine bekleriz.');
+                setFooterText(data.receiptFooter || 'Teşekkür ederiz, yine bekleriz.');
                 setAddress(data.receiptAddress || data.storeAddress || '');
                 setPhone(data.receiptPhone || data.storePhone || '');
                 setTaxRate(String(data.receiptTaxRate ?? data.taxRate ?? 0));
                 setShowLogo(data.receiptShowLogo ?? true);
                 setLogoUrl(data.storeLogo || null);
+                setError(false);
             } catch (err) {
                 console.error('Receipt settings fetch error:', err);
-                toast.error('Yazici ayarlari yuklenemedi.', { className: 'font-medium' });
+                if (isMounted) {
+                    setError(true);
+                    toast.error('Yazıcı ayarları yüklenemedi.', { className: 'font-medium' });
+                }
             } finally {
                 if (isMounted) {
                     setLoading(false);
@@ -69,10 +76,10 @@ export const ReceiptDesigner = () => {
                 receiptTaxRate: Number(taxRate) || 0,
                 receiptShowLogo: showLogo,
             });
-            toast.success('Yazici ayarlari kaydedildi.', { className: 'font-medium' });
+            toast.success('Yazıcı ayarları kaydedildi.', { className: 'font-medium' });
         } catch (err) {
             console.error('Receipt settings save error:', err);
-            toast.error('Yazici ayarlari kaydedilemedi.', { className: 'font-medium' });
+            toast.error('Yazıcı ayarları kaydedilemedi.', { className: 'font-medium' });
         } finally {
             setSaving(false);
         }
@@ -82,17 +89,6 @@ export const ReceiptDesigner = () => {
         window.print();
     };
 
-    if (loading) {
-        return (
-            <div className="p-8">
-                <div className="flex items-center justify-center h-64 gap-3">
-                    <div className="w-5 h-5 border-2 border-zinc-300 border-t-zinc-900 rounded-full animate-spin" />
-                    <span className="text-sm font-medium text-zinc-500">Yazici ayarlari yukleniyor...</span>
-                </div>
-            </div>
-        );
-    }
-
     const receiptProps = {
         cart: PREVIEW_CART,
         total: PREVIEW_TOTAL,
@@ -100,7 +96,7 @@ export const ReceiptDesigner = () => {
         date: new Date(),
         receiptNo: 'PM-20260824-14907',
         barcodeValue: '26082414907',
-        cashierName: 'Ahmet Yilmaz',
+        cashierName: 'Ahmet Yılmaz',
         headerText,
         address,
         phone,
@@ -111,87 +107,143 @@ export const ReceiptDesigner = () => {
     };
 
     return (
-        <div className="p-8 space-y-6">
-            <div className="flex items-center justify-between">
-                <div>
-                    <PageHeader title="Fiş Tasarımı" />
-                    <p className="text-zinc-500">Musteri fislerinin gorunumunu ozellestirin</p>
-                </div>
-                <div className="flex space-x-2">
-                    <Button variant="secondary" onClick={handlePrint}>
-                        <Printer className="w-4 h-4 mr-2" />
-                        Test Yazdir
-                    </Button>
-                    <Button onClick={handleSave} loading={saving}>Kaydet</Button>
-                </div>
-            </div>
+        <div className="space-y-6 min-w-0">
+            <PageHeader
+                title="Fiş Tasarımı"
+                subtitle="Müşteri fişlerinin görünümünü ve termal yazıcı çıktılarını özelleştirin."
+                actions={
+                    <>
+                        <Button
+                            variant="secondary"
+                            icon={<Printer className="w-4 h-4" />}
+                            onClick={handlePrint}
+                            disabled={loading}
+                        >
+                            Test Yazdır
+                        </Button>
+                        <Button
+                            icon={<Save className="w-4 h-4" />}
+                            onClick={handleSave}
+                            loading={saving}
+                            disabled={loading}
+                        >
+                            Kaydet
+                        </Button>
+                    </>
+                }
+            />
 
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
-                {/* Editor Settings */}
-                <div className="space-y-6 bg-white p-6 rounded-lg border border-zinc-200 h-fit">
-                    <h3 className="font-medium text-zinc-900">Tasarim Ayarlari</h3>
+            <SettingsTabs />
 
-                    <div className="space-y-4">
-                        <div className="space-y-2">
-                            <label className="text-sm font-medium text-zinc-700">Baslik Metni</label>
-                            <Input value={headerText} onChange={(e) => setHeaderText(e.target.value)} />
+            {loading ? (
+                <div className="bg-white rounded-2xl border border-zinc-200/80 shadow-sm flex items-center justify-center h-64 gap-3">
+                    <Loader2 className="w-5 h-5 animate-spin text-zinc-900" />
+                    <span className="text-sm font-medium text-zinc-500">Yazıcı ayarları yükleniyor...</span>
+                </div>
+            ) : error ? (
+                <div className="bg-white rounded-2xl border border-red-200 shadow-sm p-6 flex items-center gap-3 text-red-700">
+                    <AlertCircle className="w-5 h-5 shrink-0" />
+                    <span className="text-sm font-medium">Yazıcı ayarları yüklenirken bir hata oluştu.</span>
+                </div>
+            ) : (
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
+                    {/* Editor Settings */}
+                    <div className="bg-white rounded-2xl border border-zinc-200/80 shadow-sm overflow-hidden min-w-0">
+                        <div className="px-4 sm:px-6 py-4 bg-zinc-50/50 border-b border-zinc-100">
+                            <h3 className="text-[15px] font-bold text-zinc-900">Tasarım Ayarları</h3>
                         </div>
 
-                        <div className="space-y-2">
-                            <label className="text-sm font-medium text-zinc-700">Adres</label>
-                            <textarea
-                                className="flex w-full rounded-md border border-zinc-200 bg-white px-3 py-2 text-sm ring-offset-white placeholder:text-zinc-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-950 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 min-h-[80px]"
+                        <div className="p-4 sm:p-6 space-y-4">
+                            <Input
+                                label="Başlık Metni"
+                                value={headerText}
+                                onChange={(e) => setHeaderText(e.target.value)}
+                            />
+
+                            <Textarea
+                                label="Adres"
                                 value={address}
                                 onChange={(e) => setAddress(e.target.value)}
+                                className="min-h-[88px]"
                             />
-                        </div>
 
-                        <div className="space-y-2">
-                            <label className="text-sm font-medium text-zinc-700">Telefon</label>
-                            <Input value={phone} onChange={(e) => setPhone(e.target.value)} />
-                        </div>
-
-                        <div className="space-y-2">
-                            <label className="text-sm font-medium text-zinc-700">KDV Orani (%)</label>
                             <Input
+                                label="Telefon"
+                                value={phone}
+                                onChange={(e) => setPhone(e.target.value)}
+                            />
+
+                            <Input
+                                label="KDV Oranı (%)"
                                 type="number"
                                 value={taxRate}
                                 onChange={(e) => setTaxRate(e.target.value)}
-                                min="0" max="100"
+                                min="0"
+                                max="100"
                             />
+
+                            <Input
+                                label="Altbilgi Metni"
+                                value={footerText}
+                                onChange={(e) => setFooterText(e.target.value)}
+                            />
+
+                            <label
+                                htmlFor="showLogo"
+                                className="min-h-11 inline-flex items-center gap-2.5 text-sm font-medium text-zinc-700 cursor-pointer select-none"
+                            >
+                                <input
+                                    type="checkbox"
+                                    id="showLogo"
+                                    checked={showLogo}
+                                    onChange={(e) => setShowLogo(e.target.checked)}
+                                    className="h-4 w-4 rounded border-zinc-300 text-zinc-900 focus:ring-zinc-900"
+                                />
+                                Logoyu Göster
+                            </label>
                         </div>
 
-                        <div className="space-y-2">
-                            <label className="text-sm font-medium text-zinc-700">Altbilgi Metni (Footer)</label>
-                            <Input value={footerText} onChange={(e) => setFooterText(e.target.value)} />
+                        <div className="px-4 sm:px-6 py-4 bg-zinc-50 border-t border-zinc-200/80 flex flex-col-reverse sm:flex-row sm:justify-end gap-2 [&>button]:w-full sm:[&>button]:w-auto">
+                            <Button
+                                variant="secondary"
+                                icon={<Printer className="w-4 h-4" />}
+                                onClick={handlePrint}
+                            >
+                                Test Yazdır
+                            </Button>
+                            <Button
+                                icon={<Save className="w-4 h-4" />}
+                                onClick={handleSave}
+                                loading={saving}
+                            >
+                                Değişiklikleri Kaydet
+                            </Button>
                         </div>
+                    </div>
 
-                        <div className="flex items-center space-x-2 pt-2">
-                            <input
-                                type="checkbox"
-                                id="showLogo"
-                                checked={showLogo}
-                                onChange={(e) => setShowLogo(e.target.checked)}
-                                className="h-4 w-4 rounded border-zinc-300 text-indigo-600 focus:ring-indigo-600"
-                            />
-                            <label htmlFor="showLogo" className="text-sm font-medium text-zinc-700">Logoyu Goster</label>
+                    {/* Live Preview - POS'ta gerçekte basılan fiş bileşeninin aynısı */}
+                    <div className="bg-zinc-100 rounded-2xl border border-zinc-200/80 p-4 sm:p-6 min-w-0 space-y-3">
+                        <div className="flex items-center justify-between">
+                            <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-500">
+                                Canlı Önizleme
+                            </h3>
+                            <span className="text-xs text-zinc-500 font-mono">58mm Termal</span>
+                        </div>
+                        <div className="overflow-x-auto py-2 flex justify-center">
+                            <div className="theme-light-surface rounded-lg shadow-md border border-zinc-200 overflow-hidden shrink-0">
+                                <Receipt {...receiptProps} />
+                            </div>
                         </div>
                     </div>
                 </div>
-
-                {/* Live Preview - POS'ta gerçekte basılan fiş bileşeninin aynısı */}
-                <div className="bg-zinc-100 p-8 rounded-lg border border-zinc-200 flex justify-center">
-                    <Receipt {...receiptProps} />
-                </div>
-            </div>
-
-            {/* Gerçek "Test Yazdır" çıktısı: #print-root'a portallanır (bkz.
-                index.html ve index.css @media print) — bu sayfa düzeninden
-                tamamen izole, gerçek POS yazdırma yolunun aynısı. */}
-            {createPortal(
-                <Receipt {...receiptProps} />,
-                document.getElementById('print-root') ?? document.body,
             )}
+
+            {/* Gerçek "Test Yazdır" çıktısı: #print-root'a portallanır */}
+            {!loading &&
+                createPortal(
+                    <Receipt {...receiptProps} />,
+                    document.getElementById('print-root') ?? document.body,
+                )}
         </div>
     );
 };

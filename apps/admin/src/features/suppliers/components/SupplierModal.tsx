@@ -1,7 +1,9 @@
 import { useState, type FormEvent } from 'react';
-import { CreateSupplierDto, UpdateSupplierDto } from '../suppliers.service';
-import { Supplier } from '../types';
+import type { CreateSupplierDto, UpdateSupplierDto } from '../suppliers.service';
+import type { Supplier } from '../types';
 import { Button } from '@/components/ui/Button';
+import { Input } from '@/components/ui/Input';
+import { Textarea } from '@/components/ui/Textarea';
 import { Modal } from '@/components/ui/Modal';
 import { toast } from 'sonner';
 
@@ -63,7 +65,6 @@ export const SupplierModal = ({ isOpen, onClose, onSave, supplier }: SupplierMod
         e.preventDefault();
         setLoading(true);
         try {
-            // Boş stringleri tamamen objeden çıkar
             const cleanData: CreateSupplierDto = {
                 name: formData.name,
                 isActive: formData.isActive,
@@ -86,21 +87,19 @@ export const SupplierModal = ({ isOpen, onClose, onSave, supplier }: SupplierMod
         }
     };
 
-    const inputClassName =
-        'w-full h-10 px-3 rounded-lg border border-zinc-200 bg-white text-zinc-900 focus:outline-none focus:ring-2 focus:ring-zinc-900/10 focus:border-zinc-900 motion-safe:transition-all text-base sm:text-sm';
-
     return (
         <Modal
             isOpen={isOpen}
             onClose={onClose}
             title={supplier ? 'Tedarikçiyi Düzenle' : 'Yeni Tedarikçi Ekle'}
+            description="Tedarikçi firma, iletişim ve vergi bilgilerini girin."
             size="lg"
             footer={
-                <div className="flex justify-end gap-3">
+                <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 [&>button]:w-full sm:[&>button]:w-auto">
                     <Button type="button" variant="secondary" onClick={onClose} disabled={loading}>
                         İptal
                     </Button>
-                    <Button type="submit" form="supplier-form" loading={loading} className="px-8">
+                    <Button type="submit" form="supplier-form" loading={loading}>
                         {supplier ? 'Güncelle' : 'Kaydet'}
                     </Button>
                 </div>
@@ -108,79 +107,63 @@ export const SupplierModal = ({ isOpen, onClose, onSave, supplier }: SupplierMod
         >
             <form id="supplier-form" onSubmit={handleSubmit} className="space-y-4">
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    <div className="space-y-2">
-                        <label className="text-sm font-semibold text-zinc-700">Firma / Kişi Adı *</label>
-                        <input
-                            required
-                            type="text"
-                            value={formData.name}
-                            onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-                            className={inputClassName}
-                            placeholder="Firma Adı"
-                        />
-                    </div>
-                    <div className="space-y-2">
-                        <label className="text-sm font-semibold text-zinc-700">Yetkili Kişi</label>
-                        <input
-                            type="text"
-                            value={formData.contactName}
-                            onChange={(e) => setFormData({ ...formData, contactName: e.target.value })}
-                            className={inputClassName}
-                            placeholder="Ad Soyad"
-                        />
-                    </div>
-                    <div className="space-y-2">
-                        <label className="text-sm font-semibold text-zinc-700">E-posta</label>
-                        <input
-                            type="email"
-                            value={formData.email}
-                            onChange={(e) => setFormData({ ...formData, email: e.target.value })}
-                            className={inputClassName}
-                            placeholder="ornek@firma.com"
-                        />
-                    </div>
-                    <div className="space-y-2">
-                        <label className="text-sm font-semibold text-zinc-700">Telefon</label>
-                        <input
-                            type="text"
-                            value={formData.phone}
-                            onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
-                            className={inputClassName}
-                            placeholder="+90 555 000 0000"
-                        />
-                    </div>
-                    <div className="space-y-2">
-                        <label className="text-sm font-semibold text-zinc-700">Vergi Numarası</label>
-                        <input
-                            type="text"
-                            value={formData.taxNumber}
-                            onChange={(e) => setFormData({ ...formData, taxNumber: e.target.value })}
-                            className={inputClassName}
-                            placeholder="1234567890"
-                        />
-                    </div>
-                    <div className="space-y-2">
-                        <label className="text-sm font-semibold text-zinc-700">Vergi Dairesi</label>
-                        <input
-                            type="text"
-                            value={formData.taxOffice}
-                            onChange={(e) => setFormData({ ...formData, taxOffice: e.target.value })}
-                            className={inputClassName}
-                            placeholder="Beyoğlu VD"
-                        />
-                    </div>
-                </div>
-                <div className="space-y-2">
-                    <label className="text-sm font-semibold text-zinc-700">Adres</label>
-                    <textarea
-                        value={formData.address}
-                        onChange={(e) => setFormData({ ...formData, address: e.target.value })}
-                        className="w-full p-3 rounded-lg border border-zinc-200 bg-white text-zinc-900 focus:outline-none focus:ring-2 focus:ring-zinc-900/10 focus:border-zinc-900 motion-safe:transition-all text-base sm:text-sm resize-none"
-                        rows={3}
-                        placeholder="Açık Adres"
+                    <Input
+                        label="Firma / Kişi Adı *"
+                        required
+                        type="text"
+                        value={formData.name}
+                        onChange={(e) => setFormData({ ...formData, name: e.target.value })}
+                        placeholder="Firma Adı"
+                    />
+                    <Input
+                        label="Yetkili Kişi"
+                        type="text"
+                        value={formData.contactName}
+                        onChange={(e) => setFormData({ ...formData, contactName: e.target.value })}
+                        placeholder="Ad Soyad"
+                    />
+                    <Input
+                        label="E-posta"
+                        type="email"
+                        value={formData.email}
+                        onChange={(e) => setFormData({ ...formData, email: e.target.value })}
+                        placeholder="ornek@firma.com"
+                    />
+                    <Input
+                        label="Telefon"
+                        type="text"
+                        value={formData.phone}
+                        onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
+                        placeholder="+90 555 000 0000"
+                    />
+                    <Input
+                        label="Vergi Numarası"
+                        type="text"
+                        value={formData.taxNumber}
+                        onChange={(e) => setFormData({ ...formData, taxNumber: e.target.value })}
+                        placeholder="1234567890"
+                    />
+                    <Input
+                        label="Vergi Dairesi"
+                        type="text"
+                        value={formData.taxOffice}
+                        onChange={(e) => setFormData({ ...formData, taxOffice: e.target.value })}
+                        placeholder="Beyoğlu VD"
                     />
                 </div>
-                <div className="flex items-center gap-2 pt-2">
+
+                <Textarea
+                    label="Adres"
+                    value={formData.address}
+                    onChange={(e) => setFormData({ ...formData, address: e.target.value })}
+                    rows={3}
+                    placeholder="Açık Adres"
+                />
+
+                <label
+                    htmlFor="isActive"
+                    className="min-h-11 inline-flex items-center gap-2.5 text-sm font-medium text-zinc-700 cursor-pointer select-none"
+                >
                     <input
                         type="checkbox"
                         id="isActive"
@@ -188,10 +171,8 @@ export const SupplierModal = ({ isOpen, onClose, onSave, supplier }: SupplierMod
                         onChange={(e) => setFormData({ ...formData, isActive: e.target.checked })}
                         className="w-4 h-4 rounded border-zinc-300 text-zinc-900 focus:ring-zinc-900"
                     />
-                    <label htmlFor="isActive" className="text-sm font-medium text-zinc-700 cursor-pointer">
-                        Tedarikçi Aktif
-                    </label>
-                </div>
+                    Tedarikçi Aktif
+                </label>
             </form>
         </Modal>
     );

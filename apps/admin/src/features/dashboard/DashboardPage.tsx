@@ -4,20 +4,18 @@ import { StatCard } from './components/StatCard';
 import { SalesChart } from './components/SalesChart';
 import { InventoryAlerts } from './components/InventoryAlerts';
 import { RecentTransactions } from './components/RecentTransactions';
-import { Banknote, ShoppingBag, Users, TrendingUp, Loader2, Download } from 'lucide-react';
-import { dashboardService, DashboardSummary } from './services/dashboard.service';
+import { Banknote, ShoppingBag, Users, TrendingUp, Loader2, Download, AlertCircle, RefreshCw } from 'lucide-react';
+import { dashboardService, type DashboardSummary } from './services/dashboard.service';
 import { Button } from '@/components/ui/Button';
 import { PageHeader } from '@/components/shared/PageHeader';
 import { Select } from '@/components/ui/Select';
 import { Input } from '@/components/ui/Input';
-
-const formatCurrency = (value: number) => {
-    return '₺' + new Intl.NumberFormat('tr-TR', { style: 'decimal' }).format(value);
-};
+import { formatCurrency } from '@/utils/formatters';
 
 export const DashboardPage = () => {
     const [summary, setSummary] = useState<DashboardSummary | null>(null);
     const [loading, setLoading] = useState(true);
+    const [error, setError] = useState(false);
     const [lastUpdate, setLastUpdate] = useState<string>('');
     const [dateFilterType, setDateFilterType] = useState('this_week');
     const [customDates, setCustomDates] = useState({ startDate: '', endDate: '' });
@@ -27,7 +25,8 @@ export const DashboardPage = () => {
         let startDate = '';
         let endDate = '';
         if (dateFilterType === 'this_week') {
-            const firstDay = new Date(now.setDate(now.getDate() - now.getDay() + (now.getDay() === 0 ? -6 : 1)));
+            const firstDay = new Date(now);
+            firstDay.setDate(now.getDate() - now.getDay() + (now.getDay() === 0 ? -6 : 1));
             startDate = firstDay.toISOString().split('T')[0];
             endDate = new Date().toISOString().split('T')[0];
         } else if (dateFilterType === 'this_month') {
@@ -45,9 +44,11 @@ export const DashboardPage = () => {
         try {
             const data = await dashboardService.getSummary(dateRange.startDate, dateRange.endDate);
             setSummary(data);
+            setError(false);
             setLastUpdate(new Date().toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' }));
         } catch (err) {
             console.error('Dashboard summary error:', err);
+            setError(true);
             toast.error('Dashboard özeti yüklenemedi');
         } finally {
             setLoading(false);
@@ -75,7 +76,7 @@ export const DashboardPage = () => {
             ['Satis Tutari (TL)', summary.totalRevenue || 0],
         ];
 
-        const csvContent = '\uFEFF' + csvRows.map(row => row.join(',')).join('\n');
+        const csvContent = '\uFEFF' + csvRows.map((row) => row.join(',')).join('\n');
         const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
         const url = URL.createObjectURL(blob);
         const link = document.createElement('a');
@@ -88,9 +89,9 @@ export const DashboardPage = () => {
 
     if (loading) {
         return (
-            <div className="flex flex-col items-center justify-center h-[60vh] gap-4">
+            <div className="flex flex-col items-center justify-center h-[60vh] gap-3">
                 <Loader2 className="w-8 h-8 animate-spin text-zinc-900" />
-                <p className="text-[13px] font-medium text-zinc-500">Gösterge tablosu hazırlanıyor...</p>
+                <p className="text-sm font-medium text-zinc-500">Gösterge tablosu hazırlanıyor...</p>
             </div>
         );
     }
@@ -107,53 +108,92 @@ export const DashboardPage = () => {
     const customerTrend = getTrendData(summary?.trends?.newCustomers, 'geçen haftaya göre');
 
     return (
-        <div className="space-y-6" onClick={() => fetchData()}>
+        <div className="space-y-6 min-w-0">
             <PageHeader
                 title="Genel Bakış"
-                subtitle={`Mağazanızın bugünkü performansı. Son güncellenme: ${lastUpdate}`}
+                subtitle={
+                    lastUpdate
+                        ? `Mağazanızın bugünkü performansı. Son güncellenme: ${lastUpdate}`
+                        : 'Mağazanızın güncel satış ve stok performansı.'
+                }
                 actions={
-                    <>
-                        <div className="flex items-center gap-2">
-                            {dateFilterType === 'custom' && (
-                                <div className="flex items-center gap-2">
-                                    <Input 
-                                        type="date" 
-                                        value={customDates.startDate} 
-                                        onChange={(e) => setCustomDates(prev => ({ ...prev, startDate: e.target.value }))}
-                                        className="h-10 text-sm"
-                                    />
-                                    <span className="text-zinc-400">-</span>
-                                    <Input 
-                                        type="date" 
-                                        value={customDates.endDate} 
-                                        onChange={(e) => setCustomDates(prev => ({ ...prev, endDate: e.target.value }))}
-                                        className="h-10 text-sm"
-                                    />
-                                </div>
-                            )}
-                            <Select 
+                    <div className="flex flex-col sm:flex-row sm:items-center gap-2 w-full sm:w-auto">
+                        {dateFilterType === 'custom' && (
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 w-full sm:w-auto">
+                                <Input
+                                    type="date"
+                                    aria-label="Başlangıç tarihi"
+                                    value={customDates.startDate}
+                                    onChange={(e) => setCustomDates((prev) => ({ ...prev, startDate: e.target.value }))}
+                                    className="min-h-11 sm:min-h-10 text-sm"
+                                />
+                                <Input
+                                    type="date"
+                                    aria-label="Bitiş tarihi"
+                                    value={customDates.endDate}
+                                    onChange={(e) => setCustomDates((prev) => ({ ...prev, endDate: e.target.value }))}
+                                    className="min-h-11 sm:min-h-10 text-sm"
+                                />
+                            </div>
+                        )}
+                        <div className="w-full sm:w-40">
+                            <Select
+                                aria-label="Tarih aralığı seçin"
                                 value={dateFilterType}
                                 onChange={(e) => setDateFilterType(e.target.value)}
-                                className="w-36"
+                                className="min-h-11 sm:min-h-10"
                                 options={[
                                     { value: 'this_week', label: 'Bu Hafta' },
                                     { value: 'this_month', label: 'Bu Ay' },
-                                    { value: 'custom', label: 'Özel Tarih' }
+                                    { value: 'custom', label: 'Özel Tarih' },
                                 ]}
                             />
                         </div>
-                        <Button variant="primary" className="shadow-md" icon={<Download className="w-4 h-4" />} onClick={handleDownloadReport}>
+                        <Button
+                            variant="primary"
+                            className="w-full sm:w-auto shadow-sm"
+                            icon={<Download className="w-4 h-4" />}
+                            onClick={handleDownloadReport}
+                            disabled={!summary}
+                        >
                             Rapor İndir
                         </Button>
-                    </>
+                    </div>
                 }
             />
 
+            {error && !summary && (
+                <div className="rounded-2xl border border-red-200 bg-red-50 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="flex items-start gap-3">
+                        <AlertCircle className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
+                        <div>
+                            <p className="text-sm font-semibold text-red-800">Özet verileri yüklenemedi</p>
+                            <p className="text-xs text-red-700 mt-0.5">Bağlantınızı kontrol edip yeniden deneyebilirsiniz.</p>
+                        </div>
+                    </div>
+                    <Button
+                        variant="secondary"
+                        size="sm"
+                        icon={<RefreshCw className="w-4 h-4" />}
+                        onClick={fetchData}
+                        className="w-full sm:w-auto min-h-11 sm:min-h-9"
+                    >
+                        Tekrar Dene
+                    </Button>
+                </div>
+            )}
+
             {/* Stats Grid */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-5">
                 <StatCard
-                    title={dateFilterType === 'this_week' ? 'Haftalık Satış (Brüt)' : dateFilterType === 'this_month' ? 'Aylık Satış (Brüt)' : 'Toplam Satış (Brüt)'}
-                    value={summary ? formatCurrency(summary.totalRevenue) : '₺0'}
+                    title={
+                        dateFilterType === 'this_week'
+                            ? 'Haftalık Satış (Brüt)'
+                            : dateFilterType === 'this_month'
+                                ? 'Aylık Satış (Brüt)'
+                                : 'Toplam Satış (Brüt)'
+                    }
+                    value={summary ? formatCurrency(summary.totalRevenue) : formatCurrency(0)}
                     change={salesTrend.text}
                     icon={Banknote}
                     trend={salesTrend.type}
@@ -170,13 +210,19 @@ export const DashboardPage = () => {
                 <StatCard
                     title="Bekleyen Sipariş"
                     value={String(summary?.pendingOrders || 0)}
-                    change={`${summary?.pendingOrders || 0} Sipariş işlenmedi`}
+                    change={`${summary?.pendingOrders || 0} sipariş işlenmedi`}
                     icon={ShoppingBag}
                     trend="neutral"
                     color="orange"
                 />
                 <StatCard
-                    title={dateFilterType === 'this_week' ? 'Yeni Müşteri (Haftalık)' : dateFilterType === 'this_month' ? 'Yeni Müşteri (Aylık)' : 'Yeni Müşteri'}
+                    title={
+                        dateFilterType === 'this_week'
+                            ? 'Yeni Müşteri (Haftalık)'
+                            : dateFilterType === 'this_month'
+                                ? 'Yeni Müşteri (Aylık)'
+                                : 'Yeni Müşteri'
+                    }
                     value={String(summary?.filteredCustomers || 0)}
                     change={dateFilterType === 'this_week' ? customerTrend.text : ''}
                     icon={Users}

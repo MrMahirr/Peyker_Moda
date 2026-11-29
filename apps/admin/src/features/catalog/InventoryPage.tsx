@@ -1,5 +1,4 @@
 import { useNavigate } from 'react-router-dom';
-import { DashboardLayout } from '@/components/layout/DashboardLayout';
 import { InventoryStats } from './components/InventoryStats';
 import { InventoryFilters } from './components/InventoryFilters';
 import { InventoryTable } from './components/InventoryTable';
@@ -11,7 +10,7 @@ export const InventoryPage = () => {
     const navigate = useNavigate();
 
     return (
-        <DashboardLayout>
+        <>
             <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-6">
                 <div>
                     <PageHeader title="Envanter & Stok" subtitle="Stok ve depo yönetimi." />
@@ -32,6 +31,6 @@ export const InventoryPage = () => {
                 <InventoryTable />
             </div>
 
-        </DashboardLayout>
+        </>
     );
 };

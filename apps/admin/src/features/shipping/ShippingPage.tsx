@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import { Truck, Package, MapPin, BarChart3 } from 'lucide-react';
 import { CarrierList } from './components/CarrierList';
-import { ShipmentCreate } from './components/ShipmentCreate';
 import { ShipmentTracking } from './components/ShipmentTracking';
 import { ShippingRates } from './components/ShippingRates';
 import { DeliveryReport } from './components/DeliveryReport';

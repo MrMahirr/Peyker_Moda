@@ -63,17 +63,16 @@ jobs:
     runs-on: ubuntu-latest
     needs: validate
     env:
-      # Bake modu compose'daki `network: host` için ek entitlement ister; klasik builder kullanılır.
-      COMPOSE_BAKE: "false"
+      # GitHub runner'ının builder'ı compose'daki `build.network: host` için ek yetki
+      # (entitlement) ister; CI'da build ağı override dosyasıyla `default` yapılır.
+      # Sunucuda host ağı gerekli ve sorunsuz çalıştığı için compose dosyası değişmez.
+      COMPOSE_FILES: -f docker-compose.prod.yml -f docker-compose.ci.yml --env-file .env.docker
 
     steps:
       - name: Kodu indir
         uses: actions/checkout@v4
 
-      # setup-buildx-action kullanılmaz: docker-container sürücüsü compose'daki
-      # `network: host` için ek yetki ister. Sunucudaki gibi varsayılan sürücü kullanılır.
-
-      - name: Test için geçici .env.docker oluştur
+      - name: Test için geçici .env.docker ve CI build override'ı oluştur
         run: |
           cat <<'EOF' > .env.docker
           POSTGRES_PASSWORD=ci_mock_postgres_password
@@ -82,11 +81,18 @@ jobs:
           JWT_SECRET=ci_mock_jwt_secret_value_for_docker_build_validation
           ADMIN_PASSWORD=ci_mock_admin_password
           EOF
+          cat <<'EOF' > docker-compose.ci.yml
+          services:
+            api: { build: { network: default } }
+            admin: { build: { network: default } }
+            storefront: { build: { network: default } }
+            nginx: { build: { network: default } }
+          EOF
 
       - name: Paylaşımlı ağı oluştur ve Compose yapılandırmasını doğrula
         run: |
           docker network inspect peyker_shared >/dev/null 2>&1 || docker network create peyker_shared
-          docker compose -f docker-compose.prod.yml --env-file .env.docker config -q
+          docker compose $COMPOSE_FILES config -q
 
       - name: Production Docker image'larını derle
-        run: docker compose -f docker-compose.prod.yml --env-file .env.docker build api admin storefront nginx
+        run: docker compose $COMPOSE_FILES build api admin storefront nginx

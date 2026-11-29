@@ -80,7 +80,6 @@ export const StockAdjuster = ({
           <div className="flex-1 min-w-0">
             <input
               type="text"
-              inputMode="numeric"
               placeholder="+ / -"
               aria-label="Stok değişim miktarı"
               value={adjustment}
@@ -139,7 +138,6 @@ export const StockAdjuster = ({
           <Input
             label="Değişim (+/-)"
             type="text"
-            inputMode="numeric"
             placeholder="Örn: +15 veya -5"
             value={adjustment}
             onChange={handleAdjustmentChange}

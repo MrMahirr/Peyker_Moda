@@ -45,6 +45,11 @@ export const AddProductPage = ({ onClose, onSuccess, isModal }: AddProductPagePr
   const [isLoading, setIsLoading] = useState(Boolean(id));
   const [loadError, setLoadError] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [existingSingleVariant, setExistingSingleVariant] = useState<{
+    id: string;
+    sku: string;
+    barcode?: string;
+  } | null>(null);
 
   const form = useForm<ProductFormInput, unknown, ProductFormData>({
     resolver: zodResolver(productSchema),
@@ -64,7 +69,13 @@ export const AddProductPage = ({ onClose, onSuccess, isModal }: AddProductPagePr
     },
   });
 
-  const { handleSubmit, watch, trigger, setValue } = form;
+  const {
+    handleSubmit,
+    watch,
+    trigger,
+    setValue,
+    formState: { dirtyFields },
+  } = form;
   const hasVariants = watch('hasVariants');
 
   useEffect(() => {
@@ -75,17 +86,27 @@ export const AddProductPage = ({ onClose, onSuccess, isModal }: AddProductPagePr
       try {
         const product = await productsService.getById(id);
         if (!active) return;
+        const singleVariant = product.variants?.length === 1 ? product.variants[0] : null;
+        const parsedCost = product.cost != null ? Number(product.cost) : 0;
+
+        setExistingSingleVariant(
+          singleVariant
+            ? {
+                id: singleVariant.id,
+                sku: singleVariant.sku,
+                barcode: singleVariant.barcode,
+              }
+            : null,
+        );
+
         form.reset({
           name: product.name,
           description: product.description || '',
           category: product.category?.id || '',
           sku: product.sku,
           price: product.basePrice,
-          costPrice: 0,
-          stock:
-            product.variants?.length === 1
-              ? product.variants[0].stock
-              : product.totalStock || 0,
+          costPrice: Number.isFinite(parsedCost) ? parsedCost : 0,
+          stock: singleVariant ? singleVariant.stock : product.totalStock || 0,
           manageStock: true,
           hasVariants: (product.variants?.length || 0) > 1,
           images: product.images || [],
@@ -139,12 +160,17 @@ export const AddProductPage = ({ onClose, onSuccess, isModal }: AddProductPagePr
         })
         .filter((mediaId): mediaId is string => typeof mediaId === 'string' && mediaId.length > 10);
 
+      const hasCostInput =
+        typeof data.costPrice === 'number' &&
+        Number.isFinite(data.costPrice) &&
+        (data.costPrice > 0 || (Boolean(id) && Boolean(dirtyFields.costPrice)));
+
       const productData: CreateProductDto = {
         name: data.name,
         sku: data.sku,
         description: data.description,
         price: data.price,
-        cost: data.costPrice || undefined,
+        cost: hasCostInput ? data.costPrice : undefined,
         categoryId: data.category,
         isActive: true,
         mediaIds: mediaIds.length > 0 ? mediaIds : undefined,
@@ -159,11 +185,16 @@ export const AddProductPage = ({ onClose, onSuccess, isModal }: AddProductPagePr
           color: v.color || undefined,
         }));
       } else if (data.manageStock) {
+        const singleVariantSku =
+          id && existingSingleVariant?.sku ? existingSingleVariant.sku : `${data.sku}-STD`;
         productData.variants = [
           {
-            sku: `${data.sku}-STD`,
+            sku: singleVariantSku,
             price: data.price,
             stock: Number.isFinite(data.stock) ? Math.max(0, Math.round(Number(data.stock))) : 0,
+            ...(id && existingSingleVariant?.barcode
+              ? { barcode: existingSingleVariant.barcode }
+              : {}),
           },
         ];
       }

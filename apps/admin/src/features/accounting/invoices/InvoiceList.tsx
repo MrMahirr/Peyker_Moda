@@ -55,7 +55,7 @@ export const InvoiceList = () => {
         try {
             await downloadInvoicePdf(invoice.id, invoice.invoiceNumber);
             toast.success('Fatura PDF olarak indirildi', { className: 'font-medium' });
-        } catch (err) {
+        } catch {
             toast.error('PDF indirilemedi', { className: 'font-medium' });
         } finally {
             setDownloading(null);
@@ -67,7 +67,7 @@ export const InvoiceList = () => {
             await invoicesService.markAsPaid(id);
             toast.success('Fatura tahsil edildi', { className: 'font-medium py-3 px-4 shadow-xl' });
             fetchInvoices();
-        } catch (err) {
+        } catch {
             toast.error('İşlem başarısız', { className: 'font-medium' });
         }
     };
@@ -88,7 +88,7 @@ export const InvoiceList = () => {
                     await invoicesService.cancel(id);
                     toast.success('Fatura silindi/iptal edildi', { className: 'font-medium py-3 px-4 shadow-xl' });
                     fetchInvoices();
-                } catch (err) {
+                } catch {
                     toast.error('Silme işlemi başarısız', { className: 'font-medium' });
                 }
             }

@@ -15,8 +15,6 @@ import {
   Wallet, 
   Calendar, 
   Tag, 
-  CreditCard, 
-  Type,
   Loader2
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
@@ -79,6 +77,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({ isOpen, onCl
     },
   });
 
+  // eslint-disable-next-line react-hooks/incompatible-library -- React Hook Form watch fonksiyonu React Compiler ile uyumsuz
   const transactionType = watch('type');
 
   const onSubmit = async (data: TransactionFormValues) => {

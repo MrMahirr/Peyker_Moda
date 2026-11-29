@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { DataGrid } from '@/components/shared/DataGrid';
 import { Badge } from '@/components/ui/Badge';
-import { Loader2, Package } from 'lucide-react';
+import { Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { ordersService } from '../../sales/services/orders.service';
 import type { Shipment, ShipmentStatus } from '../types';
@@ -37,7 +37,7 @@ export const ShipmentTracking = () => {
                 }));
                 
                 setShipments(mappedShipments);
-            } catch (error) {
+            } catch {
                 toast.error('Gönderiler yüklenemedi');
             } finally {
                 setLoading(false);

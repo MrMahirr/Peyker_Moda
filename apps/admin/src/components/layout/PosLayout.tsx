@@ -1,7 +1,9 @@
+import { Suspense } from 'react';
 import { Outlet } from 'react-router-dom';
 import { useAuth } from '@/context/AuthContext';
 import { useNavigate } from 'react-router-dom';
 import { LogOut, Store } from 'lucide-react';
+import { PageLoader } from '@/components/shared/PageLoader';
 
 export const PosLayout = () => {
   const { logout } = useAuth();
@@ -38,7 +40,9 @@ export const PosLayout = () => {
 
       {/* POS Content */}
       <main className="flex-1 overflow-hidden">
-        <Outlet />
+        <Suspense fallback={<PageLoader />}>
+          <Outlet />
+        </Suspense>
       </main>
     </div>
   );

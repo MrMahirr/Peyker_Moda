@@ -1,7 +1,7 @@
 import { NavLink, useLocation } from 'react-router-dom';
 import { cn } from '../../lib/utils';
 import { ChevronDown } from 'lucide-react';
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 
 interface NavChild {
   title: string;
@@ -23,10 +23,14 @@ interface SidebarItemProps {
 
 export const SidebarItem = ({ item, isSidebarOpen, Icon, isActiveParent, location }: SidebarItemProps) => {
   const [isOpen, setIsOpen] = useState(!!isActiveParent);
+  const [prevIsActiveParent, setPrevIsActiveParent] = useState(isActiveParent);
 
-  useEffect(() => {
-    if (isActiveParent) setIsOpen(true);
-  }, [isActiveParent]);
+  if (isActiveParent !== prevIsActiveParent) {
+    setPrevIsActiveParent(isActiveParent);
+    if (isActiveParent) {
+      setIsOpen(true);
+    }
+  }
 
   const handleToggle = (e: React.MouseEvent) => {
     e.preventDefault();

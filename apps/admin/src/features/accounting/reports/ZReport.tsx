@@ -1,5 +1,4 @@
 import { useState, useEffect } from 'react';
-import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Printer, Calendar, ArrowUpRight, ArrowDownLeft, CreditCard, Banknote, Info, Loader2 } from 'lucide-react';
 import { zReportService, ZReportData } from '../services/zreport.service';

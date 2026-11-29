@@ -4,13 +4,14 @@ import { cn } from '../../lib/utils';
 import {
   LayoutDashboard, Users, Shirt, LogOut, Menu,
   ShoppingCart, Megaphone, RefreshCcw, Banknote, Settings,
-  Package, UserCheck, Bell, Search, ChevronRight
+  Package, UserCheck, ChevronRight
 } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
-import { useState, useRef, useEffect } from 'react';
+import { useState, useRef, useEffect, Suspense } from 'react';
 import { SidebarItem } from './SidebarItem';
 import { NotificationDropdown } from '../../features/notifications/components/NotificationDropdown';
 import { GlobalSearch } from '../shared/GlobalSearch';
+import { PageLoader } from '../shared/PageLoader';
 
 const IconMap: Record<string, React.ElementType> = {
   dashboard: LayoutDashboard,
@@ -203,7 +204,9 @@ export const AdminLayout = () => {
         {/* Content */}
         <main className="flex-1 overflow-x-hidden overflow-y-auto bg-background p-6 lg:p-8">
           <div className="max-w-[1400px] mx-auto">
-            <Outlet />
+            <Suspense fallback={<PageLoader />}>
+              <Outlet />
+            </Suspense>
           </div>
         </main>
       </div>

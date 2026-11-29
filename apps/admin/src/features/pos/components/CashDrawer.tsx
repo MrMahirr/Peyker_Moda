@@ -5,7 +5,6 @@ import { DollarSign, LogIn, LogOut, Loader2, Calculator } from 'lucide-react';
 import { toast } from 'sonner';
 import { posService } from '../services/pos.service';
 import type { PosSession } from '../services/pos.service';
-import type { CashDrawerSummary } from '../types';
 
 interface CashDrawerProps {
     onSessionChange?: () => void;

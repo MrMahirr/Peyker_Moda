@@ -1,5 +1,5 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { Bell, Check, Trash2, Info, CheckCircle, AlertTriangle, XCircle, Clock } from 'lucide-react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { Bell, Check, Trash2, Info, CheckCircle, AlertTriangle, XCircle } from 'lucide-react';
 import { formatDistanceToNow } from 'date-fns';
 import { tr } from 'date-fns/locale';
 import { socket } from '../../../lib/socket';
@@ -12,7 +12,20 @@ export const NotificationDropdown = () => {
     const [unreadCount, setUnreadCount] = useState(0);
     const dropdownRef = useRef<HTMLDivElement>(null);
 
+    const fetchNotifications = useCallback(async () => {
+        try {
+            const data = await notificationService.getAll();
+            setNotifications(Array.isArray(data) ? data : []);
+            const count = await notificationService.getUnreadCount();
+            setUnreadCount(typeof count === 'number' ? count : 0);
+        } catch (error) {
+            console.error('Bildirimler yüklenemedi:', error);
+            setNotifications([]);
+        }
+    }, []);
+
     useEffect(() => {
+        // eslint-disable-next-line react-hooks/set-state-in-effect -- mount'ta API'den ilk bildirim listesini çekme (dış sistem senkronizasyonu)
         fetchNotifications();
         
         socket.on('notification:push', (payload: any) => {
@@ -38,7 +51,7 @@ export const NotificationDropdown = () => {
         return () => {
             socket.off('notification:push');
         };
-    }, []);
+    }, [fetchNotifications]);
 
     useEffect(() => {
         const handleClickOutside = (event: MouseEvent) => {
@@ -55,18 +68,6 @@ export const NotificationDropdown = () => {
         };
     }, [isOpen]);
 
-    const fetchNotifications = async () => {
-        try {
-            const data = await notificationService.getAll();
-            setNotifications(Array.isArray(data) ? data : []);
-            const count = await notificationService.getUnreadCount();
-            setUnreadCount(typeof count === 'number' ? count : 0);
-        } catch (error) {
-            console.error('Bildirimler yüklenemedi:', error);
-            setNotifications([]);
-        }
-    };
-
     const handleMarkAsRead = async (id: string) => {
         try {
             await notificationService.markAsRead(id);
@@ -74,7 +75,7 @@ export const NotificationDropdown = () => {
                 prev.map(n => n.id === id ? { ...n, isRead: true } : n)
             );
             setUnreadCount(prev => Math.max(0, prev - 1));
-        } catch (error) {
+        } catch {
             toast.error('İşlem başarısız');
         }
     };
@@ -85,7 +86,7 @@ export const NotificationDropdown = () => {
             setNotifications(prev => prev.map(n => ({ ...n, isRead: true })));
             setUnreadCount(0);
             toast.success('Tüm bildirimler okundu olarak işaretlendi');
-        } catch (error) {
+        } catch {
             toast.error('İşlem başarısız');
         }
     };
@@ -98,7 +99,7 @@ export const NotificationDropdown = () => {
             if (notifications.find(n => n.id === id && !n.isRead)) {
                 setUnreadCount(prev => Math.max(0, prev - 1));
             }
-        } catch (error) {
+        } catch {
             toast.error('Silme işlemi başarısız');
         }
     };

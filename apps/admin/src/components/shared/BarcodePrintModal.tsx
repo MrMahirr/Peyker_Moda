@@ -1,7 +1,6 @@
 import React, { useState } from 'react';
 import { Modal } from '@/components/ui/Modal';
 import { Button } from '@/components/ui/Button';
-import { Input } from '@/components/ui/Input';
 import { Printer, Minus, Plus } from 'lucide-react';
 import { BarcodeDisplay } from './BarcodeDisplay';
 import { renderLabelHtml, LABEL_PRINT_STYLES, BARCODE_RENDER_OPTIONS, JSBARCODE_CDN_URL } from './labelPrint';

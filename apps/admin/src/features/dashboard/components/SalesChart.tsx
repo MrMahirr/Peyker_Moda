@@ -15,7 +15,7 @@ export const SalesChart = ({ dateRange }: { dateRange?: { startDate: string, end
             try {
                 const res = await dashboardService.getSalesChart('day', dateRange?.startDate, dateRange?.endDate);
                 const chartData = res.map((item) => {
-                    const [year, month, day] = item.date.split('-');
+                    const [, month, day] = item.date.split('-');
                     return {
                         name: day ? `${day}/${month}` : item.date,
                         gelir: item.amount,

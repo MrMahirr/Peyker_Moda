@@ -114,7 +114,7 @@ export const PosProductGrid = () => {
                     if (fetchedProduct) {
                       productMatch = fetchedProduct;
                     }
-                  } catch (err) {
+                  } catch {
                     // Backend sorgusu başarısız olursa veya ürün yoksa sessizce devam et
                   }
                 }

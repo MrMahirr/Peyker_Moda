@@ -1,4 +1,4 @@
-import { useCallback, useState, useEffect } from 'react';
+import { useCallback, useState, useEffect, useRef } from 'react';
 import { useDropzone } from 'react-dropzone';
 import { cn } from '../../lib/utils';
 import { Upload, X, Loader2, Star } from 'lucide-react';
@@ -22,9 +22,14 @@ export function ImageUpload({
 }: ImageUploadProps) {
     const [loading, setLoading] = useState(false);
     const [previews, setPreviews] = useState<any[]>(value);
+    const previewsRef = useRef(previews);
 
     useEffect(() => {
-        if (value && JSON.stringify(value) !== JSON.stringify(previews)) {
+        previewsRef.current = previews;
+    }, [previews]);
+
+    useEffect(() => {
+        if (value && JSON.stringify(value) !== JSON.stringify(previewsRef.current)) {
             setPreviews(value);
         }
     }, [value]);
@@ -52,7 +57,7 @@ export function ImageUpload({
         } finally {
             setLoading(false);
         }
-    }, [previews, maxFiles, onChange]);
+    }, [previews, maxFiles, onChange, folder]);
 
     const removeImage = async (indexToRemove: number) => {
         const itemToRemove = previews[indexToRemove];

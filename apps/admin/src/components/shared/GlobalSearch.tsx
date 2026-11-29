@@ -2,7 +2,6 @@ import { useState, useEffect, useRef } from 'react';
 import { Search, Loader2, Package, Users, ShoppingBag } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { dashboardService } from '@/features/dashboard/services/dashboard.service';
-import { cn } from '@/lib/utils';
 
 interface SearchResult {
     products: any[];

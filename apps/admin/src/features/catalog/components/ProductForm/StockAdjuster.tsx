@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import { Input } from '@/components/ui/Input';
 import { Plus, Minus, ArrowRight } from 'lucide-react';
 import { cn } from '@/lib/utils';
@@ -15,16 +15,21 @@ export const StockAdjuster = ({ value, onChange, className, isVariant = false }:
     // bu yüzden ilk gelen value gerçek mevcut stoktur.
     const [currentStock] = useState<number>(Number(value) || 0);
     const [adjustment, setAdjustment] = useState<string>('0');
+    const [prevValue, setPrevValue] = useState(value);
 
-    // Sadece component ilk yüklendiğinde veya mevcut stok değiştiğinde
-    useEffect(() => {
-        if (value !== currentStock && (adjustment === '0' || adjustment === '')) {
-            const diff = value - currentStock;
-            setAdjustment(diff > 0 ? `+${diff}` : `${diff}`);
-        } else if (value === currentStock && adjustment !== '0') {
-            setAdjustment('0');
+    if (value !== prevValue) {
+        setPrevValue(value);
+        const parsed = parseInt(adjustment, 10);
+        const expected = Math.max(0, currentStock + (isNaN(parsed) ? 0 : parsed));
+        if (value !== expected) {
+            if (value === currentStock) {
+                setAdjustment('0');
+            } else {
+                const diff = value - currentStock;
+                setAdjustment(diff > 0 ? `+${diff}` : `${diff}`);
+            }
         }
-    }, [value, currentStock]);
+    }
 
     const handleAdjustmentChange = (e: React.ChangeEvent<HTMLInputElement>) => {
         const val = e.target.value;

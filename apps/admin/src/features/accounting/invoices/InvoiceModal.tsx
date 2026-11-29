@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo } from 'react';
+import React, { useMemo } from 'react';
 import { useForm, useFieldArray } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import * as z from 'zod';
@@ -67,6 +67,7 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ isOpen, onClose, onS
     name: "items",
   });
 
+  // eslint-disable-next-line react-hooks/incompatible-library -- React Hook Form watch fonksiyonu React Compiler ile uyumsuz
   const watchItems = watch("items");
   const invoiceType = watch("type");
 

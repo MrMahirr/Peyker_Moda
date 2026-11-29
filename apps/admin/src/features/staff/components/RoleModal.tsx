@@ -5,7 +5,7 @@ import { Textarea } from '@/components/ui/Textarea';
 import { Button } from '@/components/ui/Button';
 import { PermissionTree, PermissionGroup } from './PermissionTree';
 import { toast } from 'sonner';
-import { staffService, RoleInput } from '../services/staff.service';
+import { staffService } from '../services/staff.service';
 import type { Permission } from '../types';
 
 interface RoleModalProps {

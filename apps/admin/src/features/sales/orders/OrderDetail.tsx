@@ -20,13 +20,6 @@ const formatDate = (date: string) => {
     });
 };
 
-const STATUS_OPTIONS = [
-    { value: 'PENDING', label: 'Beklemede' },
-    { value: 'PROCESSING', label: 'Hazırlanıyor' },
-    { value: 'SHIPPED', label: 'Kargoda' },
-    { value: 'DELIVERED', label: 'Teslim Edildi' },
-];
-
 export const OrderDetail = () => {
     const { id } = useParams<{ id: string }>();
     const navigate = useNavigate();

@@ -13,7 +13,7 @@ import {
 import { Button } from '../ui/Button';
 import { Input } from '../ui/Input';
 import { cn } from '../../lib/utils';
-import { ChevronDown, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Search, ArrowUpDown, ArrowUp, ArrowDown } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Search, ArrowUpDown, ArrowUp, ArrowDown } from 'lucide-react';
 
 interface DataGridProps<TData, TValue> {
     columns: ColumnDef<TData, TValue>[];
@@ -31,6 +31,7 @@ export function DataGrid<TData, TValue>({
     const [sorting, setSorting] = useState<SortingState>([]);
     const [columnFilters, setColumnFilters] = useState<ColumnFiltersState>([]);
 
+    // eslint-disable-next-line react-hooks/incompatible-library -- TanStack Table useReactTable kütüphanesi React Compiler ile uyumsuz
     const table = useReactTable({
         data,
         columns,
@@ -144,8 +145,9 @@ export function DataGrid<TData, TValue>({
             </div>
             <div className="flex items-center justify-end space-x-2">
                 <div className="flex-1 text-sm text-muted-foreground">
-                    {table.getFilteredSelectedRowModel().rows.length} of{" "}
-                    {table.getFilteredRowModel().rows.length} row(s) selected.
+                    {table.getFilteredSelectedRowModel().rows.length > 0
+                        ? `${table.getFilteredRowModel().rows.length} kayıttan ${table.getFilteredSelectedRowModel().rows.length} seçili`
+                        : `Toplam ${table.getFilteredRowModel().rows.length} kayıt`}
                 </div>
                 <div className="space-x-2 flex items-center">
                     <Button
@@ -153,6 +155,7 @@ export function DataGrid<TData, TValue>({
                         size="sm"
                         onClick={() => table.previousPage()}
                         disabled={!table.getCanPreviousPage()}
+                        aria-label="Önceki sayfa"
                     >
                         <ChevronLeft className="h-4 w-4" />
                     </Button>
@@ -161,6 +164,7 @@ export function DataGrid<TData, TValue>({
                         size="sm"
                         onClick={() => table.nextPage()}
                         disabled={!table.getCanNextPage()}
+                        aria-label="Sonraki sayfa"
                     >
                         <ChevronRight className="h-4 w-4" />
                     </Button>

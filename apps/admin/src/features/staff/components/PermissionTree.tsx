@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { cn } from '@/lib/utils';
 
 export interface PermissionNode {
@@ -59,13 +59,15 @@ const DEFAULT_GROUPS: PermissionGroup[] = [
 ];
 
 export const PermissionTree = ({ groups = DEFAULT_GROUPS, value, onChange }: PermissionTreeProps) => {
+    const [prevValue, setPrevValue] = useState(value);
     const [selected, setSelected] = useState<string[]>(value || []);
 
-    useEffect(() => {
-        if (value) {
+    if (value !== prevValue) {
+        setPrevValue(value);
+        if (value !== undefined) {
             setSelected(value);
         }
-    }, [value]);
+    }
 
     const togglePermission = (id: string) => {
         setSelected((prev) => {

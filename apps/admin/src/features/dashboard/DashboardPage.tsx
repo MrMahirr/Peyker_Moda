@@ -4,7 +4,7 @@ import { StatCard } from './components/StatCard';
 import { SalesChart } from './components/SalesChart';
 import { InventoryAlerts } from './components/InventoryAlerts';
 import { RecentTransactions } from './components/RecentTransactions';
-import { Banknote, ShoppingBag, Users, TrendingUp, Loader2, Download, Calendar } from 'lucide-react';
+import { Banknote, ShoppingBag, Users, TrendingUp, Loader2, Download } from 'lucide-react';
 import { dashboardService, DashboardSummary } from './services/dashboard.service';
 import { Button } from '@/components/ui/Button';
 import { PageHeader } from '@/components/shared/PageHeader';

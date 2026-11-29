@@ -30,7 +30,7 @@ const statusLabels: Record<BulkMessageJob['status'], string> = {
 };
 
 export const BulkMessageSender = () => {
-    const [channelStatuses, setChannelStatuses] = useState<MessagingChannelStatus[]>([]);
+    const [channelStatuses] = useState<MessagingChannelStatus[]>([]);
     const [jobs, setJobs] = useState<BulkMessageJob[]>([]);
     const [loading, setLoading] = useState(true);
     const [submitting, setSubmitting] = useState(false);

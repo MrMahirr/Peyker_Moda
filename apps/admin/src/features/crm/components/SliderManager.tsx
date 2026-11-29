@@ -49,7 +49,7 @@ export function SliderManager() {
         await createBanner(formData);
       }
       setIsModalOpen(false);
-    } catch (error) {
+    } catch {
       // Error handled by hook
     }
   };

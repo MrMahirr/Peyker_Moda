@@ -38,7 +38,7 @@ export const UserList = () => {
                 await staffService.delete(id);
                 setUsers(prev => prev.filter(u => u.id !== id));
                 toast.success('Kullanıcı silindi', { className: 'font-medium' });
-            } catch (error) {
+            } catch {
                 toast.error('Silme işlemi başarısız', { className: 'font-medium' });
             }
         }
@@ -51,7 +51,7 @@ export const UserList = () => {
                 u.id === id ? { ...u, isActive: !currentStatus } : u
             ));
             toast.success(!currentStatus ? 'Kullanıcı aktifleştirildi' : 'Kullanıcı pasifleştirildi', { className: 'font-medium py-3 px-4 shadow-xl' });
-        } catch (error) {
+        } catch {
             toast.error('Durum değiştirilemedi', { className: 'font-medium' });
         }
     };

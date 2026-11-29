@@ -2,8 +2,7 @@ import { useEffect, useState } from 'react';
 import { ColumnDef } from '@tanstack/react-table';
 import { DataGrid } from '@/components/shared/DataGrid';
 import { Button } from '@/components/ui/Button';
-import { Plus, Loader2, Trash, ToggleLeft, ToggleRight, Sparkles } from 'lucide-react';
-import { useNavigate } from 'react-router-dom';
+import { Plus, Loader2, Trash, ToggleLeft, ToggleRight } from 'lucide-react';
 import { toast } from 'sonner';
 import { showDeleteConfirm } from '@/utils/swal';
 import { campaignsService, Campaign } from '../services/campaigns.service';
@@ -12,7 +11,6 @@ import { PageHeader } from '@/components/shared/PageHeader';
 import { CampaignModal } from './CampaignForm';
 
 export const CampaignList = () => {
-    const navigate = useNavigate();
     const [campaigns, setCampaigns] = useState<Campaign[]>([]);
     const [loading, setLoading] = useState(true);
 

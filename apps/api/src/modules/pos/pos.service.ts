@@ -22,6 +22,7 @@ import {
   OrderSource,
   Prisma,
 } from '@prisma/client';
+import { NOT_DELETED } from '../products/products.constants';
 
 @Injectable()
 export class PosService {
@@ -35,11 +36,11 @@ export class PosService {
   async getProducts(search?: string, categoryId?: string) {
     const where: any = {
       isActive: true,
+      product: {
+        ...NOT_DELETED,
+        ...(categoryId ? { categoryId } : {}),
+      },
     };
-
-    if (categoryId) {
-      where.product = { categoryId };
-    }
 
     if (search) {
       where.OR = [
@@ -68,7 +69,10 @@ export class PosService {
       if (v.product.images) {
         const imgs = v.product.images as any[];
         if (Array.isArray(imgs) && imgs.length > 0) {
-          imageUrl = typeof imgs[0] === 'object' && imgs[0] !== null ? imgs[0].url : imgs[0];
+          imageUrl =
+            typeof imgs[0] === 'object' && imgs[0] !== null
+              ? imgs[0].url
+              : imgs[0];
         }
       }
 
@@ -93,6 +97,7 @@ export class PosService {
       where: {
         OR: [{ barcode }, { product: { barcode } }],
         isActive: true,
+        product: NOT_DELETED,
       },
       include: {
         product: { include: { category: true } },
@@ -112,7 +117,10 @@ export class PosService {
     if (variant.product.images) {
       const imgs = variant.product.images as any[];
       if (Array.isArray(imgs) && imgs.length > 0) {
-        imageUrl = typeof imgs[0] === 'object' && imgs[0] !== null ? imgs[0].url : imgs[0];
+        imageUrl =
+          typeof imgs[0] === 'object' && imgs[0] !== null
+            ? imgs[0].url
+            : imgs[0];
       }
     }
 
@@ -140,8 +148,8 @@ export class PosService {
       const orderItems: Prisma.OrderItemUncheckedCreateWithoutOrderInput[] = [];
 
       for (const item of saleDto.items) {
-        const variant = await tx.variant.findUnique({
-          where: { id: item.variantId },
+        const variant = await tx.variant.findFirst({
+          where: { id: item.variantId, product: NOT_DELETED },
           include: { product: true },
         });
 
@@ -223,7 +231,11 @@ export class PosService {
       // Stokları düşür
       for (const [variantId, quantity] of variantQuantities.entries()) {
         const stockUpdate = await tx.variant.updateMany({
-          where: { id: variantId, stock: { gte: quantity } },
+          where: {
+            id: variantId,
+            stock: { gte: quantity },
+            product: NOT_DELETED,
+          },
           data: { stock: { decrement: quantity } },
         });
 

@@ -7,6 +7,7 @@ import {
 import { PrismaService } from '../../prisma/prisma.service';
 import { CreateVariantDto, UpdateVariantDto } from './dto';
 import { generateSku, generateBarcode } from '../../common/utils';
+import { NOT_DELETED } from '../products/products.constants';
 
 @Injectable()
 export class VariantsService {
@@ -18,8 +19,8 @@ export class VariantsService {
    * Ürüne ait varyantları getir
    */
   async findByProduct(productId: string) {
-    const product = await this.prisma.product.findUnique({
-      where: { id: productId },
+    const product = await this.prisma.product.findFirst({
+      where: { id: productId, ...NOT_DELETED },
     });
 
     if (!product) {
@@ -27,7 +28,7 @@ export class VariantsService {
     }
 
     return this.prisma.variant.findMany({
-      where: { productId },
+      where: { productId, product: NOT_DELETED },
       orderBy: [{ color: 'asc' }, { size: 'asc' }],
     });
   }
@@ -36,8 +37,8 @@ export class VariantsService {
    * Varyant detayı
    */
   async findOne(id: string) {
-    const variant = await this.prisma.variant.findUnique({
-      where: { id },
+    const variant = await this.prisma.variant.findFirst({
+      where: { id, product: NOT_DELETED },
       include: {
         product: {
           select: { id: true, name: true, sku: true },
@@ -56,8 +57,8 @@ export class VariantsService {
    * Yeni varyant oluştur
    */
   async create(productId: string, createVariantDto: CreateVariantDto) {
-    const product = await this.prisma.product.findUnique({
-      where: { id: productId },
+    const product = await this.prisma.product.findFirst({
+      where: { id: productId, ...NOT_DELETED },
     });
 
     if (!product) {
@@ -189,8 +190,8 @@ export class VariantsService {
     colors: { name: string; code?: string }[],
     baseStock = 0,
   ) {
-    const product = await this.prisma.product.findUnique({
-      where: { id: productId },
+    const product = await this.prisma.product.findFirst({
+      where: { id: productId, ...NOT_DELETED },
     });
 
     if (!product) {

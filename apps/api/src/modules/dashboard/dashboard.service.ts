@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { DashboardQueryDto } from './dto';
 import { OrderStatus, PaymentStatus } from '@prisma/client';
+import { NOT_DELETED } from '../products/products.constants';
 
 @Injectable()
 export class DashboardService {
@@ -67,7 +68,7 @@ export class DashboardService {
       }),
       // Toplam ürün
       this.prisma.product.count({
-        where: { isActive: true },
+        where: { isActive: true, ...NOT_DELETED },
       }),
       // Bekleyen siparişler
       this.prisma.order.count({
@@ -231,6 +232,9 @@ export class DashboardService {
           createdAt: dateFilter,
           status: { not: OrderStatus.CANCELLED },
         },
+        variant: {
+          product: NOT_DELETED,
+        },
       },
       _sum: { quantity: true, total: true },
       orderBy: { _sum: { quantity: 'desc' } },
@@ -240,8 +244,8 @@ export class DashboardService {
     // Ürün detaylarını getir
     const products = await Promise.all(
       topProducts.map(async (item) => {
-        const variant = await this.prisma.variant.findUnique({
-          where: { id: item.variantId },
+        const variant = await this.prisma.variant.findFirst({
+          where: { id: item.variantId, product: NOT_DELETED },
           include: {
             product: {
               select: { id: true, name: true, sku: true },
@@ -270,7 +274,7 @@ export class DashboardService {
     const lowStock = await this.prisma.variant.findMany({
       where: {
         stock: { lte: threshold },
-        product: { isActive: true },
+        product: { isActive: true, ...NOT_DELETED },
       },
       include: {
         product: {
@@ -408,6 +412,7 @@ export class DashboardService {
       // Ürünler
       this.prisma.product.findMany({
         where: {
+          ...NOT_DELETED,
           OR: [
             { name: { contains: q, mode: 'insensitive' } },
             { sku: { contains: q, mode: 'insensitive' } },

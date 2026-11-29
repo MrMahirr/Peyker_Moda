@@ -4,6 +4,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
+import { NOT_DELETED } from '../products/products.constants';
 import {
   PriceListAdjustmentType,
   PriceListMetadataResponse,
@@ -37,7 +38,7 @@ export class PriceListsReferenceService {
         select: { id: true, name: true },
       }),
       this.prisma.product.findMany({
-        where: { isActive: true },
+        where: { isActive: true, ...NOT_DELETED },
         orderBy: { name: 'asc' },
         select: { id: true, name: true, sku: true },
       }),
@@ -52,6 +53,7 @@ export class PriceListsReferenceService {
 
   async resolveReferences(
     input: ResolvePriceListInput,
+    options?: { allowDeletedProduct?: boolean },
   ): Promise<ResolvedPriceListReferences> {
     this.validateBusinessRules(input);
 
@@ -86,8 +88,11 @@ export class PriceListsReferenceService {
     }
 
     if (input.scopeType === PriceListScopeType.PRODUCT) {
-      const product = await this.prisma.product.findUnique({
-        where: { id: input.productId as string },
+      const product = await this.prisma.product.findFirst({
+        where: {
+          id: input.productId as string,
+          ...(options?.allowDeletedProduct ? {} : NOT_DELETED),
+        },
         select: { id: true, name: true },
       });
 

@@ -8,6 +8,7 @@ import {
 import { PrismaService } from '../../prisma/prisma.service';
 import { CreateCategoryDto, UpdateCategoryDto, CategoryQueryDto } from './dto';
 import { slugify } from '../../common/utils';
+import { NOT_DELETED } from '../products/products.constants';
 
 @Injectable()
 export class CategoriesService {
@@ -38,7 +39,7 @@ export class CategoriesService {
       orderBy: [{ order: 'asc' }, { name: 'asc' }],
       include: query.includeChildren
         ? {
-            _count: { select: { products: true } },
+            _count: { select: { products: { where: NOT_DELETED } } },
             children: {
               where:
                 query.isActive !== undefined
@@ -46,7 +47,7 @@ export class CategoriesService {
                   : {},
               orderBy: [{ order: 'asc' }, { name: 'asc' }],
               include: {
-                _count: { select: { products: true } },
+                _count: { select: { products: { where: NOT_DELETED } } },
                 children: {
                   where:
                     query.isActive !== undefined
@@ -54,13 +55,13 @@ export class CategoriesService {
                       : {},
                   orderBy: [{ order: 'asc' }, { name: 'asc' }],
                   include: {
-                    _count: { select: { products: true } },
+                    _count: { select: { products: { where: NOT_DELETED } } },
                   },
                 },
               },
             },
           }
-        : { _count: { select: { products: true } } },
+        : { _count: { select: { products: { where: NOT_DELETED } } } },
     });
 
     return categories;
@@ -74,17 +75,17 @@ export class CategoriesService {
       where: { parentId: null, isActive: true },
       orderBy: [{ order: 'asc' }, { name: 'asc' }],
       include: {
-        _count: { select: { products: true } },
+        _count: { select: { products: { where: NOT_DELETED } } },
         children: {
           where: { isActive: true },
           orderBy: [{ order: 'asc' }, { name: 'asc' }],
           include: {
-            _count: { select: { products: true } },
+            _count: { select: { products: { where: NOT_DELETED } } },
             children: {
               where: { isActive: true },
               orderBy: [{ order: 'asc' }, { name: 'asc' }],
               include: {
-                _count: { select: { products: true } },
+                _count: { select: { products: { where: NOT_DELETED } } },
               },
             },
           },
@@ -117,7 +118,7 @@ export class CategoriesService {
           },
         },
         _count: {
-          select: { products: true },
+          select: { products: { where: NOT_DELETED } },
         },
       },
     });
@@ -242,7 +243,7 @@ export class CategoriesService {
 
     // Ürün sayısını kontrol et
     const productCount = await this.prisma.product.count({
-      where: { categoryId: id },
+      where: { categoryId: id, ...NOT_DELETED },
     });
 
     if (productCount > 0) {

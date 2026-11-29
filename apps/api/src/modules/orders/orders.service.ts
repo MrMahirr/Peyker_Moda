@@ -25,6 +25,7 @@ import {
 } from '@prisma/client';
 import { CargoService } from '../cargo/cargo.service';
 import { EmailService } from '../email/email.service';
+import { NOT_DELETED } from '../products/products.constants';
 
 @Injectable()
 export class OrdersService {
@@ -271,8 +272,8 @@ export class OrdersService {
     const orderItems: any[] = [];
 
     for (const item of createOrderDto.items) {
-      const variant = await this.prisma.variant.findUnique({
-        where: { id: item.variantId },
+      const variant = await this.prisma.variant.findFirst({
+        where: { id: item.variantId, product: NOT_DELETED },
         include: { product: true },
       });
 

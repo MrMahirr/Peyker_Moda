@@ -12,6 +12,7 @@ import {
   SetCollectionProductsDto,
 } from './dto';
 import { slugify } from '../../common/utils';
+import { NOT_DELETED } from '../products/products.constants';
 
 @Injectable()
 export class CollectionsService {
@@ -32,7 +33,7 @@ export class CollectionsService {
     return this.prisma.collection.findMany({
       where,
       orderBy: [{ order: 'asc' }, { name: 'asc' }],
-      include: { _count: { select: { products: true } } },
+      include: { _count: { select: { products: { where: NOT_DELETED } } } },
     });
   }
 
@@ -44,9 +45,10 @@ export class CollectionsService {
       where: { id },
       include: {
         products: {
+          where: NOT_DELETED,
           include: { category: true, variants: true },
         },
-        _count: { select: { products: true } },
+        _count: { select: { products: { where: NOT_DELETED } } },
       },
     });
 
@@ -65,7 +67,7 @@ export class CollectionsService {
       where: { slug },
       include: {
         products: {
-          where: { isActive: true },
+          where: { isActive: true, ...NOT_DELETED },
           include: { category: true, variants: true },
         },
       },
@@ -179,7 +181,7 @@ export class CollectionsService {
           set: dto.productIds.map((productId) => ({ id: productId })),
         },
       },
-      include: { _count: { select: { products: true } } },
+      include: { _count: { select: { products: { where: NOT_DELETED } } } },
     });
 
     this.logger.log(

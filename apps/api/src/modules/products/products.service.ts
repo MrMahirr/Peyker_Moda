@@ -18,6 +18,9 @@ import {
   createPaginatedResult,
   generateBarcode,
 } from '../../common/utils';
+import { NOT_DELETED } from './products.constants';
+
+export { NOT_DELETED };
 
 @Injectable()
 export class ProductsService {
@@ -28,13 +31,17 @@ export class ProductsService {
     private uploadService: UploadService,
   ) {}
 
+  private withDeletedSuffix(value: string, deletedAtMs: number): string {
+    return `${value}__deleted_${deletedAtMs}`;
+  }
+
   /**
    * Ürün listesi (filtreleme ve sayfalama ile)
    */
   async findAll(query: ProductQueryDto) {
     const { page, limit, skip } = getPaginationParams(query);
 
-    const where: any = {};
+    const where: any = { ...NOT_DELETED };
 
     if (query.search) {
       where.OR = [
@@ -123,8 +130,8 @@ export class ProductsService {
    * Tekil ürün getir
    */
   async findOne(id: string) {
-    const product = await this.prisma.product.findUnique({
-      where: { id },
+    const product = await this.prisma.product.findFirst({
+      where: { id, ...NOT_DELETED },
       include: {
         category: { select: { id: true, name: true, slug: true } },
         variants: { orderBy: { createdAt: 'asc' } },
@@ -145,14 +152,14 @@ export class ProductsService {
    * Barkod ile ürün ara (POS için)
    */
   async findByBarcode(barcode: string) {
-    const product = await this.prisma.product.findUnique({
-      where: { barcode },
+    const product = await this.prisma.product.findFirst({
+      where: { barcode, ...NOT_DELETED },
       include: { variants: true },
     });
 
     if (!product) {
-      const variant = await this.prisma.variant.findUnique({
-        where: { barcode },
+      const variant = await this.prisma.variant.findFirst({
+        where: { barcode, product: NOT_DELETED },
         include: {
           product: { include: { variants: true } },
         },
@@ -179,6 +186,7 @@ export class ProductsService {
   async search(term: string, limit = 10) {
     const products = await this.prisma.product.findMany({
       where: {
+        ...NOT_DELETED,
         isActive: true,
         OR: [
           { name: { contains: term, mode: 'insensitive' } },
@@ -280,8 +288,8 @@ export class ProductsService {
    * Ürün güncelle
    */
   async update(id: string, updateProductDto: UpdateProductDto) {
-    const existingProduct = await this.prisma.product.findUnique({
-      where: { id },
+    const existingProduct = await this.prisma.product.findFirst({
+      where: { id, ...NOT_DELETED },
     });
 
     if (!existingProduct) {
@@ -431,14 +439,52 @@ export class ProductsService {
    * Ürün sil (soft delete)
    */
   async remove(id: string) {
-    const product = await this.findOne(id);
+    const deletedAt = new Date();
+    const deletedAtMs = deletedAt.getTime();
 
-    await this.prisma.product.update({
-      where: { id },
-      data: { isActive: false },
+    const productName = await this.prisma.$transaction(async (tx) => {
+      const product = await tx.product.findFirst({
+        where: { id, ...NOT_DELETED },
+        include: {
+          variants: {
+            select: { id: true, sku: true, barcode: true },
+          },
+        },
+      });
+
+      if (!product) {
+        throw new NotFoundException('Ürün bulunamadı');
+      }
+
+      await tx.product.update({
+        where: { id: product.id },
+        data: {
+          deletedAt,
+          isActive: false,
+          slug: this.withDeletedSuffix(product.slug, deletedAtMs),
+          sku: this.withDeletedSuffix(product.sku, deletedAtMs),
+          ...(product.barcode != null && {
+            barcode: this.withDeletedSuffix(product.barcode, deletedAtMs),
+          }),
+        },
+      });
+
+      for (const variant of product.variants) {
+        await tx.variant.update({
+          where: { id: variant.id },
+          data: {
+            sku: this.withDeletedSuffix(variant.sku, deletedAtMs),
+            ...(variant.barcode != null && {
+              barcode: this.withDeletedSuffix(variant.barcode, deletedAtMs),
+            }),
+          },
+        });
+      }
+
+      return product.name;
     });
 
-    this.logger.log(`Ürün silindi: ${product.name}`);
+    this.logger.log(`Ürün silindi: ${productName}`);
     return { message: 'Ürün başarıyla silindi' };
   }
 
@@ -446,8 +492,8 @@ export class ProductsService {
    * Varyant stoğunu güncelle
    */
   async updateStock(variantId: string, stock: number) {
-    const variant = await this.prisma.variant.findUnique({
-      where: { id: variantId },
+    const variant = await this.prisma.variant.findFirst({
+      where: { id: variantId, product: NOT_DELETED },
     });
 
     if (!variant) {

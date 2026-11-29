@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { isAxiosError } from 'axios';
 import { ColumnDef } from '@tanstack/react-table';
 import { DataGrid } from '@/components/shared/DataGrid';
 import { Button } from '@/components/ui/Button';
@@ -44,11 +45,20 @@ export const ProductList = () => {
         if (result.isConfirmed) {
             try {
                 await productsService.delete(id);
-                setProducts(products.filter(p => p.id !== id));
+                setProducts((prev) => prev.filter((p) => p.id !== id));
                 toast.success('Ürün başarıyla silindi');
             } catch (err) {
                 console.error('Delete error:', err);
-                toast.error('Ürün silinirken bir hata oluştu');
+                let message = 'Ürün silinirken bir hata oluştu';
+                if (isAxiosError<{ message?: string | string[] }>(err)) {
+                    const apiMessage = err.response?.data?.message;
+                    if (Array.isArray(apiMessage) && apiMessage.length > 0) {
+                        message = apiMessage.join(', ');
+                    } else if (typeof apiMessage === 'string' && apiMessage.trim()) {
+                        message = apiMessage;
+                    }
+                }
+                toast.error(message);
             }
         }
     };

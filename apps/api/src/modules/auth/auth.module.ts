@@ -6,6 +6,7 @@ import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
 import { LocalStrategy, JwtStrategy } from './strategies';
 import { AdminSeedService } from './admin-seed.service';
+import { RefreshTokenThrottlerGuard } from './guards/refresh-token-throttler.guard';
 import { DEFAULT_JWT_EXPIRES_IN } from '../../config/env.validation';
 
 @Module({
@@ -25,7 +26,13 @@ import { DEFAULT_JWT_EXPIRES_IN } from '../../config/env.validation';
     }),
   ],
   controllers: [AuthController],
-  providers: [AuthService, LocalStrategy, JwtStrategy, AdminSeedService],
+  providers: [
+    AuthService,
+    LocalStrategy,
+    JwtStrategy,
+    AdminSeedService,
+    RefreshTokenThrottlerGuard,
+  ],
   exports: [AuthService, JwtModule],
 })
 export class AuthModule {}

@@ -9,7 +9,16 @@ interface RequireRoleProps {
 }
 
 export const RequireRole = ({ children, allowedRoles }: RequireRoleProps) => {
-    const { user, isAuthenticated, isLoading, isRetryingAuth, authError, retryAuth } = useAuth();
+    const {
+        user,
+        isAuthenticated,
+        isLoading,
+        isRetryingAuth,
+        authError,
+        authErrorKind,
+        retryAfterSeconds,
+        retryAuth,
+    } = useAuth();
     const location = useLocation();
 
     if (isLoading) {
@@ -24,6 +33,8 @@ export const RequireRole = ({ children, allowedRoles }: RequireRoleProps) => {
         return (
             <AuthConnectionError
                 message={authError}
+                kind={authErrorKind ?? 'connection'}
+                retryAfterSeconds={retryAfterSeconds}
                 isRetrying={isRetryingAuth}
                 onRetry={() => {
                     void retryAuth();

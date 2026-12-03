@@ -1,5 +1,6 @@
 import {
     ACCESS_TOKEN_KEY,
+    AUTH_GENERATION_KEY,
     AUTH_UNAUTHORIZED_EVENT,
     REFRESH_TOKEN_KEY,
     tokenStorage,
@@ -12,9 +13,11 @@ type AuthBroadcastMessage =
           type: 'TOKENS_UPDATED';
           accessToken: string;
           refreshToken?: string | null;
+          generation?: number;
       }
     | {
           type: 'LOGOUT';
+          generation?: number;
       };
 
 const tokenUpdateListeners = new Set<() => void>();
@@ -32,17 +35,28 @@ export const dispatchLocalUnauthorized = (): void => {
     }
 };
 
+const isValidGeneration = (value: unknown): value is number | undefined =>
+    value === undefined || (typeof value === 'number' && Number.isFinite(value) && value >= 0);
+
 const isValidAuthBroadcastMessage = (data: unknown): data is AuthBroadcastMessage => {
     if (!data || typeof data !== 'object' || !('type' in data)) {
         return false;
     }
 
-    const message = data as { type?: unknown; accessToken?: unknown };
+    const message = data as { type?: unknown; accessToken?: unknown; generation?: unknown };
+    if (!isValidGeneration(message.generation)) {
+        return false;
+    }
+
     if (message.type === 'LOGOUT') {
         return true;
     }
 
-    return message.type === 'TOKENS_UPDATED' && typeof message.accessToken === 'string' && message.accessToken.length > 0;
+    return (
+        message.type === 'TOKENS_UPDATED' &&
+        typeof message.accessToken === 'string' &&
+        message.accessToken.length > 0
+    );
 };
 
 const handleBroadcastMessage = (event: MessageEvent<unknown>): void => {
@@ -51,13 +65,23 @@ const handleBroadcastMessage = (event: MessageEvent<unknown>): void => {
     }
 
     if (event.data.type === 'TOKENS_UPDATED') {
+        if (
+            typeof event.data.generation === 'number' &&
+            event.data.generation < tokenStorage.getAuthGeneration()
+        ) {
+            return;
+        }
+
         tokenStorage.setTokens(event.data.accessToken, event.data.refreshToken ?? null);
+        if (typeof event.data.generation === 'number') {
+            tokenStorage.syncAuthGeneration(event.data.generation);
+        }
         notifyTokenUpdateListeners();
         return;
     }
 
     if (event.data.type === 'LOGOUT') {
-        tokenStorage.clearTokens();
+        tokenStorage.clearTokens(event.data.generation);
         dispatchLocalUnauthorized();
     }
 };
@@ -69,11 +93,22 @@ const handleStorageEvent = (event: StorageEvent): void => {
         return;
     }
 
-    if (event.key !== ACCESS_TOKEN_KEY && event.key !== REFRESH_TOKEN_KEY) {
+    if (
+        event.key !== ACCESS_TOKEN_KEY &&
+        event.key !== REFRESH_TOKEN_KEY &&
+        event.key !== AUTH_GENERATION_KEY
+    ) {
         return;
     }
 
     tokenStorage.syncFromStorage();
+
+    if (event.key === AUTH_GENERATION_KEY) {
+        if (!tokenStorage.getAccessToken() && !tokenStorage.getRefreshToken()) {
+            dispatchLocalUnauthorized();
+        }
+        return;
+    }
 
     if (event.newValue) {
         notifyTokenUpdateListeners();
@@ -103,6 +138,29 @@ const ensureSyncInitialized = (): void => {
     }
 };
 
+const disposeSync = (): void => {
+    if (!listenersInitialized) {
+        return;
+    }
+
+    if (typeof window !== 'undefined') {
+        window.removeEventListener('storage', handleStorageEvent);
+    }
+
+    if (authChannel) {
+        authChannel.removeEventListener('message', handleBroadcastMessage);
+        try {
+            authChannel.close();
+        } catch {
+            // Ignore close errors during HMR teardown
+        }
+        authChannel = null;
+    }
+
+    tokenUpdateListeners.clear();
+    listenersInitialized = false;
+};
+
 const postAuthBroadcast = (message: AuthBroadcastMessage): void => {
     ensureSyncInitialized();
     if (!authChannel) {
@@ -119,16 +177,20 @@ const postAuthBroadcast = (message: AuthBroadcastMessage): void => {
 export const broadcastTokensUpdated = (
     accessToken: string,
     refreshToken?: string | null,
+    generation: number = tokenStorage.getAuthGeneration(),
 ): void => {
     postAuthBroadcast({
         type: 'TOKENS_UPDATED',
         accessToken,
         refreshToken: refreshToken ?? null,
+        generation,
     });
 };
 
-export const broadcastAuthLogout = (): void => {
-    postAuthBroadcast({ type: 'LOGOUT' });
+export const broadcastAuthLogout = (
+    generation: number = tokenStorage.getAuthGeneration(),
+): void => {
+    postAuthBroadcast({ type: 'LOGOUT', generation });
 };
 
 export const waitForCrossTabTokenUpdate = (
@@ -176,3 +238,9 @@ export const waitForCrossTabTokenUpdate = (
 };
 
 ensureSyncInitialized();
+
+if (import.meta.hot) {
+    import.meta.hot.dispose(() => {
+        disposeSync();
+    });
+}

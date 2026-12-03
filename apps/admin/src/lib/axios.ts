@@ -31,6 +31,7 @@ const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:3000/api'
 const AUTH_EXCLUDED_PATHS = ['/auth/login', '/auth/refresh', '/auth/logout'];
 const AUTH_REFRESH_LOCK_NAME = 'auth-refresh';
 const REFRESH_TIMEOUT_MS = 12_000;
+const REVOKE_TIMEOUT_MS = 5_000;
 const LOCK_TIMEOUT_MS = 15_000;
 const PRE_REFRESH_SYNC_WAIT_MS = 50;
 const TERMINAL_401_SYNC_WAIT_MS = 300;
@@ -86,9 +87,9 @@ const setBearerTokenOnConfig = (config: InternalAxiosRequestConfig, token: strin
 };
 
 const dispatchUnauthorized = (broadcast = true): void => {
-    tokenStorage.clearTokens();
+    const generation = tokenStorage.clearTokens();
     if (broadcast) {
-        broadcastAuthLogout();
+        broadcastAuthLogout(generation);
     }
     dispatchLocalUnauthorized();
 };
@@ -102,12 +103,15 @@ const isTerminalRefreshError = (error: unknown): boolean => {
     return typeof status === 'number' && TERMINAL_REFRESH_ERROR_STATUSES.has(status);
 };
 
-const runWithCrossTabRefreshLock = async <T>(task: () => Promise<T>): Promise<T> => {
+export const runWithCrossTabRefreshLock = async <T>(
+    task: () => Promise<T>,
+    timeoutMs: number = LOCK_TIMEOUT_MS,
+): Promise<T> => {
     if (typeof navigator !== 'undefined' && typeof navigator.locks?.request === 'function') {
         if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
             return await navigator.locks.request(
                 AUTH_REFRESH_LOCK_NAME,
-                { signal: AbortSignal.timeout(LOCK_TIMEOUT_MS) },
+                { signal: AbortSignal.timeout(timeoutMs) },
                 () => task(),
             );
         }
@@ -116,6 +120,18 @@ const runWithCrossTabRefreshLock = async <T>(task: () => Promise<T>): Promise<T>
     }
 
     return task();
+};
+
+const revokeRefreshTokenBestEffort = async (refreshToken: string): Promise<void> => {
+    try {
+        await refreshClient.post(
+            '/auth/logout',
+            { refreshToken },
+            { timeout: REVOKE_TIMEOUT_MS },
+        );
+    } catch {
+        // Best-effort revocation after a concurrent logout
+    }
 };
 
 const getRotatedAccessToken = (previousRefreshToken: string): string | null => {
@@ -185,21 +201,34 @@ const refreshAccessToken = async (
     initialRefreshToken: string,
     originalError: AxiosError,
 ): Promise<string> => {
+    const initialGeneration = tokenStorage.getAuthGeneration();
+
     try {
         return await runWithCrossTabRefreshLock(async () => {
+            if (tokenStorage.getAuthGeneration() !== initialGeneration) {
+                throw originalError;
+            }
+
             const rotatedAccessToken = await waitForCrossTabTokenUpdate(
                 () => getRotatedAccessToken(initialRefreshToken),
                 PRE_REFRESH_SYNC_WAIT_MS,
             );
+            if (tokenStorage.getAuthGeneration() !== initialGeneration) {
+                throw originalError;
+            }
             if (rotatedAccessToken) {
                 return rotatedAccessToken;
             }
 
             const currentRefreshToken = tokenStorage.getRefreshToken();
             if (!currentRefreshToken) {
-                dispatchUnauthorized(false);
+                if (tokenStorage.getAuthGeneration() === initialGeneration) {
+                    dispatchUnauthorized(false);
+                }
                 throw originalError;
             }
+
+            const generationBeforeRefresh = tokenStorage.getAuthGeneration();
 
             try {
                 const response = await refreshClient.post<RefreshTokenResponse>('/auth/refresh', {
@@ -209,14 +238,29 @@ const refreshAccessToken = async (
                 const newAccessToken = payload?.accessToken;
                 const newRefreshToken = payload?.refreshToken;
 
+                if (tokenStorage.getAuthGeneration() !== generationBeforeRefresh) {
+                    if (newRefreshToken) {
+                        void revokeRefreshTokenBestEffort(newRefreshToken);
+                    }
+                    throw originalError;
+                }
+
                 if (!newAccessToken) {
                     throw new Error('Refresh response did not include an access token');
                 }
 
                 tokenStorage.setTokens(newAccessToken, newRefreshToken);
-                broadcastTokensUpdated(newAccessToken, newRefreshToken);
+                broadcastTokensUpdated(
+                    newAccessToken,
+                    newRefreshToken,
+                    generationBeforeRefresh,
+                );
                 return newAccessToken;
             } catch (refreshError) {
+                if (tokenStorage.getAuthGeneration() !== generationBeforeRefresh) {
+                    throw originalError;
+                }
+
                 const checkRecoveredToken = () =>
                     getRotatedAccessToken(currentRefreshToken) ??
                     getRotatedAccessToken(initialRefreshToken);
@@ -231,6 +275,9 @@ const refreshAccessToken = async (
                         checkRecoveredToken,
                         TERMINAL_401_SYNC_WAIT_MS,
                     );
+                    if (tokenStorage.getAuthGeneration() !== generationBeforeRefresh) {
+                        throw originalError;
+                    }
                     if (lateRotatedAccessToken) {
                         return lateRotatedAccessToken;
                     }
@@ -242,6 +289,10 @@ const refreshAccessToken = async (
             }
         });
     } catch (lockError) {
+        if (tokenStorage.getAuthGeneration() !== initialGeneration) {
+            throw originalError;
+        }
+
         const recoveredAccessToken = getRotatedAccessToken(initialRefreshToken);
         if (recoveredAccessToken) {
             return recoveredAccessToken;

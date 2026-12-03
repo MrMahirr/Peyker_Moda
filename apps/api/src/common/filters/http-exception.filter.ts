@@ -9,6 +9,18 @@ import {
 import { Request, Response } from 'express';
 import { Prisma } from '@prisma/client';
 
+function formatHttpStatusError(status: number, fallback: string): string {
+  const statusName = HttpStatus[status];
+  if (typeof statusName === 'string' && statusName.length > 0) {
+    return statusName
+      .toLowerCase()
+      .split('_')
+      .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+      .join(' ');
+  }
+  return fallback;
+}
+
 @Catch()
 export class HttpExceptionFilter implements ExceptionFilter {
   private readonly logger = new Logger(HttpExceptionFilter.name);
@@ -26,12 +38,20 @@ export class HttpExceptionFilter implements ExceptionFilter {
     if (exception instanceof HttpException) {
       status = exception.getStatus();
       const exceptionResponse = exception.getResponse();
+      const derivedError = formatHttpStatusError(
+        status,
+        exception.name || 'Error',
+      );
 
       if (typeof exceptionResponse === 'object' && exceptionResponse !== null) {
         message = (exceptionResponse as any).message || exception.message;
-        error = (exceptionResponse as any).error || 'Error';
+        error = (exceptionResponse as any).error || derivedError;
       } else {
-        message = exception.message;
+        message =
+          typeof exceptionResponse === 'string'
+            ? exceptionResponse
+            : exception.message;
+        error = derivedError;
       }
     }
     // 2. Prisma Hataları

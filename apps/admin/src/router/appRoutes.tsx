@@ -38,7 +38,15 @@ const CmsPage = lazyPage(() => import('@/features/cms/CmsPage'), 'CmsPage');
 const PosPage = lazyPage(() => import('@/features/pos/PosPage'), 'PosPage');
 
 const RequireAuth = ({ children }: { children: React.ReactElement }) => {
-    const { isAuthenticated, isLoading, isRetryingAuth, authError, retryAuth } = useAuth();
+    const {
+        isAuthenticated,
+        isLoading,
+        isRetryingAuth,
+        authError,
+        authErrorKind,
+        retryAfterSeconds,
+        retryAuth,
+    } = useAuth();
     const location = useLocation();
 
     if (isLoading) {
@@ -53,6 +61,8 @@ const RequireAuth = ({ children }: { children: React.ReactElement }) => {
         return (
             <AuthConnectionError
                 message={authError}
+                kind={authErrorKind ?? 'connection'}
+                retryAfterSeconds={retryAfterSeconds}
                 isRetrying={isRetryingAuth}
                 onRetry={() => {
                     void retryAuth();

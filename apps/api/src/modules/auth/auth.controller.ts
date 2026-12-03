@@ -8,7 +8,7 @@ import {
   HttpStatus,
   Patch,
 } from '@nestjs/common';
-import { Throttle } from '@nestjs/throttler';
+import { SkipThrottle, Throttle } from '@nestjs/throttler';
 import {
   ApiTags,
   ApiOperation,
@@ -26,6 +26,13 @@ import {
 } from './dto';
 import { LocalAuthGuard, JwtAuthGuard } from '../../common/guards';
 import { CurrentUser, Roles } from '../../common/decorators';
+import {
+  REFRESH_IP_BACKSTOP_LIMIT,
+  REFRESH_TOKEN_THROTTLE_LIMIT,
+  REFRESH_TOKEN_THROTTLE_TTL,
+  REFRESH_TOKEN_THROTTLER_NAME,
+  RefreshTokenThrottlerGuard,
+} from './guards/refresh-token-throttler.guard';
 
 @ApiTags('Auth')
 @Controller('auth')
@@ -56,7 +63,18 @@ export class AuthController {
   }
 
   @Post('refresh')
-  @Throttle({ auth: { limit: 10, ttl: 60000 } })
+  @SkipThrottle({ auth: true })
+  @Throttle({
+    default: {
+      limit: REFRESH_IP_BACKSTOP_LIMIT,
+      ttl: REFRESH_TOKEN_THROTTLE_TTL,
+    },
+    [REFRESH_TOKEN_THROTTLER_NAME]: {
+      limit: REFRESH_TOKEN_THROTTLE_LIMIT,
+      ttl: REFRESH_TOKEN_THROTTLE_TTL,
+    },
+  })
+  @UseGuards(RefreshTokenThrottlerGuard)
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Access token yenile' })
   @ApiResponse({ status: 200, description: 'Token yenilendi' })
@@ -66,7 +84,18 @@ export class AuthController {
   }
 
   @Post('logout')
-  @Throttle({ auth: { limit: 10, ttl: 60000 } })
+  @SkipThrottle({ auth: true })
+  @Throttle({
+    default: {
+      limit: REFRESH_IP_BACKSTOP_LIMIT,
+      ttl: REFRESH_TOKEN_THROTTLE_TTL,
+    },
+    [REFRESH_TOKEN_THROTTLER_NAME]: {
+      limit: REFRESH_TOKEN_THROTTLE_LIMIT,
+      ttl: REFRESH_TOKEN_THROTTLE_TTL,
+    },
+  })
+  @UseGuards(RefreshTokenThrottlerGuard)
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Cikis yap (refresh token ile)' })
   @ApiResponse({ status: 200, description: 'Basarili cikis' })

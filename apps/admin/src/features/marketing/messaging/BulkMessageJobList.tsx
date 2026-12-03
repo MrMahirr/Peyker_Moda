@@ -4,7 +4,7 @@ import type { BulkMessageJob, MessagingChannel } from '../services/messaging.ser
 
 const channelLabels: Record<MessagingChannel, string> = {
     EMAIL: 'E-posta',
-    SMS: 'SMS (Devre Dışı)',
+    SMS: 'SMS',
 };
 
 const statusMetaMap: Record<

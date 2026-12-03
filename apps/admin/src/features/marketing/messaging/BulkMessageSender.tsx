@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { PageHeader } from '@/components/shared/PageHeader';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
@@ -24,17 +24,17 @@ import {
 } from '../services/messaging.service';
 import { BulkMessageJobList } from './BulkMessageJobList';
 
+const ALL_CHANNELS: MessagingChannel[] = ['EMAIL', 'SMS'];
+
+const channelLabels: Record<MessagingChannel, string> = {
+    EMAIL: 'E-posta',
+    SMS: 'SMS',
+};
+
 const emptyForm = {
     channel: 'EMAIL' as MessagingChannel,
     title: '',
     content: '',
-};
-
-const channelOptions = [{ value: 'EMAIL', label: 'E-posta' }];
-
-const channelLabels: Record<MessagingChannel, string> = {
-    EMAIL: 'E-posta',
-    SMS: 'SMS (Devre Dışı)',
 };
 
 export const BulkMessageSender = () => {
@@ -46,17 +46,20 @@ export const BulkMessageSender = () => {
     const [submitting, setSubmitting] = useState(false);
     const [formData, setFormData] = useState(emptyForm);
 
-    useEffect(() => {
-        let cancelled = false;
+    const loadMessagingData = useCallback(async () => {
+        const [messagesResult, statusesResult] = await Promise.allSettled([
+            messagingService.getBulkMessages(),
+            messagingService.getChannelStatuses(),
+        ]);
 
-        const fetchInitial = async () => {
-            const [messagesResult, statusesResult] = await Promise.allSettled([
-                messagingService.getBulkMessages(),
-                messagingService.getChannelStatuses(),
-            ]);
+        return { messagesResult, statusesResult };
+    }, []);
 
-            if (cancelled) return;
-
+    const applyMessagingResults = useCallback(
+        ({
+            messagesResult,
+            statusesResult,
+        }: Awaited<ReturnType<typeof loadMessagingData>>) => {
             if (messagesResult.status === 'fulfilled') {
                 setJobs(messagesResult.value);
                 setError(null);
@@ -66,56 +69,99 @@ export const BulkMessageSender = () => {
             }
 
             if (statusesResult.status === 'fulfilled') {
-                setChannelStatuses(statusesResult.value ?? []);
+                const statuses = statusesResult.value ?? [];
+                setChannelStatuses(statuses);
                 setChannelStatusUnavailable(false);
+
+                const firstAvailable = statuses.find((item) => item.available);
+                if (firstAvailable) {
+                    setFormData((current) => {
+                        const currentStatus = statuses.find(
+                            (item) => item.channel === current.channel,
+                        );
+                        if (currentStatus && !currentStatus.available) {
+                            return { ...current, channel: firstAvailable.channel };
+                        }
+                        return current;
+                    });
+                }
             } else {
                 setChannelStatuses([]);
                 setChannelStatusUnavailable(true);
             }
 
             setLoading(false);
+        },
+        [],
+    );
+
+    useEffect(() => {
+        let cancelled = false;
+
+        const fetchInitial = async () => {
+            const results = await loadMessagingData();
+            if (!cancelled) {
+                applyMessagingResults(results);
+            }
         };
 
         void fetchInitial();
         return () => {
             cancelled = true;
         };
-    }, []);
+    }, [loadMessagingData, applyMessagingResults]);
 
     const handleRetry = async () => {
         setLoading(true);
         setError(null);
-
-        const [messagesResult, statusesResult] = await Promise.allSettled([
-            messagingService.getBulkMessages(),
-            messagingService.getChannelStatuses(),
-        ]);
-
-        if (messagesResult.status === 'fulfilled') {
-            setJobs(messagesResult.value);
-            setError(null);
-        } else {
-            setError('Mesaj modülü verileri yüklenemedi.');
-            toast.error('Mesaj modülü verileri yüklenemedi');
-        }
-
-        if (statusesResult.status === 'fulfilled') {
-            setChannelStatuses(statusesResult.value ?? []);
-            setChannelStatusUnavailable(false);
-        } else {
-            setChannelStatuses([]);
-            setChannelStatusUnavailable(true);
-        }
-
-        setLoading(false);
+        const results = await loadMessagingData();
+        applyMessagingResults(results);
     };
 
-    const selectedChannelStatus = useMemo(
-        () => channelStatuses.find((status) => status.channel === formData.channel),
-        [channelStatuses, formData.channel],
+    const channelStatusMap = useMemo(
+        () => new Map(channelStatuses.map((status) => [status.channel, status])),
+        [channelStatuses],
     );
 
+    const channelOptions = useMemo(
+        () =>
+            ALL_CHANNELS.map((channel) => {
+                const status = channelStatusMap.get(channel);
+                const disabled = status ? !status.available : channel !== 'EMAIL';
+                const baseLabel = channelLabels[channel];
+                return {
+                    value: channel,
+                    label: disabled ? `${baseLabel} (Yapılandırılmadı)` : baseLabel,
+                    disabled,
+                };
+            }),
+        [channelStatusMap],
+    );
+
+    const selectedChannelStatus = useMemo(
+        () => channelStatusMap.get(formData.channel),
+        [channelStatusMap, formData.channel],
+    );
+
+    const unconfiguredChannels = useMemo(
+        () =>
+            ALL_CHANNELS.filter((channel) => {
+                const status = channelStatusMap.get(channel);
+                return status ? !status.available : channel !== 'EMAIL';
+            }),
+        [channelStatusMap],
+    );
+
+    const isSelectedChannelDisabled = selectedChannelStatus
+        ? !selectedChannelStatus.available
+        : formData.channel !== 'EMAIL';
+
     const handleSubmit = async () => {
+        if (isSelectedChannelDisabled) {
+            toast.error('Seçili kanal yapılandırılmadığı için gönderim yapılamaz');
+            return;
+        }
+
         if (!formData.title.trim() || !formData.content.trim()) {
             toast.error('Başlık ve mesaj içeriği zorunludur');
             return;
@@ -131,7 +177,7 @@ export const BulkMessageSender = () => {
             });
 
             setJobs((current) => [createdJob, ...current]);
-            setFormData(emptyForm);
+            setFormData((current) => ({ ...emptyForm, channel: current.channel }));
 
             if (createdJob.status === 'PENDING_PROVIDER') {
                 toast.success('Talep kaydedildi. Sağlayıcı entegrasyonu sonrasında işlenecek.');
@@ -161,7 +207,7 @@ export const BulkMessageSender = () => {
             <div className="space-y-6">
                 <PageHeader
                     title="Toplu Mesaj Gönderimi"
-                    subtitle="Müşterilerinize e-posta gönderim talepleri oluşturun ve geçmişi takip edin."
+                    subtitle="Müşterilerinize toplu mesaj gönderim talepleri oluşturun ve geçmişi takip edin."
                 />
                 <div className="rounded-2xl border border-red-200 bg-red-50/60 p-8 text-center">
                     <AlertCircle className="mx-auto h-8 w-8 text-red-500 mb-3" />
@@ -183,7 +229,7 @@ export const BulkMessageSender = () => {
         <div className="space-y-6">
             <PageHeader
                 title="Toplu Mesaj Gönderimi"
-                subtitle="Müşterilerinize e-posta gönderim talepleri oluşturun ve geçmişi takip edin."
+                subtitle="Müşterilerinize toplu mesaj gönderim talepleri oluşturun ve geçmişi takip edin."
             />
 
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
@@ -197,7 +243,9 @@ export const BulkMessageSender = () => {
                                 variant={selectedChannelStatus.available ? 'success' : 'warning'}
                                 dot
                             >
-                                {selectedChannelStatus.available ? 'Kanal Hazır' : 'Pasif Kanal'}
+                                {selectedChannelStatus.available
+                                    ? 'Kanal Hazır'
+                                    : 'Yapılandırılmadı'}
                             </Badge>
                         ) : (
                             <Badge variant="neutral" dot>
@@ -228,7 +276,7 @@ export const BulkMessageSender = () => {
                                 {selectedChannelStatus
                                     ? selectedChannelStatus.available
                                         ? 'Aktif'
-                                        : 'Beklemede'
+                                        : 'Yapılandırılmadı'
                                     : 'Bilinmiyor'}
                             </p>
                             <p>
@@ -241,17 +289,41 @@ export const BulkMessageSender = () => {
                         </div>
                     </div>
 
-                    <Select
-                        label="Kanal"
-                        value={formData.channel}
-                        onChange={(event) =>
-                            setFormData((current) => ({
-                                ...current,
-                                channel: event.target.value as MessagingChannel,
-                            }))
-                        }
-                        options={channelOptions}
-                    />
+                    <div className="space-y-2">
+                        <Select
+                            label="Kanal"
+                            value={formData.channel}
+                            onChange={(event) =>
+                                setFormData((current) => ({
+                                    ...current,
+                                    channel: event.target.value as MessagingChannel,
+                                }))
+                            }
+                            options={channelOptions}
+                        />
+                        {unconfiguredChannels.length > 0 && (
+                            <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-500">
+                                {unconfiguredChannels.map((channel) => {
+                                    const status = channelStatusMap.get(channel);
+                                    return (
+                                        <span
+                                            key={channel}
+                                            className="inline-flex items-center gap-1.5 rounded-lg bg-zinc-50 border border-zinc-200/80 px-2.5 py-1"
+                                            title={status?.reason}
+                                        >
+                                            <span className="font-semibold text-zinc-700">
+                                                {channelLabels[channel]}:
+                                            </span>
+                                            <span>
+                                                Yapılandırılmadı
+                                                {status?.reason ? ` — ${status.reason}` : ''}
+                                            </span>
+                                        </span>
+                                    );
+                                })}
+                            </div>
+                        )}
+                    </div>
 
                     <Input
                         label="Başlık"
@@ -280,6 +352,7 @@ export const BulkMessageSender = () => {
                         <Button
                             onClick={() => void handleSubmit()}
                             loading={submitting}
+                            disabled={isSelectedChannelDisabled}
                             icon={!submitting ? <Send className="w-4 h-4" /> : undefined}
                             className="w-full sm:w-auto font-semibold"
                         >

@@ -8,6 +8,13 @@ export const formatCampaignDate = (date: string): string =>
         year: 'numeric',
     });
 
+export const toDateInputValue = (date?: string | null): string => {
+    if (!date) return '';
+    const parsed = new Date(date);
+    if (Number.isNaN(parsed.getTime())) return '';
+    return parsed.toISOString().slice(0, 10);
+};
+
 export const getDiscountTypeMeta = (
     type: Campaign['discountType'],
 ): { label: string; variant: 'neutral' | 'info' | 'success' | 'warning' | 'error' } => {

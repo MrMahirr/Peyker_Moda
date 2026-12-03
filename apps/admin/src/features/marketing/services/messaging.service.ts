@@ -40,16 +40,16 @@ export interface CreateBulkMessageDto {
 export const messagingService = {
     async getChannelStatuses(): Promise<MessagingChannelStatus[]> {
         const response = await api.get('/messaging/channels');
-        return response.data.data;
+        return response.data?.data ?? response.data ?? [];
     },
 
     async getBulkMessages(): Promise<BulkMessageJob[]> {
         const response = await api.get('/messaging/bulk-messages');
-        return response.data.data;
+        return response.data?.data ?? response.data ?? [];
     },
 
     async createBulkMessage(data: CreateBulkMessageDto): Promise<BulkMessageJob> {
         const response = await api.post('/messaging/bulk-messages', data);
-        return response.data.data;
+        return response.data?.data ?? response.data;
     },
 };

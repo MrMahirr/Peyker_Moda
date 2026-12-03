@@ -1,4 +1,5 @@
 import { registerAs } from '@nestjs/config';
+import { DEFAULT_BUSINESS_TIMEZONE } from './env.validation';
 
 export default registerAs('app', () => {
   return {
@@ -43,5 +44,9 @@ export default registerAs('app', () => {
     // Google OAuth
     googleClientId: process.env.GOOGLE_CLIENT_ID || '',
     googleClientSecret: process.env.GOOGLE_CLIENT_SECRET || '',
+
+    // Business / Localization
+    businessTimezone:
+      process.env.BUSINESS_TIMEZONE || DEFAULT_BUSINESS_TIMEZONE,
   };
 });

@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import { Button } from '@/components/ui/Button';
 import { Select } from '@/components/ui/Select';
 import {
@@ -16,6 +17,7 @@ import { toast } from 'sonner';
 import { swal } from '@/utils/swal';
 import { formatCurrency } from '@/utils/formatters';
 import { ZReportCashFlow } from './ZReportCashFlow';
+import { ZReportPrintable } from './ZReportPrintable';
 
 type ReportPeriod = 'daily' | 'weekly' | 'monthly';
 
@@ -132,6 +134,10 @@ export const ZReport = () => {
         }
     };
 
+    const handlePrint = () => {
+        window.print();
+    };
+
     const reportTitle =
         period === 'daily'
             ? 'Gün Sonu Z-Raporu'
@@ -140,6 +146,7 @@ export const ZReport = () => {
               : 'Aylık Satış Raporu';
 
     return (
+        <>
         <div className="p-4 sm:p-6 space-y-6 pb-8">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-zinc-200/80 pb-5">
                 <div className="min-w-0">
@@ -171,6 +178,7 @@ export const ZReport = () => {
                         type="button"
                         variant="secondary"
                         className="w-full sm:w-auto shrink-0"
+                        onClick={handlePrint}
                         icon={<Printer className="w-4 h-4" />}
                     >
                         Yazdır
@@ -284,5 +292,10 @@ export const ZReport = () => {
                 )}
             </div>
         </div>
+        {createPortal(
+            <ZReportPrintable title={reportTitle} reportData={reportData} />,
+            document.getElementById('print-root') ?? document.body,
+        )}
+        </>
     );
 };

@@ -180,7 +180,32 @@ export class InvoicesService {
   async findOne(id: string) {
     const invoice = await this.prisma.invoice.findUnique({
       where: { id },
-      include: { order: true },
+      include: {
+        order: {
+          include: {
+            customer: {
+              select: {
+                id: true,
+                firstName: true,
+                lastName: true,
+                phone: true,
+                email: true,
+              },
+            },
+            items: {
+              include: {
+                variant: {
+                  include: {
+                    product: {
+                      select: { id: true, name: true, sku: true },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
     });
     if (!invoice) throw new NotFoundException('Fatura bulunamadı');
     return invoice;

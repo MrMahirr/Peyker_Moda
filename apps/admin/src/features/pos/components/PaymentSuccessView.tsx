@@ -4,6 +4,7 @@ import { ArrowRight, CheckCircle2, Printer } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
 import { Receipt } from "@/components/shared/Receipt";
+import { PrintPageStyle } from "@/hooks/usePrintPageSize";
 import { cn } from "@/lib/utils";
 import { formatCurrency } from "@/utils/formatters";
 import type { CartItem } from "@/context/PosContext";
@@ -144,10 +145,14 @@ export const PaymentSuccessView = ({
           ve index.css @media print). Bu, yukarıdaki dekoratif önizleme
           sarmalayıcısının (scale/overflow/scroll) yazdırma sırasında yol
           açtığı kırpma/boşluk sorunlarından tamamen izole tutar. */}
-      {createPortal(
-        <Receipt {...receiptProps} />,
-        document.getElementById("print-root") ?? document.body,
-      )}
+      {isOpen &&
+        createPortal(
+          <>
+            <PrintPageStyle page="receipt-58mm" />
+            <Receipt {...receiptProps} />
+          </>,
+          document.getElementById("print-root") ?? document.body,
+        )}
     </>
   );
 };

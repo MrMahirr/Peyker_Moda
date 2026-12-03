@@ -8,6 +8,7 @@ import { toast } from 'sonner';
 import { settingsService } from '../services/settings.service';
 import { PageHeader } from '@/components/shared/PageHeader';
 import { Receipt, type ReceiptLineItem } from '@/components/shared/Receipt';
+import { PrintPageStyle } from '@/hooks/usePrintPageSize';
 import { SettingsTabs } from '../components/SettingsTabs';
 
 // Ayarlar sayfasındaki önizleme, POS'ta gerçekte basılan fişle birebir aynı
@@ -241,7 +242,10 @@ export const ReceiptDesigner = () => {
             {/* Gerçek "Test Yazdır" çıktısı: #print-root'a portallanır */}
             {!loading &&
                 createPortal(
-                    <Receipt {...receiptProps} />,
+                    <>
+                        <PrintPageStyle page="receipt-58mm" />
+                        <Receipt {...receiptProps} />
+                    </>,
                     document.getElementById('print-root') ?? document.body,
                 )}
         </div>

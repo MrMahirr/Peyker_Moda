@@ -1,11 +1,13 @@
 import {
   IsString,
+  IsNotEmpty,
   IsOptional,
   IsNumber,
   IsEnum,
   IsUUID,
   IsInt,
   Min,
+  Max,
   IsDateString,
   IsArray,
   ValidateNested,
@@ -18,18 +20,23 @@ import { Type } from 'class-transformer';
 export class InvoiceItemDto {
   @ApiProperty({ description: 'Ürün Adı' })
   @IsString()
+  @IsNotEmpty()
   productName: string;
 
   @ApiProperty({ description: 'Miktar' })
   @IsNumber()
+  @Min(1)
   quantity: number;
 
-  @ApiProperty({ description: 'Birim Fiyat' })
+  @ApiProperty({ description: 'Birim Fiyat (KDV hariç)' })
   @IsNumber()
+  @Min(0)
   unitPrice: number;
 
-  @ApiProperty({ description: 'KDV Oranı' })
+  @ApiProperty({ description: 'KDV Oranı (0..100)' })
   @IsNumber()
+  @Min(0)
+  @Max(100)
   taxRate: number;
 }
 
@@ -78,25 +85,13 @@ export class CreateInvoiceDto {
   @Type(() => InvoiceItemDto)
   items?: InvoiceItemDto[];
 
-  @ApiPropertyOptional({ description: 'Ara Toplam' })
+  @ApiPropertyOptional({
+    enum: InvoiceStatus,
+    description: 'Fatura durumu',
+  })
   @IsOptional()
-  @IsNumber()
-  subtotal?: number;
-
-  @ApiPropertyOptional({ description: 'KDV Toplamı' })
-  @IsOptional()
-  @IsNumber()
-  tax?: number;
-
-  @ApiPropertyOptional({ description: 'Genel Toplam' })
-  @IsOptional()
-  @IsNumber()
-  total?: number;
-
-  @ApiPropertyOptional({ description: 'Durum' })
-  @IsOptional()
-  @IsString()
-  status?: string;
+  @IsEnum(InvoiceStatus, { message: 'Geçersiz fatura durumu' })
+  status?: InvoiceStatus;
 
   @ApiPropertyOptional({ description: 'Fatura Tipi' })
   @IsOptional()

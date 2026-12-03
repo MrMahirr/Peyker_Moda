@@ -6,6 +6,7 @@ const logger = new Logger('EnvValidation');
 
 export const DEFAULT_JWT_EXPIRES_IN = '15m';
 export const DEFAULT_JWT_REFRESH_EXPIRES_IN = '7d';
+export const ORDER_RESERVATION_HOURS = 24;
 export { DEFAULT_BUSINESS_TIMEZONE };
 
 function isValidTimeZone(tz: string): boolean {
@@ -85,6 +86,10 @@ export const envSchema = z.object({
     .refine(isValidTimeZone, {
       message: 'BUSINESS_TIMEZONE must be a valid IANA timezone',
     }),
+  ORDER_RESERVATION_HOURS: z.coerce
+    .number()
+    .positive()
+    .default(ORDER_RESERVATION_HOURS),
 });
 
 export type Env = z.infer<typeof envSchema>;

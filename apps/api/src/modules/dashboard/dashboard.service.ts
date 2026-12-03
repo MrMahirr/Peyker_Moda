@@ -1,7 +1,14 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { DashboardQueryDto } from './dto';
-import { OrderStatus, PaymentStatus } from '@prisma/client';
+import { OrderStatus, PaymentKind } from '@prisma/client';
+import {
+  REVENUE_CHARGE_PAYMENT_WHERE,
+  REVENUE_PAYMENT_WHERE,
+  REVENUE_REFUND_PAYMENT_WHERE,
+  isRevenuePayment,
+  isRevenuePaymentMethod,
+} from '../../common/utils';
 import { NOT_DELETED } from '../products/products.constants';
 
 @Injectable()
@@ -32,13 +39,18 @@ export class DashboardService {
 
     const [
       totalOrders,
-      totalRevenue,
+      totalChargeRevenue,
+      totalRefundRevenue,
       totalCustomers,
       filteredCustomers,
       totalProducts,
       pendingOrders,
-      todaySales,
-      yesterdaySales,
+      todayCharges,
+      todayRefunds,
+      todayOrderCount,
+      yesterdayCharges,
+      yesterdayRefunds,
+      yesterdayOrderCount,
       thisWeekCustomers,
       lastWeekCustomers,
     ] = await Promise.all([
@@ -49,14 +61,21 @@ export class DashboardService {
           status: { not: OrderStatus.CANCELLED },
         },
       }),
-      // Toplam gelir
-      this.prisma.order.aggregate({
+      // Toplam tahsilat (CHARGE COMPLETED, STORE_CREDIT hariç)
+      this.prisma.payment.aggregate({
         where: {
           createdAt: dateFilter,
-          status: { not: OrderStatus.CANCELLED },
-          paymentStatus: PaymentStatus.COMPLETED,
+          ...REVENUE_CHARGE_PAYMENT_WHERE,
         },
-        _sum: { totalAmount: true },
+        _sum: { amount: true },
+      }),
+      // Toplam iade (REFUND COMPLETED, STORE_CREDIT hariç)
+      this.prisma.payment.aggregate({
+        where: {
+          createdAt: dateFilter,
+          ...REVENUE_REFUND_PAYMENT_WHERE,
+        },
+        _sum: { amount: true },
       }),
       // Toplam müşteri (Tüm zamanlar)
       this.prisma.customer.count({
@@ -74,23 +93,59 @@ export class DashboardService {
       this.prisma.order.count({
         where: { status: OrderStatus.PENDING },
       }),
-      // Bugünün satışları
-      this.prisma.order.aggregate({
+      // Bugünün satış tahsilatları
+      this.prisma.payment.aggregate({
         where: {
           createdAt: { gte: startOfToday },
-          status: { not: OrderStatus.CANCELLED },
+          ...REVENUE_CHARGE_PAYMENT_WHERE,
         },
-        _sum: { totalAmount: true },
-        _count: true,
+        _sum: { amount: true },
       }),
-      // Dünün satışları
-      this.prisma.order.aggregate({
+      // Bugünün iadeleri
+      this.prisma.payment.aggregate({
+        where: {
+          createdAt: { gte: startOfToday },
+          ...REVENUE_REFUND_PAYMENT_WHERE,
+        },
+        _sum: { amount: true },
+      }),
+      // Bugün satış tahsilatı yapılan benzersiz sipariş sayısı
+      this.prisma.order.count({
+        where: {
+          payments: {
+            some: {
+              createdAt: { gte: startOfToday },
+              ...REVENUE_CHARGE_PAYMENT_WHERE,
+            },
+          },
+        },
+      }),
+      // Dünün satış tahsilatları
+      this.prisma.payment.aggregate({
         where: {
           createdAt: { gte: startOfYesterday, lt: startOfToday },
-          status: { not: OrderStatus.CANCELLED },
+          ...REVENUE_CHARGE_PAYMENT_WHERE,
         },
-        _sum: { totalAmount: true },
-        _count: true,
+        _sum: { amount: true },
+      }),
+      // Dünün iadeleri
+      this.prisma.payment.aggregate({
+        where: {
+          createdAt: { gte: startOfYesterday, lt: startOfToday },
+          ...REVENUE_REFUND_PAYMENT_WHERE,
+        },
+        _sum: { amount: true },
+      }),
+      // Dün satış tahsilatı yapılan benzersiz sipariş sayısı
+      this.prisma.order.count({
+        where: {
+          payments: {
+            some: {
+              createdAt: { gte: startOfYesterday, lt: startOfToday },
+              ...REVENUE_CHARGE_PAYMENT_WHERE,
+            },
+          },
+        },
       }),
       // Bu hafta yeni müşteri
       this.prisma.customer.count({
@@ -107,12 +162,28 @@ export class DashboardService {
       return Number((((current - prev) / prev) * 100).toFixed(1));
     };
 
-    const todayAmount = Number(todaySales._sum.totalAmount || 0);
-    const yesterdayAmount = Number(yesterdaySales._sum.totalAmount || 0);
+    const totalRevenue = Number(
+      (
+        Number(totalChargeRevenue._sum.amount || 0) -
+        Number(totalRefundRevenue._sum.amount || 0)
+      ).toFixed(2),
+    );
+    const todayAmount = Number(
+      (
+        Number(todayCharges._sum.amount || 0) -
+        Number(todayRefunds._sum.amount || 0)
+      ).toFixed(2),
+    );
+    const yesterdayAmount = Number(
+      (
+        Number(yesterdayCharges._sum.amount || 0) -
+        Number(yesterdayRefunds._sum.amount || 0)
+      ).toFixed(2),
+    );
 
     return {
       totalOrders,
-      totalRevenue: totalRevenue._sum.totalAmount || 0,
+      totalRevenue,
       totalCustomers,
       filteredCustomers,
       totalProducts,
@@ -120,11 +191,11 @@ export class DashboardService {
       newCustomersThisWeek: thisWeekCustomers,
       trends: {
         salesAmount: calcTrend(todayAmount, yesterdayAmount),
-        salesCount: calcTrend(todaySales._count, yesterdaySales._count),
+        salesCount: calcTrend(todayOrderCount, yesterdayOrderCount),
         newCustomers: calcTrend(thisWeekCustomers, lastWeekCustomers),
       },
       todaySales: {
-        count: todaySales._count,
+        count: todayOrderCount,
         amount: todayAmount,
       },
     };
@@ -137,15 +208,17 @@ export class DashboardService {
     const dateFilter = this.getDateFilter(query);
     const groupBy = query.groupBy || 'day';
 
-    // Son 30 gün için satış verisi
-    const orders = await this.prisma.order.findMany({
+    // Satış verisi: CHARGE COMPLETED - REFUND COMPLETED (STORE_CREDIT hariç, ödeme tarihine göre)
+    const payments = await this.prisma.payment.findMany({
       where: {
         createdAt: dateFilter,
-        status: { not: OrderStatus.CANCELLED },
+        ...REVENUE_PAYMENT_WHERE,
       },
       select: {
         createdAt: true,
-        totalAmount: true,
+        amount: true,
+        kind: true,
+        method: true,
       },
       orderBy: { createdAt: 'asc' },
     });
@@ -182,18 +255,30 @@ export class DashboardService {
       }
     }
 
-    for (const order of orders) {
-      const dateKey = this.getDateKey(order.createdAt, groupBy);
+    for (const payment of payments) {
+      if (!isRevenuePayment(payment)) {
+        continue;
+      }
+      const dateKey = this.getDateKey(payment.createdAt, groupBy);
       const existing = salesByDate.get(dateKey) || {
         count: 0,
         amount: 0,
         expense: 0,
       };
-      salesByDate.set(dateKey, {
-        count: existing.count + 1,
-        amount: existing.amount + Number(order.totalAmount),
-        expense: existing.expense,
-      });
+      const value = Number(payment.amount);
+      if (payment.kind === PaymentKind.REFUND) {
+        salesByDate.set(dateKey, {
+          count: existing.count,
+          amount: existing.amount - value,
+          expense: existing.expense,
+        });
+      } else {
+        salesByDate.set(dateKey, {
+          count: existing.count + 1,
+          amount: existing.amount + value,
+          expense: existing.expense,
+        });
+      }
     }
 
     for (const exp of expenses) {
@@ -356,20 +441,39 @@ export class DashboardService {
     const dateFilter = this.getDateFilter(query);
 
     const distribution = await this.prisma.payment.groupBy({
-      by: ['method'],
+      by: ['method', 'kind'],
       where: {
         createdAt: dateFilter,
-        status: PaymentStatus.COMPLETED,
+        ...REVENUE_PAYMENT_WHERE,
       },
       _sum: { amount: true },
       _count: true,
     });
 
-    return distribution.map((d) => ({
-      method: d.method,
-      count: d._count,
-      amount: d._sum.amount || 0,
-    }));
+    const byMethod = new Map<
+      string,
+      { method: string; count: number; amount: number }
+    >();
+    for (const row of distribution) {
+      if (!isRevenuePaymentMethod(row.method)) {
+        continue;
+      }
+      const existing = byMethod.get(row.method) ?? {
+        method: row.method,
+        count: 0,
+        amount: 0,
+      };
+      const value = Number(row._sum.amount ?? 0);
+      if (row.kind === PaymentKind.REFUND) {
+        existing.amount = Number((existing.amount - value).toFixed(2));
+      } else {
+        existing.count += row._count;
+        existing.amount = Number((existing.amount + value).toFixed(2));
+      }
+      byMethod.set(row.method, existing);
+    }
+
+    return Array.from(byMethod.values());
   }
 
   /**

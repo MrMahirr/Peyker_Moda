@@ -19,13 +19,19 @@ import {
   CustomerLoginDto,
   CustomerRegisterDto,
   GoogleLoginDto,
+  CreateCustomerAddressDto,
+  UpdateCustomerAddressDto,
 } from './dto';
 import { CampaignsService } from '../campaigns/campaigns.service';
 import { EmailService } from '../email/email.service';
 import { InvoicesService } from '../invoices/invoices.service';
 import { CreateCustomerReturnDto } from '../returns/dto';
 import { HydratedReturn, ReturnsService } from '../returns/returns.service';
+import { TaxSettingsService } from '../settings/tax-settings.service';
 import {
+  DEFAULT_TAX_RATE,
+  allocateOrderVat,
+  getConfiguredTaxRate,
   getPaginationParams,
   createPaginatedResult,
   generateOrderNumber,
@@ -38,6 +44,7 @@ import {
 import {
   OrderSource,
   OrderStatus,
+  PaymentKind,
   PaymentMethod,
   PaymentStatus,
   Prisma,
@@ -62,6 +69,29 @@ import {
 import { CollectionsService } from '../collections/collections.service';
 import { NOT_DELETED } from '../products/products.constants';
 import { PaymentService } from '../payment/payment.service';
+import { ORDER_RESERVATION_HOURS } from '../../config/env.validation';
+
+export { ORDER_RESERVATION_HOURS };
+
+export interface NormalizedGuestIdentity {
+  email: string | null;
+  phone: string | null;
+  lockKey: string;
+}
+
+export function normalizeGuestIdentity(
+  email?: string | null,
+  phone?: string | null,
+): NormalizedGuestIdentity {
+  const normalizedEmail = email?.trim().toLowerCase() || null;
+  const digitsOnlyPhone = phone ? phone.replace(/\D/g, '') : '';
+  const normalizedPhone = digitsOnlyPhone || null;
+  return {
+    email: normalizedEmail,
+    phone: normalizedPhone,
+    lockKey: `${normalizedEmail ?? ''}|${normalizedPhone ?? ''}`,
+  };
+}
 
 @Injectable()
 export class StorefrontService {
@@ -81,7 +111,38 @@ export class StorefrontService {
     private collectionsService: CollectionsService,
     @Optional()
     private paymentService?: PaymentService,
+    @Optional()
+    private taxSettingsService?: TaxSettingsService,
   ) {}
+
+  private getOrderReservationHours(): number {
+    const configured =
+      typeof this.configService?.get === 'function'
+        ? this.configService.get<number>('app.orderReservationHours')
+        : undefined;
+    if (
+      typeof configured === 'number' &&
+      Number.isFinite(configured) &&
+      configured > 0
+    ) {
+      return configured;
+    }
+    const envValue = Number(process.env.ORDER_RESERVATION_HOURS);
+    if (Number.isFinite(envValue) && envValue > 0) {
+      return envValue;
+    }
+    return ORDER_RESERVATION_HOURS;
+  }
+
+  private async getCurrentTaxRate(): Promise<number> {
+    if (this.taxSettingsService) {
+      return this.taxSettingsService.getTaxRate();
+    }
+    if (typeof this.prisma.setting?.findUnique === 'function') {
+      return getConfiguredTaxRate(this.prisma, DEFAULT_TAX_RATE);
+    }
+    return DEFAULT_TAX_RATE;
+  }
 
   // ========== AUTHENTICATION ==========
 
@@ -169,9 +230,13 @@ export class StorefrontService {
   }
 
   async loginCustomer(dto: CustomerLoginDto) {
-    const customer = await this.prisma.customer.findFirst({
-      where: { email: dto.email },
-    });
+    const customer =
+      (await this.prisma.customer.findFirst({
+        where: { email: dto.email, password: { not: null } },
+      })) ??
+      (await this.prisma.customer.findFirst({
+        where: { email: dto.email },
+      }));
 
     if (!customer || !customer.isActive) {
       throw new UnauthorizedException(
@@ -920,47 +985,73 @@ export class StorefrontService {
     });
   }
 
-  async addAddress(customerId: string, data: any) {
-    // If it's the first address or marked as default, unset other defaults
-    if (data.isDefault) {
+  async addAddress(customerId: string, dto: CreateCustomerAddressDto) {
+    let isDefault = Boolean(dto.isDefault);
+
+    // İlk adres ise veya varsayılan işaretlendiyse diğer varsayılanları kaldır
+    if (isDefault) {
       await this.prisma.customerAddress.updateMany({
         where: { customerId },
         data: { isDefault: false },
       });
     } else {
-      // Check if user has any addresses, if not, make this default
       const count = await this.prisma.customerAddress.count({
         where: { customerId },
       });
-      if (count === 0) data.isDefault = true;
+      if (count === 0) isDefault = true;
     }
 
     return this.prisma.customerAddress.create({
       data: {
-        ...data,
         customerId,
+        title: dto.title,
+        fullName: dto.fullName,
+        phone: dto.phone,
+        address: dto.address,
+        city: dto.city,
+        district: dto.district,
+        ...(dto.postalCode !== undefined ? { postalCode: dto.postalCode } : {}),
+        ...(dto.type !== undefined ? { type: dto.type } : {}),
+        isDefault,
       },
     });
   }
 
-  async updateAddress(customerId: string, addressId: string, data: any) {
-    // Verify ownership
+  async updateAddress(
+    customerId: string,
+    addressId: string,
+    dto: UpdateCustomerAddressDto,
+  ) {
+    // Sahiplik doğrulaması
     const address = await this.prisma.customerAddress.findFirst({
       where: { id: addressId, customerId },
     });
 
     if (!address) throw new NotFoundException('Adres bulunamadı');
 
-    if (data.isDefault) {
+    if (dto.isDefault) {
       await this.prisma.customerAddress.updateMany({
         where: { customerId, id: { not: addressId } },
         data: { isDefault: false },
       });
     }
 
+    // Yalnızca izin verilen adres alanları güncellenir; id ve customerId asla atanamaz
+    const updateData: Prisma.CustomerAddressUpdateInput = {
+      ...(dto.title !== undefined ? { title: dto.title } : {}),
+      ...(dto.fullName !== undefined ? { fullName: dto.fullName } : {}),
+      ...(dto.phone !== undefined ? { phone: dto.phone } : {}),
+      ...(dto.address !== undefined ? { address: dto.address } : {}),
+      ...(dto.city !== undefined ? { city: dto.city } : {}),
+      ...(dto.district !== undefined ? { district: dto.district } : {}),
+      ...(dto.postalCode !== undefined ? { postalCode: dto.postalCode } : {}),
+      ...(dto.isDefault !== undefined ? { isDefault: dto.isDefault } : {}),
+      ...(dto.type !== undefined ? { type: dto.type } : {}),
+    };
+
     return this.prisma.customerAddress.update({
       where: { id: addressId },
-      data,
+      data: updateData,
     });
   }
 
@@ -1029,6 +1120,8 @@ export class StorefrontService {
     items: CartItemDto[],
     couponCode?: string,
     customerGroupId?: string | null,
+    customerId?: string,
+    options?: { throwOnCouponError?: boolean },
   ) {
     let subtotalCents = 0;
     const cartItems: any[] = [];
@@ -1088,27 +1181,48 @@ export class StorefrontService {
 
     const subtotal = fromCents(subtotalCents);
 
-    // Kupon indirimi
-    let discount = 0;
+    // Kupon veya kodlu kampanya indirimi
+    let discountCents = 0;
     let couponInfo: any = null;
+    let couponError: string | null = null;
 
-    if (couponCode) {
+    if (couponCode && couponCode.trim()) {
       try {
         const validation = await this.campaignsService.validateCoupon({
           code: couponCode,
           cartTotal: subtotal,
+          ...(customerId ? { customerId } : {}),
+          items: cartItems.map((ci) => ({
+            productId: ci.product.id,
+            categoryId: ci.product.categoryId ?? null,
+            total: ci.total,
+          })),
         });
-        discount = validation.discount;
-        couponInfo = validation.coupon;
+        discountCents = Math.max(
+          0,
+          Math.min(toCents(Number(validation.discount ?? 0)), subtotalCents),
+        );
+        if (discountCents > 0) {
+          couponInfo = validation.coupon;
+        }
       } catch (error) {
-        // Kupon geçersiz, devam et
+        const message = this.extractCouponErrorMessage(error);
+        if (options?.throwOnCouponError) {
+          throw new BadRequestException(message);
+        }
+        couponError = message;
       }
     }
 
+    const discount = fromCents(discountCents);
+    // Ücretsiz kargo eşiği indirim sonrası ürün ara toplamı (subtotal - discount) üzerinden hesaplanır
+    const shippingInfo = this.getShippingInfo();
+    const discountedSubtotalCents = Math.max(0, subtotalCents - discountCents);
+    const thresholdCents = toCents(shippingInfo.freeShippingThreshold);
     const shippingCost =
-      subtotal >= FREE_SHIPPING_THRESHOLD ? 0 : STANDARD_SHIPPING_COST;
+      discountedSubtotalCents >= thresholdCents ? 0 : shippingInfo.shippingCost;
     const total = fromCents(
-      Math.max(0, subtotalCents - toCents(discount) + toCents(shippingCost)),
+      Math.max(0, discountedSubtotalCents + toCents(shippingCost)),
     );
 
     return {
@@ -1116,13 +1230,36 @@ export class StorefrontService {
       subtotal,
       discount,
       coupon: couponInfo,
+      couponError,
       shippingCost,
       total,
-      freeShippingThreshold: FREE_SHIPPING_THRESHOLD,
+      freeShippingThreshold: shippingInfo.freeShippingThreshold,
       remainingForFreeShipping: fromCents(
-        Math.max(0, toCents(FREE_SHIPPING_THRESHOLD) - subtotalCents),
+        Math.max(0, thresholdCents - discountedSubtotalCents),
       ),
     };
+  }
+
+  private extractCouponErrorMessage(error: unknown): string {
+    if (error && typeof error === 'object' && 'getResponse' in error) {
+      const response = (error as { getResponse: () => unknown }).getResponse();
+      if (typeof response === 'string' && response.trim()) {
+        return response;
+      }
+      if (response && typeof response === 'object' && 'message' in response) {
+        const msg = (response as { message?: string | string[] }).message;
+        if (Array.isArray(msg) && msg[0]) {
+          return String(msg[0]);
+        }
+        if (typeof msg === 'string' && msg.trim()) {
+          return msg;
+        }
+      }
+    }
+    if (error instanceof Error && error.message.trim()) {
+      return error.message;
+    }
+    return 'Kupon doğrulanamadı';
   }
 
   /**
@@ -1145,32 +1282,110 @@ export class StorefrontService {
       customerGroupId,
     );
 
-    // Sepeti hesapla
+    // Misafir müşteriler için yalnızca misafir (şifresiz/girişsiz) müşteri kaydını bul;
+    // kayıtlı (password veya googleId sahibi) hesaplara asla misafir siparişi bağlama.
+    const guestIdentity = !customerId
+      ? normalizeGuestIdentity(
+          checkoutDto.shippingAddress.email,
+          checkoutDto.shippingAddress.phone,
+        )
+      : null;
+
+    let resolvedCustomerIdForCart = customerId;
+    if (
+      !resolvedCustomerIdForCart &&
+      guestIdentity &&
+      this.prisma.customer?.findFirst
+    ) {
+      const contactFilters: Prisma.CustomerWhereInput[] = [];
+      if (guestIdentity.phone) {
+        contactFilters.push({ phone: guestIdentity.phone });
+      }
+      if (guestIdentity.email) {
+        contactFilters.push({ email: guestIdentity.email });
+      }
+      if (contactFilters.length > 0) {
+        const existingGuest = await this.prisma.customer.findFirst({
+          where: {
+            password: null,
+            googleId: null,
+            OR: contactFilters,
+          },
+          select: { id: true },
+        });
+        if (existingGuest?.id) {
+          resolvedCustomerIdForCart = existingGuest.id;
+        }
+      }
+    }
+
+    // Sepeti hesapla (checkout sırasında geçersiz kupon 400 ile reddedilir)
     const cart = await this.calculateCart(
       checkoutDto.items,
       checkoutDto.couponCode,
       effectiveGroupId,
+      resolvedCustomerIdForCart,
+      { throwOnCouponError: true },
     );
     const variantQuantities = this.getCartVariantQuantities(checkoutDto.items);
+    const currentTaxRate = await this.getCurrentTaxRate();
+
+    // KDV anlık görüntüsü (sipariş indirimi/kupon satırlara orantılı dağıtılır; kargo KDV hesabına DAHİL EDİLMEZ)
+    const vatAllocation = allocateOrderVat(
+      cart.items.map((item) => ({ lineTotalCents: toCents(item.total) })),
+      toCents(cart.discount),
+      currentTaxRate,
+    );
+
+    // Kupon kodu yalnızca fiili indirim > 0 olduğunda siparişe kaydedilir ve kullanım sayılır
+    const appliedCouponCode =
+      cart.discount > 0 && cart.coupon?.code ? cart.coupon.code : null;
 
     // Sipariş numarası
     const order = await this.prisma.$transaction(async (tx) => {
+      // Kilit sırası: misafir kimlik kilidi → kupon FOR UPDATE kilidi → stok düşümü.
+      // Aynı misafir kimliğiyle eşzamanlı ilk siparişleri sıraya sokarak tek misafir kaydı kullanılmasını sağlar.
+      if (
+        !customerId &&
+        guestIdentity &&
+        (guestIdentity.email || guestIdentity.phone)
+      ) {
+        const txWithRaw = tx as Prisma.TransactionClient;
+        if (typeof txWithRaw.$executeRaw === 'function') {
+          await txWithRaw.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${guestIdentity.lockKey}))`;
+        }
+      }
+
       const orderNumber = await this.generateUniqueOrderNumber(tx);
       const barcodeValue = await this.generateUniqueBarcodeValue(tx);
 
-      // Müşteri bul veya oluştur
+      // Müşteri bul veya oluştur (misafir siparişleri yalnızca misafir kayda bağlanır)
       let customer;
 
       if (customerId) {
         customer = await tx.customer.findUnique({
           where: { id: customerId },
         });
-      }
+      } else if (guestIdentity) {
+        if (guestIdentity.phone) {
+          customer = await tx.customer.findFirst({
+            where: {
+              phone: guestIdentity.phone,
+              password: null,
+              googleId: null,
+            },
+          });
+        }
 
-      if (!customer) {
-        customer = await tx.customer.findFirst({
-          where: { phone: checkoutDto.shippingAddress.phone },
-        });
+        if (!customer && guestIdentity.email) {
+          customer = await tx.customer.findFirst({
+            where: {
+              email: guestIdentity.email,
+              password: null,
+              googleId: null,
+            },
+          });
+        }
       }
 
       if (!customer) {
@@ -1180,14 +1395,35 @@ export class StorefrontService {
           data: {
             firstName,
             lastName: lastNameParts.join(' ') || '',
-            phone: checkoutDto.shippingAddress.phone,
-            email: checkoutDto.shippingAddress.email,
+            phone: guestIdentity
+              ? guestIdentity.phone
+              : checkoutDto.shippingAddress.phone,
+            email: guestIdentity
+              ? guestIdentity.email
+              : checkoutDto.shippingAddress.email,
             address: checkoutDto.shippingAddress.address,
             city: checkoutDto.shippingAddress.city,
             district: checkoutDto.shippingAddress.district,
           },
         });
       }
+
+      // Kupon kullanımını transaction içinde atomik olarak artır ve geçerliliği yeniden doğrula
+      if (appliedCouponCode) {
+        await this.campaignsService.useCoupon(
+          appliedCouponCode,
+          tx,
+          customer.id,
+        );
+      }
+
+      // Kapıda ödeme (CASH) hariç ödenmemiş online siparişler için stok rezervasyon süresi
+      const reservationExpiresAt =
+        checkoutDto.paymentMethod !== PaymentMethod.CASH
+          ? new Date(
+              Date.now() + this.getOrderReservationHours() * 60 * 60 * 1000,
+            )
+          : null;
 
       // Sipariş oluştur
       const order = await tx.order.create({
@@ -1199,7 +1435,10 @@ export class StorefrontService {
           discountAmount: cart.discount,
           shippingCost: cart.shippingCost,
           totalAmount: cart.total,
-          couponCode: checkoutDto.couponCode,
+          taxRate: vatAllocation.taxRate,
+          taxAmount: vatAllocation.orderTaxAmount,
+          ...(reservationExpiresAt ? { reservationExpiresAt } : {}),
+          couponCode: appliedCouponCode,
           shippingAddress: checkoutDto.shippingAddress as any,
           notes: checkoutDto.notes,
           source: OrderSource.ONLINE,
@@ -1209,15 +1448,18 @@ export class StorefrontService {
             create: {
               amount: cart.total,
               method: checkoutDto.paymentMethod,
+              kind: PaymentKind.CHARGE,
               status: PaymentStatus.PENDING,
             },
           },
           items: {
-            create: cart.items.map((item) => ({
+            create: cart.items.map((item, idx) => ({
               variantId: item.variantId,
               quantity: item.quantity,
               unitPrice: item.unitPrice,
               total: item.total,
+              taxRate: vatAllocation.lines[idx].taxRate,
+              taxAmount: vatAllocation.lines[idx].taxAmount,
             })),
           },
         },
@@ -1245,11 +1487,6 @@ export class StorefrontService {
             `Yetersiz stok veya urun bulunamadi: ${variantId}`,
           );
         }
-      }
-
-      // Kupon kullanıldı olarak işaretle
-      if (checkoutDto.couponCode) {
-        await this.campaignsService.useCoupon(checkoutDto.couponCode, tx);
       }
 
       return order;
@@ -1284,6 +1521,7 @@ export class StorefrontService {
         orderNumber: order.orderNumber,
         totalAmount: order.totalAmount,
         status: order.status,
+        reservationExpiresAt: order.reservationExpiresAt ?? null,
       },
       message: 'Siparişiniz başarıyla oluşturuldu',
     };
@@ -1357,6 +1595,7 @@ export class StorefrontService {
       status: order.status,
       paymentStatus: order.paymentStatus,
       totalAmount: order.totalAmount,
+      reservationExpiresAt: order.reservationExpiresAt ?? null,
       createdAt: order.createdAt,
       returnInfo: await this.returnsService.getOrderReturnSummary(order.id),
       items: order.items.map((item) => ({
@@ -1389,6 +1628,15 @@ export class StorefrontService {
     });
 
     if (!order) throw new NotFoundException('Sipariş bulunamadı');
+
+    const isEligibleStatus =
+      order.status === OrderStatus.DELIVERED ||
+      order.status === OrderStatus.COMPLETED;
+    if (!isEligibleStatus || order.paymentStatus !== PaymentStatus.COMPLETED) {
+      throw new BadRequestException(
+        'Fatura yalnızca ödemesi tamamlanmış ve teslim edilmiş/tamamlanmış siparişler için oluşturulabilir',
+      );
+    }
 
     const invoice =
       order.invoice ||

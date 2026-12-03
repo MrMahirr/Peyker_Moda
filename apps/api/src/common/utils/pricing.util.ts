@@ -12,6 +12,7 @@ export interface CatalogVariantPricingInput {
 }
 
 export interface StorefrontCampaignPricingInput {
+  code?: string | null;
   discountType: string;
   discountValue: DecimalLike;
   productIds?: unknown;
@@ -203,8 +204,13 @@ export function calculateStorefrontPrice(
 
   const categoryId = product.categoryId ?? product.category?.id ?? '';
 
-  // Aktif kampanyalar: her zaman referans baz fiyat üzerinden hesaplanır (üst üste binmez)
+  // Aktif otomatik kampanyalar: kodlu kampanyalar hariç tutulur (çift indirimi önlemek için)
+  // ve her zaman referans baz fiyat üzerinden hesaplanır (üst üste binmez)
   for (const campaign of campaigns) {
+    if (typeof campaign.code === 'string' && campaign.code.trim().length > 0) {
+      continue;
+    }
+
     const productIds = toStringArray(campaign.productIds);
     const categoryIds = toStringArray(campaign.categoryIds);
     const applies =

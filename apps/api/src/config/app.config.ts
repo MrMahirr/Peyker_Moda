@@ -3,6 +3,7 @@ import {
   DEFAULT_JWT_EXPIRES_IN,
   DEFAULT_JWT_REFRESH_EXPIRES_IN,
   DEFAULT_BUSINESS_TIMEZONE,
+  ORDER_RESERVATION_HOURS,
 } from './env.validation';
 
 export default registerAs('app', () => {
@@ -61,5 +62,9 @@ export default registerAs('app', () => {
     // Business / Localization
     businessTimezone:
       process.env.BUSINESS_TIMEZONE || DEFAULT_BUSINESS_TIMEZONE,
+    orderReservationHours:
+      Number(process.env.ORDER_RESERVATION_HOURS) > 0
+        ? Number(process.env.ORDER_RESERVATION_HOURS)
+        : ORDER_RESERVATION_HOURS,
   };
 });

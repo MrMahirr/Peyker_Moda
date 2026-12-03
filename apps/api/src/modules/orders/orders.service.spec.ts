@@ -7,14 +7,15 @@ import {
 import {
   OrderSource,
   OrderStatus,
+  PaymentKind,
   PaymentMethod,
   PaymentStatus,
-  TransactionType,
 } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { CargoService } from '../cargo/cargo.service';
 import { EmailService } from '../email/email.service';
-import { CreateOrderDto } from './dto';
+import { TaxSettingsService } from '../settings/tax-settings.service';
+import { AddPaymentDto, CreateOrderDto, OrderQueryDto } from './dto';
 import { OrdersService } from './orders.service';
 
 describe('OrdersService (C2, H1, H2)', () => {
@@ -44,11 +45,16 @@ describe('OrdersService (C2, H1, H2)', () => {
     transaction: {
       create: jest.Mock;
     };
+    posSession: {
+      findFirst: jest.Mock;
+    };
     $queryRaw: jest.Mock;
   };
   let prisma: {
     order: {
       findUnique: jest.Mock;
+      findMany: jest.Mock;
+      count: jest.Mock;
       update: jest.Mock;
     };
     $transaction: jest.Mock;
@@ -87,12 +93,17 @@ describe('OrdersService (C2, H1, H2)', () => {
       transaction: {
         create: jest.fn().mockResolvedValue({ id: 'tx-refund-1' }),
       },
+      posSession: {
+        findFirst: jest.fn().mockResolvedValue(null),
+      },
       $queryRaw: jest.fn().mockResolvedValue([{ id: 'ord-1' }]),
     };
 
     prisma = {
       order: {
         findUnique: jest.fn(),
+        findMany: jest.fn().mockResolvedValue([]),
+        count: jest.fn().mockResolvedValue(0),
         update: jest.fn(({ data }) =>
           Promise.resolve({ id: 'ord-1', orderNumber: 'PM-1', ...data }),
         ),
@@ -722,6 +733,7 @@ describe('OrdersService (C2, H1, H2)', () => {
         data: {
           paymentStatus: PaymentStatus.COMPLETED,
           paidAmount: 299.9,
+          reservationExpiresAt: null,
         },
       });
       expect(payment).toMatchObject({
@@ -892,6 +904,7 @@ describe('OrdersService (C2, H1, H2)', () => {
         data: {
           paymentStatus: PaymentStatus.COMPLETED,
           paidAmount: 100.1,
+          reservationExpiresAt: null,
         },
       });
     });
@@ -1005,7 +1018,7 @@ describe('OrdersService (C2, H1, H2)', () => {
       expect(tx.transaction.create).not.toHaveBeenCalled();
     });
 
-    it('allows admin/manager to cancel paid card order, marks payments REFUNDED, creates RETURN_REFUND EXPENSE, and warns about card provider refund', async () => {
+    it('allows admin/manager to cancel paid card order, records REFUND payment without flipping CHARGE payment, and warns about card provider refund', async () => {
       tx.order.findUnique.mockResolvedValue(paidCardOrder);
       tx.order.updateMany.mockResolvedValue({ count: 1 });
 
@@ -1032,35 +1045,29 @@ describe('OrdersService (C2, H1, H2)', () => {
           paymentStatus: PaymentStatus.REFUNDED,
         }),
       });
-      expect(tx.payment.updateMany).toHaveBeenCalledWith({
-        where: {
-          orderId: 'ord-paid-1',
-          status: PaymentStatus.COMPLETED,
-        },
-        data: {
-          status: PaymentStatus.REFUNDED,
-        },
-      });
-      expect(tx.transaction.create).toHaveBeenCalledWith({
+      // Orijinal CHARGE ödeme kaydının durumu DEĞİŞTİRİLMEZ; REFUND Payment satırı oluşturulur
+      expect(tx.payment.updateMany).not.toHaveBeenCalled();
+      expect(tx.transaction.create).not.toHaveBeenCalled();
+      expect(tx.payment.create).toHaveBeenCalledWith({
         data: expect.objectContaining({
-          type: TransactionType.EXPENSE,
-          category: 'RETURN_REFUND',
-          amount: 299.9,
-          description: 'Refund for order PM-PAID-1: Sipariş iptali: Müşteri iptal istedi',
-          reference: 'PM-PAID-1',
-          paymentMethod: PaymentMethod.CREDIT_CARD,
           orderId: 'ord-paid-1',
-          userId: 'admin-1',
+          amount: 299.9,
+          method: PaymentMethod.CREDIT_CARD,
+          kind: PaymentKind.REFUND,
+          status: PaymentStatus.COMPLETED,
+          reference: 'cancel:ord-paid-1:CREDIT_CARD',
         }),
       });
       expect(result.paymentStatus).toBe(PaymentStatus.REFUNDED);
-      expect((result as { cardRefundRequired?: boolean }).cardRefundRequired).toBe(true);
+      expect(
+        (result as { cardRefundRequired?: boolean }).cardRefundRequired,
+      ).toBe(true);
       expect((result as { message?: string }).message).toMatch(
         /ödeme sağlayıcı panelinden/i,
       );
     });
 
-    it('cancels paid CASH order for manager without card provider warning', async () => {
+    it('cancels paid CASH order for manager with REFUND payment and without card provider warning', async () => {
       tx.order.findUnique.mockResolvedValue({
         ...paidCardOrder,
         id: 'ord-paid-cash',
@@ -1069,6 +1076,7 @@ describe('OrdersService (C2, H1, H2)', () => {
           {
             id: 'pay-cash-1',
             method: PaymentMethod.CASH,
+            kind: PaymentKind.CHARGE,
             status: PaymentStatus.COMPLETED,
             amount: 150,
           },
@@ -1085,17 +1093,480 @@ describe('OrdersService (C2, H1, H2)', () => {
         'manager',
       );
 
-      expect(tx.transaction.create).toHaveBeenCalledWith({
+      expect(tx.payment.updateMany).not.toHaveBeenCalled();
+      expect(tx.transaction.create).not.toHaveBeenCalled();
+      expect(tx.payment.create).toHaveBeenCalledWith({
         data: expect.objectContaining({
-          type: TransactionType.EXPENSE,
-          category: 'RETURN_REFUND',
-          amount: 150,
-          paymentMethod: PaymentMethod.CASH,
           orderId: 'ord-paid-cash',
-          userId: 'mgr-1',
+          amount: 150,
+          method: PaymentMethod.CASH,
+          kind: PaymentKind.REFUND,
+          status: PaymentStatus.COMPLETED,
+          reference: 'cancel:ord-paid-cash:CASH',
         }),
       });
-      expect((result as { cardRefundRequired?: boolean }).cardRefundRequired).toBe(false);
+      expect(
+        (result as { cardRefundRequired?: boolean }).cardRefundRequired,
+      ).toBe(false);
+    });
+
+    it('creates one REFUND payment per original charge method (mixed CASH+CREDIT_CARD), caps each by prior refunds, and links open POS session only on CASH refund', async () => {
+      tx.posSession.findFirst.mockResolvedValue({ id: 'sess-canceller-open' });
+      tx.order.findUnique.mockResolvedValue({
+        ...paidCardOrder,
+        id: 'ord-mixed-1',
+        orderNumber: 'PM-MIXED-1',
+        totalAmount: 100,
+        paidAmount: 100,
+        payments: [
+          {
+            id: 'pay-cash',
+            method: PaymentMethod.CASH,
+            kind: PaymentKind.CHARGE,
+            status: PaymentStatus.COMPLETED,
+            amount: 60,
+          },
+          {
+            id: 'pay-card',
+            method: PaymentMethod.CREDIT_CARD,
+            kind: PaymentKind.CHARGE,
+            status: PaymentStatus.COMPLETED,
+            amount: 40,
+          },
+          {
+            id: 'pay-cash-prior-ref',
+            method: PaymentMethod.CASH,
+            kind: PaymentKind.REFUND,
+            status: PaymentStatus.COMPLETED,
+            amount: 20,
+          },
+        ],
+      });
+      tx.order.updateMany.mockResolvedValue({ count: 1 });
+
+      const result = await service.cancel(
+        'ord-mixed-1',
+        'Kısmi iadeli karma sipariş iptali',
+        'mgr-1',
+        'manager',
+      );
+
+      expect(tx.payment.create).toHaveBeenCalledTimes(2);
+      expect(tx.payment.create).toHaveBeenNthCalledWith(1, {
+        data: expect.objectContaining({
+          orderId: 'ord-mixed-1',
+          method: PaymentMethod.CASH,
+          kind: PaymentKind.REFUND,
+          amount: 40, // 60 - 20 prior cash refund
+          status: PaymentStatus.COMPLETED,
+          reference: 'cancel:ord-mixed-1:CASH',
+          posSessionId: 'sess-canceller-open',
+        }),
+      });
+      expect(tx.payment.create).toHaveBeenNthCalledWith(2, {
+        data: expect.objectContaining({
+          orderId: 'ord-mixed-1',
+          method: PaymentMethod.CREDIT_CARD,
+          kind: PaymentKind.REFUND,
+          amount: 40,
+          status: PaymentStatus.COMPLETED,
+          reference: 'cancel:ord-mixed-1:CREDIT_CARD',
+        }),
+      });
+      // Card refund must NOT have posSessionId
+      expect(
+        tx.payment.create.mock.calls[1][0].data.posSessionId,
+      ).toBeUndefined();
+      expect((result as { refundedAmount?: number }).refundedAmount).toBe(80);
+      expect(
+        (result as { cardRefundRequired?: boolean }).cardRefundRequired,
+      ).toBe(true);
+    });
+
+    it('records STORE_CREDIT REFUND + CASH REFUND on cancel of exchange order, and omits posSessionId when canceller has no open session', async () => {
+      tx.posSession.findFirst.mockResolvedValue(null);
+      tx.order.findUnique.mockResolvedValue({
+        ...paidCardOrder,
+        id: 'ord-exch-cancel',
+        orderNumber: 'PM-EXCH-1',
+        totalAmount: 95,
+        paidAmount: 95,
+        payments: [
+          {
+            id: 'pay-sc',
+            method: PaymentMethod.STORE_CREDIT,
+            kind: PaymentKind.CHARGE,
+            status: PaymentStatus.COMPLETED,
+            amount: 60,
+          },
+          {
+            id: 'pay-cash',
+            method: PaymentMethod.CASH,
+            kind: PaymentKind.CHARGE,
+            status: PaymentStatus.COMPLETED,
+            amount: 35,
+          },
+        ],
+      });
+      tx.order.updateMany.mockResolvedValue({ count: 1 });
+
+      await service.cancel(
+        'ord-exch-cancel',
+        'Değişim siparişi iptali',
+        'admin-1',
+        'admin',
+      );
+
+      expect(tx.payment.create).toHaveBeenCalledTimes(2);
+      expect(tx.payment.create).toHaveBeenNthCalledWith(1, {
+        data: expect.objectContaining({
+          method: PaymentMethod.STORE_CREDIT,
+          kind: PaymentKind.REFUND,
+          amount: 60,
+          reference: 'cancel:ord-exch-cancel:STORE_CREDIT',
+        }),
+      });
+      expect(tx.payment.create).toHaveBeenNthCalledWith(2, {
+        data: expect.objectContaining({
+          method: PaymentMethod.CASH,
+          kind: PaymentKind.REFUND,
+          amount: 35,
+          reference: 'cancel:ord-exch-cancel:CASH',
+        }),
+      });
+      expect(
+        tx.payment.create.mock.calls[0][0].data.posSessionId,
+      ).toBeUndefined();
+      expect(
+        tx.payment.create.mock.calls[1][0].data.posSessionId,
+      ).toBeUndefined();
+    });
+  });
+
+  describe('Fix round - addPayment STORE_CREDIT rejection & CASH posSessionId linkage', () => {
+    it('rejects STORE_CREDIT in both AddPaymentDto validation and OrdersService.addPayment', async () => {
+      const pipe = new ValidationPipe({
+        whitelist: true,
+        forbidNonWhitelisted: true,
+        transform: true,
+      });
+
+      await expect(
+        pipe.transform(
+          { method: PaymentMethod.STORE_CREDIT, amount: 50 },
+          { type: 'body', metatype: AddPaymentDto },
+        ),
+      ).rejects.toBeInstanceOf(BadRequestException);
+
+      await expect(
+        service.addPayment(
+          'ord-1',
+          {
+            method: PaymentMethod.STORE_CREDIT as unknown as AddPaymentDto['method'],
+            amount: 50,
+          },
+          'admin-1',
+        ),
+      ).rejects.toThrow(
+        new BadRequestException(
+          'Mağaza kredisi yalnızca değişim akışıyla kullanılabilir',
+        ),
+      );
+      expect(tx.payment.create).not.toHaveBeenCalled();
+    });
+
+    it('links active posSessionId on CASH addPayment (both create and pending update), skips for CREDIT_CARD', async () => {
+      tx.posSession.findFirst.mockResolvedValue({ id: 'sess-cashier-1' });
+      tx.order.findUnique.mockResolvedValueOnce({
+        id: 'ord-cash-1',
+        orderNumber: 'PM-CASH-1',
+        status: OrderStatus.PENDING,
+        totalAmount: 200,
+        paidAmount: 0,
+        payments: [],
+      });
+
+      await service.addPayment(
+        'ord-cash-1',
+        { method: PaymentMethod.CASH, amount: 100 },
+        'cashier-1',
+      );
+
+      expect(tx.posSession.findFirst).toHaveBeenCalledWith({
+        where: { userId: 'cashier-1', closedAt: null },
+        orderBy: { openedAt: 'desc' },
+        select: { id: true },
+      });
+      expect(tx.payment.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          orderId: 'ord-cash-1',
+          method: PaymentMethod.CASH,
+          amount: 100,
+          posSessionId: 'sess-cashier-1',
+        }),
+      });
+
+      // Settling a matching PENDING payment with CASH also links posSessionId
+      tx.order.findUnique.mockResolvedValueOnce({
+        id: 'ord-cash-pending',
+        orderNumber: 'PM-CASH-2',
+        status: OrderStatus.PENDING,
+        totalAmount: 150,
+        paidAmount: 0,
+        payments: [
+          {
+            id: 'pay-pending-1',
+            method: PaymentMethod.CASH,
+            kind: PaymentKind.CHARGE,
+            status: PaymentStatus.PENDING,
+            amount: 150,
+          },
+        ],
+      });
+
+      await service.addPayment(
+        'ord-cash-pending',
+        { method: PaymentMethod.CASH, amount: 150 },
+        'cashier-1',
+      );
+
+      expect(tx.payment.update).toHaveBeenCalledWith({
+        where: { id: 'pay-pending-1' },
+        data: expect.objectContaining({
+          status: PaymentStatus.COMPLETED,
+          posSessionId: 'sess-cashier-1',
+        }),
+      });
+
+      // CREDIT_CARD addPayment does NOT link posSessionId
+      tx.payment.create.mockClear();
+      tx.posSession.findFirst.mockClear();
+      tx.order.findUnique.mockResolvedValueOnce({
+        id: 'ord-card-1',
+        orderNumber: 'PM-CARD-1',
+        status: OrderStatus.PENDING,
+        totalAmount: 200,
+        paidAmount: 0,
+        payments: [],
+      });
+
+      await service.addPayment(
+        'ord-card-1',
+        { method: PaymentMethod.CREDIT_CARD, amount: 200 },
+        'cashier-1',
+      );
+
+      expect(tx.posSession.findFirst).not.toHaveBeenCalled();
+      expect(
+        tx.payment.create.mock.calls[0][0].data.posSessionId,
+      ).toBeUndefined();
+    });
+  });
+
+  describe('Batch 2 - VAT snapshot, M5 atomic create, M6 CHARGE-only addPayment, L5 sortBy whitelist', () => {
+    it('snapshots VAT on Order and OrderItems with proportional order discount allocation and aggregates duplicate variant quantities (M5)', async () => {
+      const taxSettingsMock = {
+        getTaxRate: jest.fn().mockResolvedValue(20),
+      };
+      const vatService = new OrdersService(
+        prisma as unknown as PrismaService,
+        {} as CargoService,
+        emailService as unknown as EmailService,
+        taxSettingsMock as unknown as TaxSettingsService,
+      );
+
+      tx.order.findUnique.mockResolvedValue(null);
+      tx.variant.findFirst.mockResolvedValue({
+        id: 'var-dup',
+        stock: 5,
+        price: 100,
+        size: 'M',
+        color: 'Siyah',
+        product: { name: 'Elbise', basePrice: 100, salePrice: null },
+      });
+      tx.order.create.mockImplementation(({ data }) =>
+        Promise.resolve({ id: 'ord-m5', ...data, items: data.items.create }),
+      );
+
+      const created = await vatService.create(
+        {
+          items: [
+            { variantId: 'var-dup', quantity: 2 },
+            { variantId: 'var-dup', quantity: 1 },
+          ],
+          discountAmount: 60, // 300 - 60 = 240 -> VAT @20% = 40.00
+        },
+        'admin-1',
+        'admin',
+      );
+
+      expect(taxSettingsMock.getTaxRate).toHaveBeenCalledTimes(1);
+      // Aggregated conditional decrement: 2 + 1 = 3 in a single updateMany
+      expect(tx.variant.updateMany).toHaveBeenCalledTimes(1);
+      expect(tx.variant.updateMany).toHaveBeenCalledWith({
+        where: {
+          id: 'var-dup',
+          stock: { gte: 3 },
+          product: { deletedAt: null },
+        },
+        data: { stock: { decrement: 3 } },
+      });
+      const orderData = tx.order.create.mock.calls[0][0].data;
+      expect(orderData.taxRate).toBe(20);
+      expect(orderData.taxAmount).toBe(40);
+      const sumLineVat = Number(
+        orderData.items.create
+          .reduce((s: number, i: { taxAmount: number }) => s + i.taxAmount, 0)
+          .toFixed(2),
+      );
+      expect(sumLineVat).toBe(40);
+      expect(created.taxAmount).toBe(40);
+    });
+
+    it('M6 - addPayment counts only CHARGE COMPLETED payments and ignores REFUND payments', async () => {
+      tx.order.findUnique.mockResolvedValue({
+        id: 'ord-m6',
+        orderNumber: 'PM-M6',
+        status: OrderStatus.CONFIRMED,
+        totalAmount: 200,
+        paidAmount: 100,
+        payments: [
+          {
+            id: 'pay-chg',
+            kind: PaymentKind.CHARGE,
+            status: PaymentStatus.COMPLETED,
+            method: PaymentMethod.CASH,
+            amount: 100,
+            createdAt: new Date('2026-05-01T10:00:00Z'),
+          },
+          {
+            id: 'pay-ref',
+            kind: PaymentKind.REFUND,
+            status: PaymentStatus.COMPLETED,
+            method: PaymentMethod.CASH,
+            amount: 100,
+            createdAt: new Date('2026-05-01T11:00:00Z'),
+          },
+        ],
+      });
+
+      await service.addPayment(
+        'ord-m6',
+        { method: PaymentMethod.CASH, amount: 100 },
+        'admin-1',
+      );
+
+      // Remaining was 200 - 100 (CHARGE only, ignoring 100 REFUND) = 100 -> adding 100 succeeds
+      expect(tx.payment.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          orderId: 'ord-m6',
+          kind: PaymentKind.CHARGE,
+          amount: 100,
+          status: PaymentStatus.COMPLETED,
+        }),
+      });
+    });
+
+    it('L5 - whitelists sortBy (createdAt, totalAmount, orderNumber, status) in OrderQueryDto and findAll', async () => {
+      const pipe = new ValidationPipe({
+        whitelist: true,
+        forbidNonWhitelisted: true,
+        transform: true,
+      });
+
+      await expect(
+        pipe.transform(
+          { sortBy: 'customerId' },
+          { type: 'query', metatype: OrderQueryDto },
+        ),
+      ).rejects.toBeInstanceOf(BadRequestException);
+
+      await expect(
+        pipe.transform(
+          { sortBy: 'totalAmount', sortOrder: 'asc' },
+          { type: 'query', metatype: OrderQueryDto },
+        ),
+      ).resolves.toMatchObject({ sortBy: 'totalAmount', sortOrder: 'asc' });
+
+      await expect(
+        service.findAll({ sortBy: 'password' as any }),
+      ).rejects.toBeInstanceOf(BadRequestException);
+
+      await service.findAll({ sortBy: 'orderNumber', sortOrder: 'asc' });
+      expect(prisma.order.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          orderBy: { orderNumber: 'asc' },
+        }),
+      );
+    });
+  });
+
+  describe('Batch 2 Step B2 (E) - cancelUnpaidExpired transactional & multi-instance safety', () => {
+    it('cancels expired PENDING/PENDING order atomically, restocks items, and releases coupon when count === 1', async () => {
+      tx.order.findUnique.mockResolvedValue({
+        id: 'ord-exp-1',
+        orderNumber: 'PM-EXP-1',
+        status: OrderStatus.PENDING,
+        paymentStatus: PaymentStatus.PENDING,
+        reservationExpiresAt: new Date(Date.now() - 60_000),
+        couponCode: 'WELCOME10',
+        notes: null,
+        items: [
+          { variantId: 'var-1', quantity: 2 },
+          { variantId: 'var-2', quantity: 1 },
+        ],
+        returns: [],
+      });
+      tx.order.updateMany.mockResolvedValue({ count: 1 });
+
+      const cancelled = await service.cancelUnpaidExpired('ord-exp-1');
+
+      expect(cancelled).toBe(true);
+      expect(tx.order.updateMany).toHaveBeenCalledWith({
+        where: {
+          id: 'ord-exp-1',
+          status: OrderStatus.PENDING,
+          paymentStatus: PaymentStatus.PENDING,
+          reservationExpiresAt: { lt: expect.any(Date) },
+        },
+        data: expect.objectContaining({
+          status: OrderStatus.CANCELLED,
+          reservationExpiresAt: null,
+        }),
+      });
+      expect(tx.variant.update).toHaveBeenCalledWith({
+        where: { id: 'var-1' },
+        data: { stock: { increment: 2 } },
+      });
+      expect(tx.variant.update).toHaveBeenCalledWith({
+        where: { id: 'var-2' },
+        data: { stock: { increment: 1 } },
+      });
+      expect(tx.coupon.updateMany).toHaveBeenCalledWith({
+        where: { code: 'WELCOME10', usageCount: { gt: 0 } },
+        data: { usageCount: { decrement: 1 } },
+      });
+    });
+
+    it('skips restock & coupon release when another API instance already updated/paid the order (count === 0)', async () => {
+      tx.order.findUnique.mockResolvedValue({
+        id: 'ord-exp-race',
+        orderNumber: 'PM-EXP-RACE',
+        status: OrderStatus.PENDING,
+        paymentStatus: PaymentStatus.PENDING,
+        reservationExpiresAt: new Date(Date.now() - 60_000),
+        couponCode: 'WELCOME10',
+        notes: null,
+        items: [{ variantId: 'var-1', quantity: 3 }],
+        returns: [],
+      });
+      tx.order.updateMany.mockResolvedValue({ count: 0 });
+
+      const cancelled = await service.cancelUnpaidExpired('ord-exp-race');
+
+      expect(cancelled).toBe(false);
+      expect(tx.variant.update).not.toHaveBeenCalled();
+      expect(tx.coupon.updateMany).not.toHaveBeenCalled();
     });
   });
 });

@@ -1,4 +1,4 @@
-import { useEffect, useId, type ElementType } from 'react';
+import { useEffect, useId, useMemo, type ElementType } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import {
   LayoutDashboard,
@@ -17,7 +17,8 @@ import {
   FileText,
   X,
 } from 'lucide-react';
-import { navigation } from '../../router/navigation';
+import { navigation, type NavItem } from '../../router/navigation';
+import { useAuth } from '@/context/AuthContext';
 import { cn } from '../../lib/utils';
 import { SidebarItem } from './SidebarItem';
 import { useBodyScrollLock } from '@/hooks/useBodyScrollLock';
@@ -55,6 +56,24 @@ interface SidebarContentProps {
 const SidebarContent = ({ isExpanded, showCloseButton, onCloseMobile }: SidebarContentProps) => {
   const navigate = useNavigate();
   const location = useLocation();
+  const { user } = useAuth();
+  const userRole = user?.role?.toLowerCase() || '';
+
+  const visibleNavigation = useMemo<NavItem[]>(() => {
+    const canView = (allowedRoles?: string[]) =>
+      !allowedRoles || (Boolean(userRole) && allowedRoles.includes(userRole));
+
+    return navigation
+      .filter((item) => canView(item.allowedRoles))
+      .map((item) => {
+        if (!item.children) return item;
+        const visibleChildren = item.children.filter((child) =>
+          canView(child.allowedRoles),
+        );
+        return { ...item, children: visibleChildren };
+      })
+      .filter((item) => !item.children || item.children.length > 0);
+  }, [userRole]);
 
   return (
     <>
@@ -87,7 +106,7 @@ const SidebarContent = ({ isExpanded, showCloseButton, onCloseMobile }: SidebarC
       {/* Navigation */}
       <nav className="flex-1 overflow-y-auto overscroll-contain sidebar-scroll py-6 px-4">
         <ul className="space-y-1.5">
-          {navigation.map((item) => {
+          {visibleNavigation.map((item) => {
             const Icon = IconMap[item.icon] || LayoutDashboard;
             const isActiveParent = item.children?.some((child) =>
               location.pathname.startsWith(child.path),

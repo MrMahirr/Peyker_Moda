@@ -1,17 +1,20 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Loader2, Search } from "lucide-react";
+import { useNavigate } from "react-router-dom";
+import axios from "axios";
+import { ArrowLeftRight, ArrowUpRight, Loader2, Search } from "lucide-react";
 import { toast } from "sonner";
 import { usePos } from "@/context/PosContext";
+import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
 import { ordersService } from "@/features/sales/services/orders.service";
 import { useAuth } from "@/context/AuthContext";
+import { formatCurrency } from "@/utils/formatters";
 import {
   type PaymentMethod,
   type PosReturn,
   posService,
 } from "../services/pos.service";
 import {
-  getOrderItemName,
   getOrderItemPrice,
   REFUNDABLE_STATUSES,
   RETURN_REASONS,
@@ -36,11 +39,34 @@ interface ReturnExchangeModalContentProps {
   hasCurrentSession: boolean;
 }
 
+const VALID_REFUND_METHODS = new Set<PaymentMethod>([
+  "CASH",
+  "CREDIT_CARD",
+  "DEBIT_CARD",
+  "BANK_TRANSFER",
+  "OTHER",
+]);
+
+const resolveOrderDefaultMethod = (order: OrderDetail): PaymentMethod => {
+  const chargePayments = (order.payments || []).filter(
+    (p) => p.kind !== "REFUND",
+  );
+  const completed = chargePayments.filter((p) => p.status === "COMPLETED");
+  const candidate = (completed[0] ?? chargePayments[0])?.method as
+    | PaymentMethod
+    | undefined;
+  if (candidate && VALID_REFUND_METHODS.has(candidate)) {
+    return candidate;
+  }
+  return "CASH";
+};
+
 const ReturnExchangeModalContent = ({
   onClose,
   hasCurrentSession,
 }: ReturnExchangeModalContentProps) => {
-  const { cart, addReturnItem } = usePos();
+  const navigate = useNavigate();
+  const { cart, exchangeCredits, addExchangeCredit } = usePos();
   const { user } = useAuth();
   const searchInputRef = useRef<HTMLInputElement>(null);
   const [searchQuery, setSearchQuery] = useState("");
@@ -58,15 +84,10 @@ const ReturnExchangeModalContent = ({
   const [itemReasons, setItemReasons] = useState<Record<string, string>>({});
 
   const normalizedRole = user?.role?.toLowerCase() || "";
-  const canProcessRefund =
+  const canViewApprovals =
     normalizedRole === "admin" || normalizedRole === "manager";
 
   useEffect(() => {
-    // Modal açılır açılmaz arama kutusuna odaklan — aksi halde fiziksel
-    // barkod okuyucu ile fiş taranınca hiçbir input odaklı olmadığı için
-    // klavye tuşları hiçbir yere gitmiyor, taramayı sadece POS'un genel
-    // (window seviyesindeki) barkod dinleyicisi yakalayıp yanlışlıkla
-    // "ürün ekle" olarak yorumluyordu (bkz. usePosHotkeys.ts).
     searchInputRef.current?.focus();
   }, []);
 
@@ -80,6 +101,34 @@ const ReturnExchangeModalContent = ({
     }
     return map;
   }, [existingReturns]);
+
+  // Onaylı veya tamamlanmış, henüz para iadesi yapılmamış ve değişim kredisi olarak kullanılmamış iadeler
+  const usableExchangeReturns = useMemo(() => {
+    const orderPayments = foundOrder?.payments || [];
+    const appliedIds = new Set(exchangeCredits.map((c) => c.returnId));
+
+    return existingReturns.filter((ret) => {
+      if (ret.status !== "APPROVED" && ret.status !== "COMPLETED") {
+        return false;
+      }
+      if (ret.creditedOrderId) {
+        return false;
+      }
+      if (appliedIds.has(ret.id)) {
+        return false;
+      }
+      const hasPaidRefund = orderPayments.some(
+        (payment) =>
+          payment.kind === "REFUND" &&
+          payment.status === "COMPLETED" &&
+          payment.reference === ret.id,
+      );
+      if (hasPaidRefund) {
+        return false;
+      }
+      return Number(ret.refundAmount || 0) > 0;
+    });
+  }, [exchangeCredits, existingReturns, foundOrder?.payments]);
 
   const cartSaleItems = useMemo(
     () =>
@@ -122,13 +171,6 @@ const ReturnExchangeModalContent = ({
     setItemReasons({});
 
     try {
-      // Fiş barkodu taranınca gelen değer, Order.barcodeValue alanında
-      // birebir (ayrı, kalıcı bir sütun olarak) tutuluyor — bkz.
-      // api/helpers.util.ts generateOrderBarcodeValue ve orders.service.ts
-      // findAll'daki arama. orderNumber'ın görünen formatından (PM-...)
-      // tamamen bağımsız olduğu için burada ayrıca bir string dönüştürme/
-      // yeniden kurma mantığı gerekmiyor; tek bir arama isteği hem fiş
-      // no'yu hem taranan barkodu hem telefon/isim eşleşmesini kapsıyor.
       const result = await ordersService.getAll({ search: query, limit: 5 });
       const orders = result.data || [];
       const order =
@@ -143,14 +185,15 @@ const ReturnExchangeModalContent = ({
         return;
       }
 
-      const detail = await ordersService.getById(order.id);
+      const detail = (await ordersService.getById(order.id)) as OrderDetail;
       const returns = await posService.getReturns({
         orderNumber: detail.orderNumber,
         limit: 50,
       });
 
-      setFoundOrder(detail as OrderDetail);
+      setFoundOrder(detail);
       setExistingReturns(returns);
+      setRefundMethod(resolveOrderDefaultMethod(detail));
     } catch (err) {
       console.error("Order return search error:", err);
       toast.error("Sipariş sorgulanamadı.", { className: "font-medium" });
@@ -176,20 +219,35 @@ const ReturnExchangeModalContent = ({
     }));
   };
 
-  const addSelectedReturnsToCart = () => {
-    for (const line of selectedItems) {
-      for (let index = 0; index < line.quantity; index += 1) {
-        addReturnItem({
-          id: line.item.variantId || line.item.id,
-          variantId: line.item.variantId || line.item.id,
-          name: getOrderItemName(line.item),
-          price: line.price,
-          sourceOrderId: foundOrder?.id,
-          sourceOrderItemId: line.item.id,
-          returnReason: line.reason,
-        });
-      }
-    }
+  const handleApplyExchangeReturn = (ret: PosReturn) => {
+    if (!foundOrder) return;
+
+    const itemSummary = (ret.items || [])
+      .map((item) => {
+        const name = item.variant?.product?.name || "Ürün";
+        return `${name} × ${item.quantity}`;
+      })
+      .join(", ");
+
+    addExchangeCredit({
+      returnId: ret.id,
+      orderId: foundOrder.id,
+      orderNumber: foundOrder.orderNumber,
+      amount: Number(ret.refundAmount || 0),
+      status: ret.status === "COMPLETED" ? "COMPLETED" : "APPROVED",
+      itemSummary: itemSummary || undefined,
+    });
+
+    toast.success(
+      `${formatCurrency(Number(ret.refundAmount || 0))} değişim kredisi sepete eklendi.`,
+      { className: "font-medium" },
+    );
+    onClose();
+  };
+
+  const handleGoToApprovals = () => {
+    onClose();
+    navigate("/sales/returns/approvals");
   };
 
   const handleConfirm = async () => {
@@ -217,19 +275,19 @@ const ReturnExchangeModalContent = ({
       return;
     }
 
-    if (returnType === "REFUND" && !canProcessRefund) {
-      toast.error("Para iadesi için admin veya manager yetkisi gerekli.", {
-        className: "font-medium",
-      });
-      return;
-    }
-
     setSubmitting(true);
     try {
-      const created = await posService.createReturn({
+      await posService.createReturn({
         orderId: foundOrder.id,
         reason: returnReason,
-        notes: `POS ${RETURN_TYPE_LABELS[returnType]} işlemi`,
+        refundMethod:
+          returnType === "EXCHANGE" ? "STORE_CREDIT" : refundMethod,
+        notes: [
+          `POS ${RETURN_TYPE_LABELS[returnType]} talebi`,
+          reference.trim() ? `Ref: ${reference.trim()}` : "",
+        ]
+          .filter(Boolean)
+          .join(" - "),
         items: selectedItems.map((line) => ({
           orderItemId: line.item.id,
           variantId: line.item.variantId,
@@ -238,38 +296,24 @@ const ReturnExchangeModalContent = ({
         })),
       });
 
-      const approved = await posService.approveReturn(
-        created.id,
-        `POS ${RETURN_TYPE_LABELS[returnType]} onayı`,
+      toast.success(
+        returnType === "EXCHANGE"
+          ? "Değişim iade talebi oluşturuldu. İade Onayları ekranından onaylandıktan sonra değişim kredisi olarak sepete ekleyebilirsiniz."
+          : "İade talebi oluşturuldu. Onay işlemi yalnızca İade Onayları ekranından yapılır.",
+        { className: "font-medium" },
       );
-
-      if (returnType === "REFUND") {
-        await posService.refundReturn(approved.id, {
-          method: refundMethod,
-          amount: selectedTotal,
-          reference: reference || undefined,
-          notes: "POS para iadesi tamamlandı",
-          restock: true,
-        });
-        toast.success("Para iadesi tamamlandı ve stok güncellendi.", {
-          className: "font-medium",
-        });
-      } else {
-        await posService.completeReturn(
-          approved.id,
-          "POS değişim iadesi tamamlandı",
-        );
-        addSelectedReturnsToCart();
-        toast.success(
-          "Değişim iadesi tamamlandı. Yeni ürünleri sepete ekleyin.",
-          { className: "font-medium" },
-        );
-      }
 
       onClose();
     } catch (err) {
-      console.error("POS return failed:", err);
-      toast.error("İade işlemi tamamlanamadı.", { className: "font-medium" });
+      console.error("POS return request creation failed:", err);
+      const apiMessage = axios.isAxiosError(err)
+        ? (err.response?.data as { message?: string | string[] } | undefined)
+            ?.message
+        : undefined;
+      const msg = Array.isArray(apiMessage) ? apiMessage[0] : apiMessage;
+      toast.error(msg || "İade talebi oluşturulamadı.", {
+        className: "font-medium",
+      });
     } finally {
       setSubmitting(false);
     }
@@ -308,7 +352,28 @@ const ReturnExchangeModalContent = ({
         foundOrder={foundOrder}
       />
 
-      <div className="flex-1 p-4 sm:p-5 bg-white">
+      <div className="flex-1 p-4 sm:p-5 bg-white space-y-4">
+        {/* Approval policy banner */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 rounded-xl border border-zinc-200/80 bg-zinc-50 px-3.5 py-2.5 text-xs text-zinc-600">
+          <span>
+            İade onayları yalnızca <strong>İade Onayları</strong> ekranından
+            yapılır. Buradan yeni talep oluşturabilir veya onaylı değişim
+            iadelerini kredi olarak sepete ekleyebilirsiniz.
+          </span>
+          {canViewApprovals && (
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={handleGoToApprovals}
+              icon={<ArrowUpRight className="h-3.5 w-3.5" />}
+              className="shrink-0"
+            >
+              İade Onayları
+            </Button>
+          )}
+        </div>
+
         {loading ? (
           <div className="min-h-[220px] flex flex-col items-center justify-center text-center">
             <Loader2 className="h-6 w-6 animate-spin text-zinc-900" />
@@ -318,6 +383,64 @@ const ReturnExchangeModalContent = ({
           </div>
         ) : foundOrder ? (
           <div className="space-y-5">
+            {returnType === "EXCHANGE" && usableExchangeReturns.length > 0 && (
+              <div className="space-y-2.5 rounded-2xl border border-emerald-200 bg-emerald-50/70 p-4">
+                <div className="flex items-center gap-2">
+                  <ArrowLeftRight className="h-4 w-4 text-emerald-700" />
+                  <h4 className="text-sm font-bold text-emerald-950">
+                    Kullanılabilir Değişim Kredileri
+                  </h4>
+                </div>
+                <p className="text-xs text-emerald-800">
+                  Bu siparişe ait onaylı/tamamlanmış iadeleri yeni satışta
+                  değişim kredisi olarak doğrudan sepete ekleyebilirsiniz.
+                </p>
+                <div className="space-y-2">
+                  {usableExchangeReturns.map((ret) => (
+                    <div
+                      key={ret.id}
+                      className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 rounded-xl bg-white border border-emerald-200/80 p-3"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono text-xs font-bold text-zinc-900">
+                            #{ret.id.slice(0, 8)}
+                          </span>
+                          <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-bold text-emerald-800">
+                            {ret.status === "COMPLETED"
+                              ? "Tamamlandı"
+                              : "Onaylandı"}
+                          </span>
+                        </div>
+                        <p className="text-xs text-zinc-600 mt-0.5 truncate">
+                          {ret.reason} ·{" "}
+                          {(ret.items || []).reduce(
+                            (sum, item) => sum + item.quantity,
+                            0,
+                          )}{" "}
+                          adet
+                        </p>
+                      </div>
+                      <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0">
+                        <span className="font-mono text-base font-black text-emerald-700 tabular-nums">
+                          {formatCurrency(Number(ret.refundAmount || 0))}
+                        </span>
+                        <Button
+                          type="button"
+                          variant="primary"
+                          size="sm"
+                          onClick={() => handleApplyExchangeReturn(ret)}
+                          className="bg-emerald-600 hover:bg-emerald-700 text-white"
+                        >
+                          Sepete Ekle
+                        </Button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
             <ReturnItemsList
               items={foundOrder.items || []}
               returnType={returnType}

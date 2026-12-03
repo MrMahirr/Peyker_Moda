@@ -55,12 +55,22 @@ export class PosSaleDto {
   @Type(() => PosItemDto)
   items: PosItemDto[];
 
-  @ApiProperty({ type: [PosPaymentDto] })
+  @ApiPropertyOptional({ type: [PosPaymentDto] })
   @IsArray()
-  @ArrayMinSize(1, { message: 'En az bir ödeme bilgisi gereklidir' })
+  @IsOptional()
   @ValidateNested({ each: true })
   @Type(() => PosPaymentDto)
-  payments: PosPaymentDto[];
+  payments?: PosPaymentDto[];
+
+  @ApiPropertyOptional({
+    type: [String],
+    example: ['return-uuid'],
+    description: 'Değişim kredisi olarak uygulanacak iade kimlikleri',
+  })
+  @IsArray()
+  @IsUUID(undefined, { each: true })
+  @IsOptional()
+  exchangeReturnIds?: string[];
 
   @ApiPropertyOptional({ example: 20 })
   @IsNumber()

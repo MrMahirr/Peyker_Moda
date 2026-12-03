@@ -1,5 +1,6 @@
 import {
   IsString,
+  IsNotEmpty,
   IsOptional,
   IsNumber,
   IsInt,
@@ -9,9 +10,11 @@ import {
   ValidateNested,
   IsEmail,
   IsEnum,
+  IsIn,
+  IsBoolean,
   IsBooleanString,
 } from 'class-validator';
-import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional, PartialType } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import { PaymentMethod } from '@prisma/client';
 
@@ -228,3 +231,60 @@ export class TrackOrderDto {
   @IsString()
   phone: string;
 }
+
+// ========== CUSTOMER ADDRESSES ==========
+
+export const ALLOWED_ADDRESS_TYPES = ['home', 'work'] as const;
+
+export class CreateCustomerAddressDto {
+  @ApiProperty({ example: 'Ev Adresim' })
+  @IsString()
+  @IsNotEmpty({ message: 'Adres başlığı zorunludur' })
+  title: string;
+
+  @ApiProperty({ example: 'Ahmet Yılmaz' })
+  @IsString()
+  @IsNotEmpty({ message: 'Ad soyad zorunludur' })
+  fullName: string;
+
+  @ApiProperty({ example: '05551234567' })
+  @IsString()
+  @IsNotEmpty({ message: 'Telefon numarası zorunludur' })
+  phone: string;
+
+  @ApiProperty({ example: 'Atatürk Mah. Cumhuriyet Cad. No:123' })
+  @IsString()
+  @IsNotEmpty({ message: 'Açık adres zorunludur' })
+  address: string;
+
+  @ApiProperty({ example: 'İstanbul' })
+  @IsString()
+  @IsNotEmpty({ message: 'Şehir zorunludur' })
+  city: string;
+
+  @ApiProperty({ example: 'Kadıköy' })
+  @IsString()
+  @IsNotEmpty({ message: 'İlçe zorunludur' })
+  district: string;
+
+  @ApiPropertyOptional({ example: '34000' })
+  @IsString()
+  @IsOptional()
+  postalCode?: string;
+
+  @ApiPropertyOptional({ example: false })
+  @IsBoolean()
+  @IsOptional()
+  isDefault?: boolean;
+
+  @ApiPropertyOptional({ example: 'home', enum: ALLOWED_ADDRESS_TYPES })
+  @IsIn(ALLOWED_ADDRESS_TYPES, {
+    message: 'Adres tipi home veya work olmalıdır',
+  })
+  @IsOptional()
+  type?: 'home' | 'work';
+}
+
+export class UpdateCustomerAddressDto extends PartialType(
+  CreateCustomerAddressDto,
+) {}

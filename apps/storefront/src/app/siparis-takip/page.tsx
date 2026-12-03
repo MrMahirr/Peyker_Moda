@@ -15,7 +15,9 @@ interface OrderStatus {
     id: string;
     orderNumber: string;
     status: 'PENDING' | 'PROCESSING' | 'SHIPPED' | 'DELIVERED' | 'CANCELLED';
+    paymentStatus?: string;
     total: number;
+    reservationExpiresAt?: string | null;
     createdAt: string;
     items?: Array<{ name: string; quantity: number; price: number }>;
     shippingAddress?: string;
@@ -224,7 +226,23 @@ export default function OrderTrackingPage() {
                             )}
 
                             {/* Tarih */}
-                            <div className="p-6">
+                            <div className="p-6 space-y-2">
+                                {order.status === 'PENDING' &&
+                                    order.paymentStatus === 'PENDING' &&
+                                    order.reservationExpiresAt && (
+                                        <div className="rounded-lg bg-amber-50 border border-amber-200 px-4 py-3 text-sm text-amber-900">
+                                            <span className="font-semibold">Ödeme için son tarih: </span>
+                                            <span className="font-mono font-medium">
+                                                {new Date(order.reservationExpiresAt).toLocaleString('tr-TR', {
+                                                    year: 'numeric',
+                                                    month: 'long',
+                                                    day: 'numeric',
+                                                    hour: '2-digit',
+                                                    minute: '2-digit',
+                                                })}
+                                            </span>
+                                        </div>
+                                    )}
                                 <p className="text-sm text-stone-500">
                                     Sipariş Tarihi: {new Date(order.createdAt).toLocaleDateString('tr-TR', {
                                         year: 'numeric',

@@ -85,6 +85,7 @@ export default function CartPage() {
   const displayDiscount = cartSummary ? cartSummary.discount : 0;
   const displayShipping = cartSummary ? cartSummary.shippingCost : null;
   const displayTotal = cartSummary ? cartSummary.total : null;
+  const displayedCouponError = couponError || cartSummary?.couponError || null;
 
   return (
     <div className="min-h-screen bg-stone-50 font-sans text-stone-900 selection:bg-amber-200">
@@ -227,24 +228,46 @@ export default function CartPage() {
                       </Button>
                     </div>
                   ) : (
-                    <div className="flex items-center justify-between bg-green-50 border border-green-200 rounded-lg px-4 py-3">
-                      <span className="flex items-center gap-2 text-green-700 font-medium">
-                        <CheckCircle className="w-4 h-4" />
-                        {coupon.code} uygulandı
+                    <div
+                      className={`flex items-center justify-between rounded-lg px-4 py-3 border ${
+                        cartSummary?.couponError
+                          ? "bg-rose-50 border-rose-200"
+                          : "bg-green-50 border-green-200"
+                      }`}
+                    >
+                      <span
+                        className={`flex items-center gap-2 font-medium ${
+                          cartSummary?.couponError
+                            ? "text-rose-700"
+                            : "text-green-700"
+                        }`}
+                      >
+                        {cartSummary?.couponError ? (
+                          <XCircle className="w-4 h-4" />
+                        ) : (
+                          <CheckCircle className="w-4 h-4" />
+                        )}
+                        {cartSummary?.couponError
+                          ? `${coupon.code} geçersiz`
+                          : `${coupon.code} uygulandı`}
                       </span>
                       <button
                         onClick={handleRemoveCoupon}
-                        className="text-green-600 hover:text-green-800"
+                        className={
+                          cartSummary?.couponError
+                            ? "text-rose-600 hover:text-rose-800"
+                            : "text-green-600 hover:text-green-800"
+                        }
                       >
                         <XCircle className="w-5 h-5" />
                       </button>
                     </div>
                   )}
 
-                  {couponError && (
+                  {displayedCouponError && (
                     <p className="text-sm text-rose-500 mt-2 flex items-center gap-1">
-                      <XCircle className="w-4 h-4" />
-                      {couponError}
+                      <XCircle className="w-4 h-4 shrink-0" />
+                      {displayedCouponError}
                     </p>
                   )}
                 </div>

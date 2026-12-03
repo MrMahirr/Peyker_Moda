@@ -3,8 +3,10 @@ import {
   NotFoundException,
   BadRequestException,
   Logger,
+  Optional,
 } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
+import { TaxSettingsService } from '../settings/tax-settings.service';
 import {
   PosSaleDto,
   HoldSaleDto,
@@ -12,20 +14,31 @@ import {
   CloseSessionDto,
 } from './dto';
 import {
+  DEFAULT_TAX_RATE,
+  REVENUE_CHARGE_PAYMENT_WHERE,
+  REVENUE_PAYMENT_WHERE,
+  allocateOrderVat,
+  findActivePosSessionId,
+  fromCents,
   generateOrderNumber,
   generateOrderBarcodeValue,
+  getConfiguredTaxRate,
+  isRevenuePaymentMethod,
+  lockOrderRow,
   resolveCatalogUnitPrice,
   assertDiscountPermission,
   calculateValidatedOrderLine,
   calculateValidatedOrderTotal,
+  toCents,
 } from '../../common/utils';
 import {
   OrderStatus,
+  PaymentKind,
   PaymentMethod,
   PaymentStatus,
   OrderSource,
   Prisma,
-  TransactionType,
+  ReturnStatus,
 } from '@prisma/client';
 import { NOT_DELETED } from '../products/products.constants';
 import { settlePayments } from './utils/settle-payments';
@@ -39,14 +52,16 @@ export interface SessionCashSummary {
 }
 
 interface SessionSummaryTarget {
+  id?: string;
   userId: string;
   openingBalance: Prisma.Decimal | number | string;
   openedAt: Date;
   closedAt: Date | null;
 }
 
-interface SessionPaymentGroup {
+interface SessionPaymentKindGroup {
   method: PaymentMethod;
+  kind?: PaymentKind;
   _sum: { amount: Prisma.Decimal | number | null };
   _count: number;
 }
@@ -55,7 +70,21 @@ interface SessionPaymentGroup {
 export class PosService {
   private readonly logger = new Logger(PosService.name);
 
-  constructor(private prisma: PrismaService) {}
+  constructor(
+    private prisma: PrismaService,
+    @Optional()
+    private readonly taxSettingsService?: TaxSettingsService,
+  ) {}
+
+  private async getCurrentTaxRate(): Promise<number> {
+    if (this.taxSettingsService) {
+      return this.taxSettingsService.getTaxRate();
+    }
+    if (typeof this.prisma.setting?.findUnique === 'function') {
+      return getConfiguredTaxRate(this.prisma, DEFAULT_TAX_RATE);
+    }
+    return DEFAULT_TAX_RATE;
+  }
 
   /**
    * POS ürünlerini getirir
@@ -178,10 +207,208 @@ export class PosService {
     );
 
     const variantQuantities = this.getVariantQuantities(saleDto.items);
+    const exchangeReturnIds = saleDto.exchangeReturnIds ?? [];
+    if (new Set(exchangeReturnIds).size !== exchangeReturnIds.length) {
+      throw new BadRequestException(
+        'Aynı değişim iadesi birden fazla kez eklenemez',
+      );
+    }
+
+    const clientPayments = saleDto.payments ?? [];
+    if (
+      clientPayments.some(
+        (payment) => payment.method === PaymentMethod.STORE_CREDIT,
+      )
+    ) {
+      throw new BadRequestException(
+        'Mağaza kredisi yalnızca değişim iadesi üzerinden uygulanabilir',
+      );
+    }
+
+    const currentTaxRate = await this.getCurrentTaxRate();
 
     const result = await this.prisma.$transaction(async (tx) => {
+      // Kasa oturumu zorunludur
+      const activePosSessionId = await findActivePosSessionId(tx, userId);
+      if (!activePosSessionId) {
+        throw new BadRequestException('Satış için önce kasa oturumu açın');
+      }
+
+      // Değişim iadelerini satır kilitleriyle doğrula (gerekirse aynı transaction içinde tamamla)
+      const validatedExchangeReturns: Array<{
+        id: string;
+        orderId: string;
+        orderNumber: string;
+        refundAmountCents: number;
+      }> = [];
+
+      if (exchangeReturnIds.length > 0) {
+        const initialRefs = await tx.return.findMany({
+          where: { id: { in: exchangeReturnIds } },
+          select: { id: true, orderId: true },
+        });
+
+        if (initialRefs.length !== exchangeReturnIds.length) {
+          throw new BadRequestException('Değişim iadesi bulunamadı');
+        }
+
+        const distinctOrderIds = Array.from(
+          new Set(initialRefs.map((ref) => ref.orderId)),
+        ).sort();
+        for (const orderId of distinctOrderIds) {
+          await lockOrderRow(tx, orderId);
+        }
+
+        const lockedReturns = await tx.return.findMany({
+          where: { id: { in: exchangeReturnIds } },
+          include: {
+            items: true,
+            order: {
+              include: {
+                items: true,
+                payments: true,
+                returns: {
+                  where: { status: ReturnStatus.COMPLETED },
+                  include: { items: true },
+                },
+              },
+            },
+          },
+        });
+
+        if (lockedReturns.length !== exchangeReturnIds.length) {
+          throw new BadRequestException('Değişim iadesi bulunamadı');
+        }
+
+        for (const ret of lockedReturns) {
+          if (!ret.orderId || !ret.order) {
+            throw new BadRequestException(
+              'Değişim iadesi geçerli bir siparişe bağlı değil',
+            );
+          }
+
+          if (
+            ret.order.customerId &&
+            ret.order.customerId !== saleDto.customerId
+          ) {
+            throw new BadRequestException(
+              saleDto.customerId
+                ? 'Değişim iadesi farklı bir müşteriye ait sipariş için kullanılamaz'
+                : 'Müşteriye ait siparişin değişim iadesi için aynı müşteri seçilmelidir',
+            );
+          }
+
+          if (ret.creditedOrderId) {
+            throw new BadRequestException(
+              'Bu iade zaten başka bir satışta değişim kredisi olarak kullanılmış',
+            );
+          }
+
+          const hasPaidRefund = (ret.order.payments ?? []).some(
+            (payment) =>
+              payment.kind === PaymentKind.REFUND &&
+              payment.status === PaymentStatus.COMPLETED &&
+              payment.reference === ret.id,
+          );
+          if (hasPaidRefund) {
+            throw new BadRequestException(
+              'Para iadesi yapılmış iade değişim kredisi olarak kullanılamaz',
+            );
+          }
+
+          const refundAmountCents = toCents(Number(ret.refundAmount ?? 0));
+          if (refundAmountCents <= 0) {
+            throw new BadRequestException('Değişim iadesi tutarı geçersiz');
+          }
+
+          if (ret.status === ReturnStatus.REJECTED) {
+            throw new BadRequestException(
+              'Reddedilmiş iade değişim kredisi olarak kullanılamaz',
+            );
+          }
+
+          if (ret.status === ReturnStatus.PENDING) {
+            throw new BadRequestException(
+              'Değişim kredisi için iade önce onaylanmalıdır',
+            );
+          }
+
+          if (ret.status === ReturnStatus.APPROVED) {
+            const transition = await tx.return.updateMany({
+              where: {
+                id: ret.id,
+                status: ReturnStatus.APPROVED,
+                creditedOrderId: null,
+              },
+              data: {
+                status: ReturnStatus.COMPLETED,
+                completedAt: new Date(),
+                refundMethod: PaymentMethod.STORE_CREDIT,
+              },
+            });
+
+            if (transition.count !== 1) {
+              throw new BadRequestException(
+                'Değişim iadesi başka bir işlem tarafından güncellendi',
+              );
+            }
+
+            for (const item of ret.items) {
+              await tx.variant.update({
+                where: { id: item.variantId },
+                data: { stock: { increment: item.quantity } },
+              });
+            }
+
+            // Orijinal siparişin tüm kalemleri tamamlanan iadelerle kapandıysa RETURNED yap
+            const orderedByVariant = new Map<string, number>();
+            for (const item of ret.order.items) {
+              orderedByVariant.set(
+                item.variantId,
+                (orderedByVariant.get(item.variantId) || 0) + item.quantity,
+              );
+            }
+            const returnedByVariant = new Map<string, number>();
+            for (const completedRet of ret.order.returns ?? []) {
+              for (const item of completedRet.items) {
+                returnedByVariant.set(
+                  item.variantId,
+                  (returnedByVariant.get(item.variantId) || 0) + item.quantity,
+                );
+              }
+            }
+            for (const item of ret.items) {
+              returnedByVariant.set(
+                item.variantId,
+                (returnedByVariant.get(item.variantId) || 0) + item.quantity,
+              );
+            }
+            const fullyReturned =
+              orderedByVariant.size > 0 &&
+              Array.from(orderedByVariant.entries()).every(
+                ([variantId, qty]) =>
+                  (returnedByVariant.get(variantId) || 0) >= qty,
+              );
+            if (fullyReturned && ret.order.status !== OrderStatus.RETURNED) {
+              await tx.order.update({
+                where: { id: ret.orderId },
+                data: { status: OrderStatus.RETURNED },
+              });
+            }
+          }
+
+          validatedExchangeReturns.push({
+            id: ret.id,
+            orderId: ret.orderId,
+            orderNumber: ret.order.orderNumber,
+            refundAmountCents,
+          });
+        }
+      }
+
       // Stok kontrolü ve sunucu taraflı toplam hesaplama
       let subtotalCents = 0;
+      const lineTotalCentsList: number[] = [];
       const orderItems: Prisma.OrderItemUncheckedCreateWithoutOrderInput[] = [];
 
       for (const item of saleDto.items) {
@@ -208,6 +435,7 @@ export class PosService {
           item.discount ?? 0,
         );
         subtotalCents += line.totalCents;
+        lineTotalCentsList.push(line.totalCents);
 
         orderItems.push({
           variantId: item.variantId,
@@ -222,15 +450,64 @@ export class PosService {
       const { subtotal, discountAmount, totalAmount } =
         calculateValidatedOrderTotal(subtotalCents, saleDto.discountAmount ?? 0);
 
-      // Ödeme kontrolü ve para üstü mahsuplaşması
-      const { settled, change, tendered } = settlePayments(
-        saleDto.payments,
-        totalAmount,
+      // Değişim kredisi toplamı yeni satış toplamını aşamaz
+      const totalAmountCents = toCents(totalAmount);
+      const exchangeCreditCents = validatedExchangeReturns.reduce(
+        (sum, ret) => sum + ret.refundAmountCents,
+        0,
       );
+      if (exchangeCreditCents > totalAmountCents) {
+        throw new BadRequestException(
+          'Değişim tutarı yeni satıştan büyük; farkı iade akışından yapın',
+        );
+      }
+
+      const remainingDueCents = totalAmountCents - exchangeCreditCents;
+      const remainingDue = fromCents(remainingDueCents);
+
+      // KDV anlık görüntüsü (sipariş indirimi satırlara orantılı dağıtılır; kargo hariçtir)
+      const vatAllocation = allocateOrderVat(
+        lineTotalCentsList.map((lineTotalCents) => ({ lineTotalCents })),
+        toCents(discountAmount),
+        currentTaxRate,
+      );
+      const orderItemsWithVat: Prisma.OrderItemUncheckedCreateWithoutOrderInput[] =
+        orderItems.map((item, idx) => ({
+          ...item,
+          taxRate: vatAllocation.lines[idx].taxRate,
+          taxAmount: vatAllocation.lines[idx].taxAmount,
+        }));
+
+      // Ödeme kontrolü ve para üstü mahsuplaşması (sadece kalan tutar üzerinden)
+      const { settled, change, tendered } =
+        remainingDueCents === 0 && clientPayments.length === 0
+          ? { settled: [], change: 0, tendered: 0 }
+          : settlePayments(clientPayments, remainingDue);
 
       // Sipariş numarası
       const orderNumber = await this.generateUniqueOrderNumber(tx);
       const barcodeValue = await this.generateUniqueBarcodeValue(tx);
+
+      const storeCreditPayments: Prisma.PaymentCreateWithoutOrderInput[] =
+        validatedExchangeReturns.map((ret) => ({
+          method: PaymentMethod.STORE_CREDIT,
+          kind: PaymentKind.CHARGE,
+          amount: fromCents(ret.refundAmountCents),
+          status: PaymentStatus.COMPLETED,
+          reference: `exchange:${ret.id}`,
+          posSessionId: activePosSessionId,
+          notes: `Değişim kredisi (${ret.orderNumber})`,
+        }));
+
+      const settledPaymentsCreate: Prisma.PaymentCreateWithoutOrderInput[] =
+        settled.map((p) => ({
+          method: p.method,
+          kind: PaymentKind.CHARGE,
+          amount: p.amount,
+          status: PaymentStatus.COMPLETED,
+          posSessionId: activePosSessionId,
+          ...(p.notes ? { notes: p.notes } : {}),
+        }));
 
       // Sipariş ve ödemeleri oluştur
       const order = await tx.order.create({
@@ -243,20 +520,18 @@ export class PosService {
           discountAmount,
           totalAmount,
           paidAmount: totalAmount,
+          taxRate: vatAllocation.taxRate,
+          taxAmount: vatAllocation.orderTaxAmount,
+          posSessionId: activePosSessionId,
           notes: saleDto.notes,
           source: OrderSource.POS,
           status: OrderStatus.COMPLETED,
           paymentStatus: PaymentStatus.COMPLETED,
           items: {
-            create: orderItems,
+            create: orderItemsWithVat,
           },
           payments: {
-            create: settled.map((p) => ({
-              method: p.method,
-              amount: p.amount,
-              status: PaymentStatus.COMPLETED,
-              ...(p.notes ? { notes: p.notes } : {}),
-            })),
+            create: [...storeCreditPayments, ...settledPaymentsCreate],
           },
         },
         include: {
@@ -265,6 +540,25 @@ export class PosService {
           customer: { select: { firstName: true, lastName: true } },
         },
       });
+
+      // Değişim iadelerini yeni siparişe bağla (atomik creditedOrderId kontrolü)
+      for (const ret of validatedExchangeReturns) {
+        const creditLink = await tx.return.updateMany({
+          where: {
+            id: ret.id,
+            creditedOrderId: null,
+          },
+          data: {
+            creditedOrderId: order.id,
+          },
+        });
+
+        if (creditLink.count !== 1) {
+          throw new BadRequestException(
+            'Değişim iadesi başka bir satışta kullanıldı',
+          );
+        }
+      }
 
       // Stokları düşür
       for (const [variantId, quantity] of variantQuantities.entries()) {
@@ -289,6 +583,8 @@ export class PosService {
         subtotal,
         discountAmount,
         totalAmount,
+        exchangeCredit: fromCents(exchangeCreditCents),
+        amountDue: remainingDue,
         change,
         tendered,
       };
@@ -308,6 +604,8 @@ export class PosService {
         subtotal: result.subtotal,
         discount: result.discountAmount,
         total: result.totalAmount,
+        exchangeCredit: result.exchangeCredit,
+        amountDue: result.amountDue,
         payments: result.order.payments,
         tendered: result.tendered,
         change: result.change,
@@ -383,10 +681,12 @@ export class PosService {
   }
 
   /**
-   * Bekleyen satışları getir
+   * Bekleyen satışları getir (admin/manager hepsini, staff yalnızca kendi beklettiklerini görür)
    */
-  async getHeldSales(userId?: string) {
-    const where = userId ? { userId } : {};
+  async getHeldSales(userId?: string, userRole?: string) {
+    const canSeeAll = this.isManagerOrAdmin(userRole);
+    const where: Prisma.HeldSaleWhereInput =
+      canSeeAll || !userId ? {} : { userId };
 
     const heldSales = await this.prisma.heldSale.findMany({
       where,
@@ -401,9 +701,19 @@ export class PosService {
   }
 
   /**
-   * Bekleyen satışı getir
+   * Bekleyen satışı devam ettirmek için getir (açık kasa oturumu zorunlu)
    */
-  async getHeldSale(id: string) {
+  async getHeldSale(id: string, userId?: string, userRole?: string) {
+    if (userId) {
+      const activePosSessionId = await findActivePosSessionId(
+        this.prisma as unknown as Prisma.TransactionClient,
+        userId,
+      );
+      if (!activePosSessionId) {
+        throw new BadRequestException('Satış için önce kasa oturumu açın');
+      }
+    }
+
     const heldSale = await this.prisma.heldSale.findUnique({
       where: { id },
       include: {
@@ -417,14 +727,36 @@ export class PosService {
       throw new NotFoundException('Bekleyen satış bulunamadı');
     }
 
+    if (
+      userId &&
+      !this.isManagerOrAdmin(userRole) &&
+      heldSale.userId !== userId
+    ) {
+      throw new NotFoundException('Bekleyen satış bulunamadı');
+    }
+
     return heldSale;
   }
 
   /**
-   * Bekleyen satışı iptal et
+   * Bekleyen satışı iptal et (staff yalnızca kendi beklettiği satışı silebilir)
    */
-  async cancelHeldSale(id: string) {
-    await this.getHeldSale(id);
+  async cancelHeldSale(id: string, userId?: string, userRole?: string) {
+    const heldSale = await this.prisma.heldSale.findUnique({
+      where: { id },
+    });
+
+    if (!heldSale) {
+      throw new NotFoundException('Bekleyen satış bulunamadı');
+    }
+
+    if (
+      userId &&
+      !this.isManagerOrAdmin(userRole) &&
+      heldSale.userId !== userId
+    ) {
+      throw new NotFoundException('Bekleyen satış bulunamadı');
+    }
 
     await this.prisma.heldSale.delete({
       where: { id },
@@ -526,6 +858,7 @@ export class PosService {
 
     const closedAt = new Date();
     const summary = await this.calculateSessionCashSummary({
+      id: session.id,
       userId: session.userId,
       openingBalance: session.openingBalance,
       openedAt: session.openedAt,
@@ -558,9 +891,9 @@ export class PosService {
   }
 
   /**
-   * Oturum raporu
+   * Oturum raporu (staff yalnızca kendi oturumunu okuyabilir; admin/manager tümünü)
    */
-  async getSessionReport(id: string) {
+  async getSessionReport(id: string, userId?: string, userRole?: string) {
     const session = await this.prisma.posSession.findUnique({
       where: { id },
       include: {
@@ -572,19 +905,50 @@ export class PosService {
       throw new NotFoundException('Oturum bulunamadı');
     }
 
-    const paymentsByMethod = await this.getSessionPaymentsByMethod(session);
-    const summary = await this.calculateSessionCashSummary(
+    if (
+      userId &&
+      !this.isManagerOrAdmin(userRole) &&
+      session.userId !== userId
+    ) {
+      throw new NotFoundException('Oturum bulunamadı');
+    }
+
+    const [paymentGroups, distinctOrderCount] = await Promise.all([
+      this.getSessionPaymentsByMethodAndKind(session),
+      this.getSessionDistinctOrderCount(session),
+    ]);
+    const summary = this.summarizeSessionPayments(
       session,
-      paymentsByMethod,
+      paymentGroups,
+      distinctOrderCount,
     );
+
+    const methodMap = new Map<
+      PaymentMethod,
+      { method: PaymentMethod; total: number; count: number }
+    >();
+    for (const group of paymentGroups) {
+      if (!isRevenuePaymentMethod(group.method)) {
+        continue;
+      }
+      const existing = methodMap.get(group.method) ?? {
+        method: group.method,
+        total: 0,
+        count: 0,
+      };
+      const amount = Number(group._sum.amount ?? 0);
+      if (group.kind === PaymentKind.REFUND) {
+        existing.total = this.roundCurrency(existing.total - amount);
+      } else {
+        existing.total = this.roundCurrency(existing.total + amount);
+        existing.count += group._count;
+      }
+      methodMap.set(group.method, existing);
+    }
 
     return {
       session,
-      paymentsByMethod: paymentsByMethod.map((p) => ({
-        method: p.method,
-        total: this.roundCurrency(Number(p._sum.amount ?? 0)),
-        count: p._count,
-      })),
+      paymentsByMethod: Array.from(methodMap.values()),
       totalSales: summary.totalSales,
       totalTransactions: summary.totalTransactions,
       cashSales: summary.cashSales,
@@ -593,30 +957,30 @@ export class PosService {
     };
   }
 
+  private isManagerOrAdmin(userRole?: string | null): boolean {
+    const normalized = userRole?.toLowerCase();
+    return normalized === 'admin' || normalized === 'manager';
+  }
+
   private roundCurrency(amount: number): number {
     return Number(amount.toFixed(2));
   }
 
-  private buildSessionDateRange(session: {
-    openedAt: Date;
-    closedAt: Date | null;
-  }): Prisma.DateTimeFilter {
-    return {
-      gte: session.openedAt,
-      ...(session.closedAt ? { lte: session.closedAt } : {}),
-    };
-  }
-
-  private async getSessionPaymentsByMethod(
-    session: Pick<SessionSummaryTarget, 'userId' | 'openedAt' | 'closedAt'>,
-  ): Promise<SessionPaymentGroup[]> {
-    const dateRange = this.buildSessionDateRange(session);
+  private async getSessionPaymentsByMethodAndKind(
+    session: Pick<
+      SessionSummaryTarget,
+      'id' | 'userId' | 'openedAt' | 'closedAt'
+    >,
+  ): Promise<SessionPaymentKindGroup[]> {
+    if (!session.id) {
+      return [];
+    }
 
     const groups = await this.prisma.payment.groupBy({
-      by: ['method'],
+      by: ['method', 'kind'],
       where: {
-        createdAt: dateRange,
-        order: { userId: session.userId },
+        posSessionId: session.id,
+        ...REVENUE_PAYMENT_WHERE,
       },
       _sum: { amount: true },
       _count: true,
@@ -625,56 +989,80 @@ export class PosService {
     return groups;
   }
 
-  private async calculateSessionCashSummary(
-    session: SessionSummaryTarget,
-    precomputedPaymentsByMethod?: SessionPaymentGroup[],
-  ): Promise<SessionCashSummary> {
-    const dateRange = this.buildSessionDateRange(session);
+  private async getSessionDistinctOrderCount(
+    session: Pick<SessionSummaryTarget, 'id'>,
+  ): Promise<number> {
+    if (!session.id) {
+      return 0;
+    }
 
-    const [paymentsByMethod, cashRefundSummary] = await Promise.all([
-      precomputedPaymentsByMethod
-        ? Promise.resolve(precomputedPaymentsByMethod)
-        : this.getSessionPaymentsByMethod(session),
-      this.prisma.transaction.aggregate({
-        where: {
-          userId: session.userId,
-          type: TransactionType.EXPENSE,
-          category: 'RETURN_REFUND',
-          paymentMethod: PaymentMethod.CASH,
-          transactionDate: dateRange,
-        },
-        _sum: { amount: true },
-      }),
-    ]);
+    const orderGroups = await this.prisma.payment.groupBy({
+      by: ['orderId'],
+      where: {
+        posSessionId: session.id,
+        ...REVENUE_CHARGE_PAYMENT_WHERE,
+      },
+    });
 
-    const totalSales = this.roundCurrency(
-      paymentsByMethod.reduce(
-        (sum, payment) => sum + Number(payment._sum.amount ?? 0),
-        0,
-      ),
-    );
-    const totalTransactions = paymentsByMethod.reduce(
-      (sum, payment) => sum + payment._count,
-      0,
-    );
-    const cashPayment = paymentsByMethod.find(
-      (payment) => payment.method === PaymentMethod.CASH,
-    );
-    const cashSales = this.roundCurrency(Number(cashPayment?._sum.amount ?? 0));
-    const cashRefunds = this.roundCurrency(
-      Number(cashRefundSummary._sum.amount ?? 0),
-    );
+    return orderGroups.length;
+  }
+
+  private summarizeSessionPayments(
+    session: Pick<SessionSummaryTarget, 'openingBalance'>,
+    paymentGroups: SessionPaymentKindGroup[],
+    distinctOrderCount: number,
+  ): SessionCashSummary {
+    let totalCharges = 0;
+    let totalRefunds = 0;
+    let cashSales = 0;
+    let cashRefunds = 0;
+
+    for (const group of paymentGroups) {
+      if (!isRevenuePaymentMethod(group.method)) {
+        continue;
+      }
+      const amount = Number(group._sum.amount ?? 0);
+      if (group.kind === PaymentKind.REFUND) {
+        totalRefunds += amount;
+        if (group.method === PaymentMethod.CASH) {
+          cashRefunds += amount;
+        }
+      } else {
+        totalCharges += amount;
+        if (group.method === PaymentMethod.CASH) {
+          cashSales += amount;
+        }
+      }
+    }
+
+    const totalSales = this.roundCurrency(totalCharges - totalRefunds);
+    const roundedCashSales = this.roundCurrency(cashSales);
+    const roundedCashRefunds = this.roundCurrency(cashRefunds);
     const expectedBalance = this.roundCurrency(
-      Number(session.openingBalance) + cashSales - cashRefunds,
+      Number(session.openingBalance) + roundedCashSales - roundedCashRefunds,
     );
 
     return {
       totalSales,
-      totalTransactions,
-      cashSales,
-      cashRefunds,
+      totalTransactions: distinctOrderCount,
+      cashSales: roundedCashSales,
+      cashRefunds: roundedCashRefunds,
       expectedBalance,
     };
+  }
+
+  private async calculateSessionCashSummary(
+    session: SessionSummaryTarget,
+  ): Promise<SessionCashSummary> {
+    const [paymentGroups, distinctOrderCount] = await Promise.all([
+      this.getSessionPaymentsByMethodAndKind(session),
+      this.getSessionDistinctOrderCount(session),
+    ]);
+    return this.summarizeSessionPayments(
+      session,
+      paymentGroups,
+      distinctOrderCount,
+    );
   }
 
   /**

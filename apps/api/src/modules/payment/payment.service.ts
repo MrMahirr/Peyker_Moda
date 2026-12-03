@@ -9,7 +9,13 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { OrderStatus, PaymentMethod, PaymentStatus } from '@prisma/client';
+import {
+  OrderStatus,
+  PaymentKind,
+  PaymentMethod,
+  PaymentStatus,
+  Prisma,
+} from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
   PAYMENT_PROVIDER,
@@ -469,6 +475,7 @@ export class PaymentService {
           status: OrderStatus.CONFIRMED,
           paymentStatus: PaymentStatus.COMPLETED,
           paidAmount: verifiedAmount,
+          reservationExpiresAt: null,
         },
       });
 
@@ -480,31 +487,42 @@ export class PaymentService {
         where: {
           orderId: order.id,
           status: PaymentStatus.PENDING,
+          kind: PaymentKind.CHARGE,
         },
         orderBy: { createdAt: 'desc' },
       });
 
-      if (existingPendingPayment) {
-        await tx.payment.update({
-          where: { id: existingPendingPayment.id },
-          data: {
-            amount: verifiedAmount,
-            status: PaymentStatus.COMPLETED,
-            reference: verification.transactionId,
-            notes: 'İyzico ödemesi doğrulandı',
-          },
-        });
-      } else {
-        await tx.payment.create({
-          data: {
-            orderId: order.id,
-            amount: verifiedAmount,
-            method: PaymentMethod.CREDIT_CARD,
-            status: PaymentStatus.COMPLETED,
-            reference: verification.transactionId,
-            notes: 'İyzico ödemesi doğrulandı',
-          },
-        });
+      try {
+        if (existingPendingPayment) {
+          await tx.payment.update({
+            where: { id: existingPendingPayment.id },
+            data: {
+              amount: verifiedAmount,
+              status: PaymentStatus.COMPLETED,
+              reference: verification.transactionId,
+              notes: 'İyzico ödemesi doğrulandı',
+            },
+          });
+        } else {
+          await tx.payment.create({
+            data: {
+              orderId: order.id,
+              amount: verifiedAmount,
+              method: PaymentMethod.CREDIT_CARD,
+              kind: PaymentKind.CHARGE,
+              status: PaymentStatus.COMPLETED,
+              reference: verification.transactionId,
+              notes: 'İyzico ödemesi doğrulandı',
+            },
+          });
+        }
+      } catch (error) {
+        if (!this.isUniqueConstraintError(error)) {
+          throw error;
+        }
+        this.logger.log(
+          `Aynı sağlayıcı referansına sahip ödeme kaydı zaten mevcut (idempotent, orderId=${order.id}, ref=${verification.transactionId})`,
+        );
       }
 
       return { updated: true };
@@ -523,6 +541,7 @@ export class PaymentService {
           ? await this.prisma.payment.findFirst({
               where: {
                 orderId: order.id,
+                kind: PaymentKind.CHARGE,
                 status: PaymentStatus.COMPLETED,
                 reference: verification.transactionId,
               },
@@ -633,6 +652,18 @@ export class PaymentService {
     return null;
   }
 
+  private isUniqueConstraintError(error: unknown): boolean {
+    if (error instanceof Prisma.PrismaClientKnownRequestError) {
+      return error.code === 'P2002';
+    }
+    return (
+      typeof error === 'object' &&
+      error !== null &&
+      'code' in error &&
+      (error as { code?: unknown }).code === 'P2002'
+    );
+  }
+
   private async recordFailedPaymentAttempt(
     orderId: string,
     amount: number,
@@ -647,12 +678,19 @@ export class PaymentService {
           orderId,
           amount: safeAmount,
           method: PaymentMethod.CREDIT_CARD,
+          kind: PaymentKind.CHARGE,
           status: PaymentStatus.FAILED,
           reference,
           notes: `Doğrulanamayan/başarısız ödeme bildirimi: ${reason}`,
         },
       });
     } catch (error: any) {
+      if (this.isUniqueConstraintError(error)) {
+        this.logger.log(
+          `Tekrarlayan başarısız ödeme kaydı atlandı (idempotent, orderId=${orderId}, ref=${reference})`,
+        );
+        return;
+      }
       this.logger.error(
         `Başarısız ödeme denemesi kaydedilemedi (orderId=${orderId}): ${error?.message || error}`,
       );
@@ -666,24 +704,8 @@ export class PaymentService {
     orderStatus: OrderStatus,
     paymentStatus: PaymentStatus,
   ): Promise<void> {
-    if (reference) {
-      const existingPayment = await this.prisma.payment.findFirst({
-        where: {
-          orderId,
-          reference,
-        },
-      });
-      if (existingPayment) {
-        this.logger.log(
-          `Tekrarlayan manuel iade kaydı atlandı (idempotent, orderId=${orderId}, ref=${reference}, existingStatus=${existingPayment.status})`,
-        );
-        return;
-      }
-    }
-
-    this.logger.error(
-      `MANUEL İADE GEREKLİ: Sağlayıcı ödemeyi doğruladı ancak sipariş ödeme alınabilir durumda değil (orderId=${orderId}, status=${orderStatus}, paymentStatus=${paymentStatus}, amount=${amount.toFixed(2)} TL, ref=${reference})`,
-    );
+    // @@unique([orderId, reference]) kısıtına güvenerek atomik create + P2002 yakalama kullanılır
+    // (check-then-create yarışı yoktur).
     try {
       const safeAmount =
         Number.isFinite(amount) && amount >= 0 ? fromCents(toCents(amount)) : 0;
@@ -692,12 +714,22 @@ export class PaymentService {
           orderId,
           amount: safeAmount,
           method: PaymentMethod.CREDIT_CARD,
+          kind: PaymentKind.CHARGE,
           status: PaymentStatus.FAILED,
           reference,
           notes: `MANUEL İADE GEREKLİ: Ödeme sağlayıcıda tahsil edildi ancak sipariş ödeme alınabilir durumda değil (durum=${orderStatus}, ödemeDurumu=${paymentStatus}). Sağlayıcı panelinden iade yapılmalıdır.`,
         },
       });
+      this.logger.error(
+        `MANUEL İADE GEREKLİ: Sağlayıcı ödemeyi doğruladı ancak sipariş ödeme alınabilir durumda değil (orderId=${orderId}, status=${orderStatus}, paymentStatus=${paymentStatus}, amount=${amount.toFixed(2)} TL, ref=${reference})`,
+      );
     } catch (error: any) {
+      if (this.isUniqueConstraintError(error)) {
+        this.logger.log(
+          `Tekrarlayan manuel iade kaydı atlandı (idempotent, orderId=${orderId}, ref=${reference})`,
+        );
+        return;
+      }
       this.logger.error(
         `Manuel iade kaydı oluşturulamadı (orderId=${orderId}): ${error?.message || error}`,
       );

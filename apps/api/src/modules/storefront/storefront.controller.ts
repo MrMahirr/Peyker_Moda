@@ -17,7 +17,7 @@ import {
   ApiResponse,
   ApiBearerAuth,
 } from '@nestjs/swagger';
-import { Throttle } from '@nestjs/throttler';
+import { SkipThrottle, Throttle } from '@nestjs/throttler';
 import { StorefrontService } from './storefront.service';
 import {
   StoreProductQueryDto,
@@ -27,6 +27,8 @@ import {
   CustomerRegisterDto,
   GoogleLoginDto,
   TrackOrderDto,
+  CreateCustomerAddressDto,
+  UpdateCustomerAddressDto,
 } from './dto';
 import { CreateCustomerReturnDto } from '../returns/dto';
 import {
@@ -206,7 +208,7 @@ export class StorefrontController {
   @UseGuards(CustomerJwtAuthGuard)
   @ApiBearerAuth('JWT-customer')
   @ApiOperation({ summary: 'Yeni Adres Ekle' })
-  async addAddress(@Req() req: any, @Body() body: any) {
+  async addAddress(@Req() req: any, @Body() body: CreateCustomerAddressDto) {
     return this.storefrontService.addAddress(req.user.id, body);
   }
 
@@ -217,7 +219,7 @@ export class StorefrontController {
   async updateAddress(
     @Req() req: any,
     @Param('id') id: string,
-    @Body() body: any,
+    @Body() body: UpdateCustomerAddressDto,
   ) {
     return this.storefrontService.updateAddress(req.user.id, id, body);
   }
@@ -259,6 +261,7 @@ export class StorefrontController {
       cartDto.items,
       couponCode ?? cartDto.couponCode,
       req.user?.groupId ?? null,
+      req.user?.id,
     );
   }
 
@@ -287,6 +290,8 @@ export class StorefrontController {
   }
 
   @Post('orders/track')
+  @SkipThrottle({ auth: true })
+  @Throttle({ default: { limit: 10, ttl: 60000 } })
   @ApiOperation({ summary: 'Sipariş takibi' })
   async trackOrder(@Body() trackOrderDto: TrackOrderDto) {
     return this.storefrontService.trackOrder(

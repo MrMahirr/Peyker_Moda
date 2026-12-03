@@ -80,6 +80,7 @@ export interface CartCalculation {
     discountType?: string;
     discountValue?: number;
   } | null;
+  couponError?: string | null;
   shippingCost: number;
   total: number;
   freeShippingThreshold: number;
@@ -107,6 +108,7 @@ export interface OrderResult {
   orderNumber: string;
   total: number;
   status: string;
+  reservationExpiresAt?: string | null;
   createdAt: string;
 }
 
@@ -196,7 +198,9 @@ export interface TrackedOrder {
   id: string;
   orderNumber: string;
   status: "PENDING" | "PROCESSING" | "SHIPPED" | "DELIVERED" | "CANCELLED";
+  paymentStatus?: string;
   total: number;
+  reservationExpiresAt?: string | null;
   createdAt: string;
   items?: Array<{ name: string; quantity: number; price: number }>;
   shippingAddress?: string;

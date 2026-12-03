@@ -55,6 +55,7 @@ export const checkoutService = {
         orderNumber: String(order?.orderNumber ?? ""),
         total: Number(order?.total ?? order?.totalAmount ?? 0),
         status: String(order?.status ?? "PENDING"),
+        reservationExpiresAt: order?.reservationExpiresAt ?? null,
         createdAt: String(order?.createdAt ?? new Date().toISOString()),
       };
     } catch (error) {

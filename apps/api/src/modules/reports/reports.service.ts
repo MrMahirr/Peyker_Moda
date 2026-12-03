@@ -1,13 +1,16 @@
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { PaymentKind } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { ReportPeriod } from './dto/reports.dto';
 import {
   DEFAULT_BUSINESS_TIMEZONE,
+  REVENUE_PAYMENT_WHERE,
   daysInCalendarMonth,
   endOfBusinessDay,
   formatBusinessDate,
   getBusinessDateParts,
+  isRevenuePayment,
   startOfBusinessDay,
   startOfBusinessMonth,
   startOfBusinessYear,
@@ -84,29 +87,46 @@ export class ReportsService {
   async getSalesStats(period?: ReportPeriod) {
     const { startDate, endDate } = this.getDateRange(period);
 
-    const orders = await this.prisma.order.findMany({
-      where: {
-        createdAt: {
-          gte: startDate,
-          lte: endDate,
+    const [orders, payments] = await Promise.all([
+      this.prisma.order.findMany({
+        where: {
+          createdAt: {
+            gte: startDate,
+            lte: endDate,
+          },
+          status: {
+            not: 'CANCELLED',
+          },
         },
-        status: {
-          not: 'CANCELLED',
-        },
-      },
-      include: {
-        items: {
-          include: {
-            variant: {
-              include: {
-                product: true,
+        include: {
+          items: {
+            include: {
+              variant: {
+                include: {
+                  product: true,
+                },
               },
             },
           },
+          returns: true,
         },
-        returns: true,
-      },
-    });
+      }),
+      this.prisma.payment.findMany({
+        where: {
+          createdAt: {
+            gte: startDate,
+            lte: endDate,
+          },
+          ...REVENUE_PAYMENT_WHERE,
+        },
+        select: {
+          amount: true,
+          kind: true,
+          method: true,
+          createdAt: true,
+        },
+      }),
+    ]);
 
     let totalRevenue = 0;
     let totalCost = 0;
@@ -115,22 +135,35 @@ export class ReportsService {
     // Group by date (YYYY-MM-DD)
     const dailyStats: Record<string, { revenue: number; cost: number }> = {};
 
+    // Satış cirosu = CHARGE COMPLETED ödemeler - REFUND COMPLETED ödemeler (STORE_CREDIT hariç, ödeme tarihine göre)
+    for (const payment of payments) {
+      if (!isRevenuePayment(payment)) {
+        continue;
+      }
+      const dateStr = formatBusinessDate(
+        payment.createdAt,
+        this.businessTimezone,
+      );
+      if (!dailyStats[dateStr]) dailyStats[dateStr] = { revenue: 0, cost: 0 };
+
+      const amount = Number(payment.amount ?? 0);
+      const signedAmount =
+        payment.kind === PaymentKind.REFUND ? -amount : amount;
+      totalRevenue += signedAmount;
+      dailyStats[dateStr].revenue += signedAmount;
+    }
+
     for (const order of orders) {
       const dateStr = formatBusinessDate(
         order.createdAt,
         this.businessTimezone,
       );
       if (!dailyStats[dateStr]) dailyStats[dateStr] = { revenue: 0, cost: 0 };
-      // Sadece ödemesi tamamlanmış olanları ciroya katabiliriz, ama basitlik adına
-      // CANCELLED olmayan her şey ciro olarak sayılabilir. (TotalAmount kullanarak)
+
       if (
         order.paymentStatus === 'COMPLETED' ||
         order.paymentStatus === 'PARTIAL'
       ) {
-        const revenue = Number(order.totalAmount);
-        totalRevenue += revenue;
-        dailyStats[dateStr].revenue += revenue;
-
         let orderCost = 0;
         for (const item of order.items) {
           const cost = Number(item.variant?.product?.cost || 0);
@@ -145,7 +178,9 @@ export class ReportsService {
       }
     }
 
-    const netProfit = totalRevenue - totalCost;
+    totalRevenue = Number(totalRevenue.toFixed(2));
+    totalCost = Number(totalCost.toFixed(2));
+    const netProfit = Number((totalRevenue - totalCost).toFixed(2));
     const salesCount = orders.length;
     const returnRate = salesCount > 0 ? (returnCount / salesCount) * 100 : 0;
 
@@ -153,8 +188,10 @@ export class ReportsService {
       .sort()
       .map((date) => ({
         date,
-        revenue: dailyStats[date].revenue,
-        profit: dailyStats[date].revenue - dailyStats[date].cost,
+        revenue: Number(dailyStats[date].revenue.toFixed(2)),
+        profit: Number(
+          (dailyStats[date].revenue - dailyStats[date].cost).toFixed(2),
+        ),
       }));
 
     return {

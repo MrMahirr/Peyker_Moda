@@ -8,11 +8,13 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { TaxSettingsService } from '../settings/tax-settings.service';
 import { CreateInvoiceDto } from './dto';
 import { InvoiceStatus } from '@prisma/client';
+import { extractIncludedVat, fromCents, toCents } from '../../common/utils';
 import PDFDocument from 'pdfkit';
 import * as fs from 'fs';
 import * as path from 'path';
 
 const INVOICE_NUMBER_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
+const VALID_INVOICE_STATUSES = new Set<string>(Object.values(InvoiceStatus));
 
 @Injectable()
 export class InvoicesService {
@@ -29,8 +31,6 @@ export class InvoicesService {
       items,
       customerName,
       invoiceNumber,
-      total,
-      tax,
       status,
       taxId,
       taxOffice,
@@ -40,8 +40,14 @@ export class InvoicesService {
       this.assertValidInvoiceNumber(invoiceNumber);
     }
 
+    if (status !== undefined && !VALID_INVOICE_STATUSES.has(status)) {
+      throw new BadRequestException('Geçersiz fatura durumu');
+    }
+
+    const resolvedStatus: InvoiceStatus = status ?? InvoiceStatus.DRAFT;
+
     if (orderId) {
-      // SIPARİŞ ÜZERİNDEN FATURA
+      // SİPARİŞ ÜZERİNDEN FATURA
       const order = await this.prisma.order.findUnique({
         where: { id: orderId },
         include: {
@@ -64,9 +70,25 @@ export class InvoicesService {
 
       const invoiceNo = invoiceNumber || `INV-${Date.now()}`;
       const totalAmount = Number(order.totalAmount);
-      const taxRate = await this.taxSettingsService.getTaxRate();
-      const taxBase = totalAmount / (1 + taxRate / 100);
-      const taxAmount = totalAmount - taxBase;
+      const shippingCost = Number(order.shippingCost ?? 0);
+      const goodsGrossCents = Math.max(
+        0,
+        toCents(totalAmount) - toCents(shippingCost),
+      );
+
+      // Siparişin kendi KDV anlık görüntüsünü kopyala; yalnızca legacy (taxRate == null) siparişlerde güncel ayara düş
+      let taxRate: number;
+      let taxAmount: number;
+      if (order.taxRate !== null && order.taxRate !== undefined) {
+        taxRate = order.taxRate;
+        taxAmount =
+          order.taxAmount !== null && order.taxAmount !== undefined
+            ? Number(Number(order.taxAmount).toFixed(2))
+            : fromCents(extractIncludedVat(goodsGrossCents, taxRate));
+      } else {
+        taxRate = await this.taxSettingsService.getTaxRate();
+        taxAmount = fromCents(extractIncludedVat(goodsGrossCents, taxRate));
+      }
 
       const invoice = await this.prisma.invoice.create({
         data: {
@@ -79,8 +101,8 @@ export class InvoicesService {
           taxOffice: taxOffice || createInvoiceDto.taxOffice,
           amount: totalAmount,
           taxRate,
-          taxAmount: Number(taxAmount.toFixed(2)),
-          status: (status as InvoiceStatus) || 'DRAFT',
+          taxAmount,
+          status: resolvedStatus,
         },
       });
 
@@ -90,7 +112,7 @@ export class InvoicesService {
 
       return invoice;
     } else {
-      // MANUEL FATURA
+      // MANUEL FATURA — tutar ve KDV her zaman satırlardan sunucu tarafında hesaplanır
       if (!items || items.length === 0) {
         throw new BadRequestException(
           'Fatura oluşturmak için sipariş numarası veya satır kalemleri (items) gereklidir.',
@@ -98,18 +120,19 @@ export class InvoicesService {
       }
 
       const invoiceNo = invoiceNumber || `INV-${Date.now()}`;
-      const taxRate =
-        items[0]?.taxRate ?? (await this.taxSettingsService.getTaxRate());
+      const { amount, taxAmount, taxRate } =
+        this.computeManualInvoiceTotals(items);
+
       const invoice = await this.prisma.invoice.create({
         data: {
           invoiceNo,
           customerName: customerName || 'Bilinmeyen Müşteri',
           taxId,
           taxOffice,
-          amount: total || 0,
+          amount,
           taxRate,
-          taxAmount: tax || 0,
-          status: (status as InvoiceStatus) || 'DRAFT',
+          taxAmount,
+          status: resolvedStatus,
           items: items as any,
         },
       });
@@ -120,6 +143,72 @@ export class InvoicesService {
 
       return invoice;
     }
+  }
+
+  private computeManualInvoiceTotals(
+    items: NonNullable<CreateInvoiceDto['items']>,
+  ): { amount: number; taxAmount: number; taxRate: number } {
+    let totalSubtotalCents = 0;
+    let totalTaxCents = 0;
+    const grossByRate = new Map<number, number>();
+    const uniqueRates = new Set<number>();
+
+    for (const item of items) {
+      const quantity = Number(item.quantity);
+      const unitPrice = Number(item.unitPrice);
+      const itemTaxRate = Number(item.taxRate);
+
+      if (!Number.isFinite(quantity) || quantity <= 0) {
+        throw new BadRequestException('Fatura kalemi miktarı 0’dan büyük olmalıdır');
+      }
+      if (!Number.isFinite(unitPrice) || unitPrice < 0) {
+        throw new BadRequestException('Fatura kalemi birim fiyatı negatif olamaz');
+      }
+      if (
+        !Number.isFinite(itemTaxRate) ||
+        itemTaxRate < 0 ||
+        itemTaxRate > 100
+      ) {
+        throw new BadRequestException('KDV oranı 0 ile 100 arasında olmalıdır');
+      }
+
+      const lineSubtotalCents = Math.round(
+        Number((toCents(unitPrice) * quantity).toFixed(6)),
+      );
+      const lineTaxCents = Math.round(
+        Number(((lineSubtotalCents * itemTaxRate) / 100).toFixed(6)),
+      );
+      const lineTotalCents = lineSubtotalCents + lineTaxCents;
+
+      totalSubtotalCents += lineSubtotalCents;
+      totalTaxCents += lineTaxCents;
+
+      const normalizedRate = Math.round(itemTaxRate);
+      uniqueRates.add(normalizedRate);
+      grossByRate.set(
+        normalizedRate,
+        (grossByRate.get(normalizedRate) ?? 0) + lineTotalCents,
+      );
+    }
+
+    let dominantRate = Math.round(Number(items[0].taxRate));
+    if (uniqueRates.size === 1) {
+      dominantRate = Array.from(uniqueRates)[0];
+    } else {
+      let maxGross = -1;
+      for (const [rate, gross] of grossByRate.entries()) {
+        if (gross > maxGross) {
+          maxGross = gross;
+          dominantRate = rate;
+        }
+      }
+    }
+
+    return {
+      amount: fromCents(totalSubtotalCents + totalTaxCents),
+      taxAmount: fromCents(totalTaxCents),
+      taxRate: dominantRate,
+    };
   }
 
   async findAll(query: {
@@ -224,8 +313,8 @@ export class InvoicesService {
   }
 
   async updateStatus(id: string, status: InvoiceStatus) {
-    if (!status) {
-      throw new BadRequestException('Status is required');
+    if (!status || !VALID_INVOICE_STATUSES.has(status)) {
+      throw new BadRequestException('Geçersiz fatura durumu');
     }
     await this.findOne(id);
     return this.prisma.invoice.update({

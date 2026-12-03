@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
+import { ScheduleModule } from '@nestjs/schedule';
 import { ThrottlerModule, ThrottlerGuard } from '@nestjs/throttler';
 import { APP_GUARD } from '@nestjs/core';
 import { PrismaModule } from './prisma/prisma.module';
@@ -77,6 +78,9 @@ import { NotificationsModule } from './modules/notifications/notifications.modul
       validate,
       envFilePath: '.env',
     }),
+
+    // Scheduled background jobs (e.g., expired unpaid order reservation cancellation)
+    ScheduleModule.forRoot(),
 
     // Rate Limiting - Brute force protection
     ThrottlerModule.forRootAsync({

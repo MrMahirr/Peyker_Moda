@@ -6,6 +6,7 @@ import { CashDrawer } from "./components/CashDrawer";
 import { MobileCartBar } from "./components/MobileCartBar";
 import { MobileCartSheet } from "./components/MobileCartSheet";
 import { PaymentModal } from "./components/PaymentModal";
+import { PosSessionBlocker } from "./components/PosSessionBlocker";
 import { PosProductGrid } from "./components/ProductGrid";
 import { ReturnExchangeModal } from "./components/ReturnExchangeModal";
 import { usePosCartActions } from "./hooks/usePosCartActions";
@@ -14,6 +15,11 @@ export const PosPage = () => {
   const isMdUp = useMediaQuery("(min-width: 768px)");
   const {
     cart,
+    exchangeCredits,
+    exchangeCreditTotal,
+    exchangeReturnIds,
+    amountDue,
+    isCreditExceedingTotal,
     taxRate,
     totals,
     saleTotals,
@@ -34,13 +40,12 @@ export const PosPage = () => {
     refreshCurrentSession,
     openPayment,
     removeFromCart,
+    removeExchangeCredit,
     handleQuantityChange,
     handleClearCart,
     handleOpenCashDrawer,
   } = usePosCartActions();
 
-  // Viewport md ve üzerine geçince mobil sepet sheet'ini render sırasında sıfırla
-  // (telefon → tablet → telefon geçişinde kendiliğinden tekrar açılmasını önler)
   const [prevIsMdUp, setPrevIsMdUp] = useState(isMdUp);
   if (isMdUp !== prevIsMdUp) {
     setPrevIsMdUp(isMdUp);
@@ -50,9 +55,14 @@ export const PosPage = () => {
   }
 
   const hasCurrentSession = Boolean(currentSession);
+  const showSessionBlocker = !sessionLoading && !hasCurrentSession;
 
   const sharedCartProps = {
     cart,
+    exchangeCredits,
+    exchangeCreditTotal,
+    amountDue,
+    isCreditExceedingTotal,
     taxRate,
     totals,
     saleTotals,
@@ -66,6 +76,7 @@ export const PosPage = () => {
     onOpenReturnModal: () => setIsReturnModalOpen(true),
     onClearCart: handleClearCart,
     onRemoveItem: removeFromCart,
+    onRemoveExchangeCredit: removeExchangeCredit,
     onQuantityChange: handleQuantityChange,
     onOpenPayment: openPayment,
   };
@@ -88,7 +99,7 @@ export const PosPage = () => {
       {/* Mobile Fixed Bottom Cart Bar (<md) */}
       <MobileCartBar
         totalItemCount={totalItemCount}
-        total={totals.total}
+        total={exchangeCreditTotal > 0 ? amountDue : saleTotals.total}
         hasCurrentSession={hasCurrentSession}
         sessionLoading={sessionLoading}
         onOpenCart={() => setIsMobileCartOpen(true)}
@@ -101,11 +112,22 @@ export const PosPage = () => {
         {...sharedCartProps}
       />
 
+      {/* Mandatory open POS session blocking state */}
+      {showSessionBlocker && (
+        <PosSessionBlocker onOpenSession={() => setIsCashDrawerOpen(true)} />
+      )}
+
       <PaymentModal
         isOpen={isPaymentModalOpen}
         onClose={() => setIsPaymentModalOpen(false)}
-        onPaymentSuccess={() => setIsMobileCartOpen(false)}
+        onPaymentSuccess={() => {
+          setIsMobileCartOpen(false);
+          void refreshCurrentSession();
+        }}
         total={saleTotals.total}
+        exchangeCreditTotal={exchangeCreditTotal}
+        amountDue={amountDue}
+        exchangeReturnIds={exchangeReturnIds}
       />
 
       <ReturnExchangeModal
@@ -120,7 +142,12 @@ export const PosPage = () => {
         title="Kasa İşlemleri"
         size="md"
       >
-        <CashDrawer onSessionChange={refreshCurrentSession} />
+        <CashDrawer
+          onSessionChange={() => {
+            void refreshCurrentSession();
+            setIsCashDrawerOpen(false);
+          }}
+        />
       </Modal>
     </div>
   );

@@ -266,4 +266,29 @@ describe('calculateStorefrontPrice & headline price (non-stacking, <=0 unset, Ro
     expect(allOverrides.finalPrice).toBe(120);
     expect(allOverrides.effectiveSalePrice).toBeNull();
   });
+
+  it('excludes coded campaigns (code != null) from automatic storefront pricing (M3)', () => {
+    const res = calculateStorefrontPrice(
+      { id: 'p-coded', basePrice: 100, salePrice: null, categoryId: 'c-1' },
+      [
+        {
+          code: 'YAZ50',
+          discountType: 'PERCENTAGE',
+          discountValue: 50,
+          productIds: ['p-coded'],
+          categoryIds: [],
+        },
+        {
+          code: null,
+          discountType: 'PERCENTAGE',
+          discountValue: 10,
+          productIds: ['p-coded'],
+          categoryIds: [],
+        },
+      ],
+    );
+
+    expect(res.finalPrice).toBe(90);
+    expect(res.discountAmount).toBe(10);
+  });
 });

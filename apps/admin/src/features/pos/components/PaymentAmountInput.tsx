@@ -10,6 +10,8 @@ import {
 interface PaymentAmountInputProps {
   paymentMethod: PosPaymentMethod;
   total: number;
+  saleTotal?: number;
+  exchangeCreditTotal?: number;
   receivedAmount: string;
   onReceivedAmountChange: (value: string) => void;
   change: number;
@@ -18,6 +20,8 @@ interface PaymentAmountInputProps {
 export const PaymentAmountInput = ({
   paymentMethod,
   total,
+  saleTotal,
+  exchangeCreditTotal = 0,
   receivedAmount,
   onReceivedAmountChange,
   change,
@@ -27,9 +31,19 @@ export const PaymentAmountInput = ({
   return (
     <div className="flex-1 min-w-0 p-4 sm:p-6 md:p-7 flex flex-col bg-white">
       {/* Payable total banner */}
-      <div className="mb-5 sm:mb-6 p-4 sm:p-5 bg-zinc-50 border border-zinc-200/70 rounded-2xl text-center">
-        <p className="text-xs font-semibold text-zinc-500 uppercase tracking-widest mb-1.5">
-          Ödenecek Tutar
+      <div className="mb-5 sm:mb-6 p-4 sm:p-5 bg-zinc-50 border border-zinc-200/70 rounded-2xl text-center space-y-1.5">
+        {exchangeCreditTotal > 0 && typeof saleTotal === "number" && (
+          <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-xs font-semibold pb-2 mb-1 border-b border-zinc-200/70">
+            <span className="text-zinc-500">
+              Satış: <strong className="text-zinc-800">{formatCurrency(saleTotal)}</strong>
+            </span>
+            <span className="text-emerald-700">
+              Değişim Kredisi: <strong>-{formatCurrency(exchangeCreditTotal)}</strong>
+            </span>
+          </div>
+        )}
+        <p className="text-xs font-semibold text-zinc-500 uppercase tracking-widest">
+          {exchangeCreditTotal > 0 ? "Ödenecek Kalan Tutar" : "Ödenecek Tutar"}
         </p>
         <div className="text-3xl sm:text-4xl leading-none font-black text-zinc-900 tracking-tight tabular-nums">
           {formatCurrency(total)}

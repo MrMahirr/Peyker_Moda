@@ -5,24 +5,30 @@ import {
   ConflictException,
   ForbiddenException,
   Logger,
+  Optional,
 } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
+  ALLOWED_ORDER_SORT_FIELDS,
   CreateOrderDto,
   UpdateOrderStatusDto,
   OrderQueryDto,
   AddPaymentDto,
 } from './dto';
 import {
+  DEFAULT_TAX_RATE,
+  allocateOrderVat,
   getPaginationParams,
   createPaginatedResult,
   generateOrderNumber,
   generateOrderBarcodeValue,
+  getConfiguredTaxRate,
   resolveCatalogUnitPrice,
   assertDiscountPermission,
   calculateValidatedOrderLine,
   calculateValidatedOrderTotal,
-  createRefundExpenseTransaction,
+  createRefundPayment,
+  findActivePosSessionId,
   fromCents,
   lockOrderRow,
   toCents,
@@ -30,6 +36,7 @@ import {
 import {
   OrderSource,
   OrderStatus,
+  PaymentKind,
   PaymentMethod,
   PaymentStatus,
   Prisma,
@@ -37,6 +44,7 @@ import {
 } from '@prisma/client';
 import { CargoService } from '../cargo/cargo.service';
 import { EmailService } from '../email/email.service';
+import { TaxSettingsService } from '../settings/tax-settings.service';
 import { NOT_DELETED } from '../products/products.constants';
 
 const ALLOWED_ORDER_STATUS_TRANSITIONS: Record<
@@ -85,7 +93,19 @@ export class OrdersService {
     private prisma: PrismaService,
     private cargoService: CargoService,
     private emailService: EmailService,
+    @Optional()
+    private readonly taxSettingsService?: TaxSettingsService,
   ) {}
+
+  private async getCurrentTaxRate(): Promise<number> {
+    if (this.taxSettingsService) {
+      return this.taxSettingsService.getTaxRate();
+    }
+    if (typeof this.prisma.setting?.findUnique === 'function') {
+      return getConfiguredTaxRate(this.prisma, DEFAULT_TAX_RATE);
+    }
+    return DEFAULT_TAX_RATE;
+  }
 
   /**
    * Siparişi kargoya ver
@@ -251,13 +271,19 @@ export class OrdersService {
       }
     }
 
-    // Sıralama
-    const orderBy: any = {};
-    if (query.sortBy) {
-      orderBy[query.sortBy] = query.sortOrder || 'desc';
-    } else {
-      orderBy.createdAt = 'desc';
+    // Sıralama (beyaz liste doğrulaması)
+    const allowedSortFields = new Set<string>(ALLOWED_ORDER_SORT_FIELDS);
+    if (query.sortBy && !allowedSortFields.has(query.sortBy)) {
+      throw new BadRequestException(
+        'Geçersiz sıralama alanı. İzin verilenler: createdAt, totalAmount, orderNumber, status',
+      );
     }
+    const sortField = query.sortBy || 'createdAt';
+    const sortDirection: 'asc' | 'desc' =
+      query.sortOrder === 'asc' ? 'asc' : 'desc';
+    const orderBy: Prisma.OrderOrderByWithRelationInput = {
+      [sortField]: sortDirection,
+    };
 
     const [orders, total] = await Promise.all([
       this.prisma.order.findMany({
@@ -352,6 +378,8 @@ export class OrdersService {
       );
     }
 
+    const currentTaxRate = await this.getCurrentTaxRate();
+
     const order = await this.prisma.$transaction(async (tx) => {
       // Sipariş numarası oluştur
       const orderNumber = await this.generateUniqueOrderNumber(tx);
@@ -359,6 +387,7 @@ export class OrdersService {
 
       // Stok kontrolü ve sunucu taraflı toplam hesaplama
       let subtotalCents = 0;
+      const lineTotalCentsList: number[] = [];
       const orderItems: Prisma.OrderItemUncheckedCreateWithoutOrderInput[] = [];
 
       for (const item of createOrderDto.items) {
@@ -387,6 +416,7 @@ export class OrdersService {
           item.discount ?? 0,
         );
         subtotalCents += line.totalCents;
+        lineTotalCentsList.push(line.totalCents);
 
         orderItems.push({
           variantId: item.variantId,
@@ -404,6 +434,19 @@ export class OrdersService {
           createOrderDto.discountAmount ?? 0,
         );
 
+      // KDV anlık görüntüsü (sipariş indirimi satırlara orantılı dağıtılır; kargo hariçtir)
+      const vatAllocation = allocateOrderVat(
+        lineTotalCentsList.map((lineTotalCents) => ({ lineTotalCents })),
+        toCents(discountAmount),
+        currentTaxRate,
+      );
+      const orderItemsWithVat: Prisma.OrderItemUncheckedCreateWithoutOrderInput[] =
+        orderItems.map((item, idx) => ({
+          ...item,
+          taxRate: vatAllocation.lines[idx].taxRate,
+          taxAmount: vatAllocation.lines[idx].taxAmount,
+        }));
+
       // Sipariş oluştur
       const createdOrder = await tx.order.create({
         data: {
@@ -414,11 +457,13 @@ export class OrdersService {
           subtotal,
           discountAmount,
           totalAmount,
+          taxRate: vatAllocation.taxRate,
+          taxAmount: vatAllocation.orderTaxAmount,
           notes: createOrderDto.notes,
           status: OrderStatus.PENDING,
           paymentStatus: PaymentStatus.PENDING,
           items: {
-            create: orderItems,
+            create: orderItemsWithVat,
           },
         },
         include: {
@@ -546,6 +591,7 @@ export class OrdersService {
             ? {
                 paymentStatus: PaymentStatus.COMPLETED,
                 paidAmount: fromCents(totalCents),
+                reservationExpiresAt: null,
               }
             : {}),
         },
@@ -560,7 +606,11 @@ export class OrdersService {
       if (shouldSettleCodPayment) {
         const originalCodPayment = this.getOriginalPayment(paymentsForOrder);
         const completedPaidCents = paymentsForOrder
-          .filter((payment) => payment.status === PaymentStatus.COMPLETED)
+          .filter(
+            (payment) =>
+              payment.status === PaymentStatus.COMPLETED &&
+              payment.kind !== PaymentKind.REFUND,
+          )
           .reduce(
             (sum, payment) => sum + toCents(Number(payment.amount ?? 0)),
             0,
@@ -587,6 +637,7 @@ export class OrdersService {
                 orderId: id,
                 amount: remainingAmount,
                 method: PaymentMethod.CASH,
+                kind: PaymentKind.CHARGE,
                 status: PaymentStatus.COMPLETED,
                 notes: 'Kapıda ödeme teslimatta tahsil edildi',
               },
@@ -647,17 +698,33 @@ export class OrdersService {
       }
 
       const payments = order.payments ?? [];
-      const completedPayments = payments.filter(
-        (payment) => payment.status === PaymentStatus.COMPLETED,
+      const completedChargePayments = payments.filter(
+        (payment) =>
+          payment.status === PaymentStatus.COMPLETED &&
+          payment.kind !== PaymentKind.REFUND,
+      );
+      const completedRefundPayments = payments.filter(
+        (payment) =>
+          payment.status === PaymentStatus.COMPLETED &&
+          payment.kind === PaymentKind.REFUND,
       );
       const orderPaidCents = toCents(Number(order.paidAmount ?? 0));
-      const completedPaymentsCents = completedPayments.reduce(
+      const completedChargeCents = completedChargePayments.reduce(
         (sum, payment) => sum + toCents(Number(payment.amount ?? 0)),
         0,
       );
-      const refundAmountCents =
-        orderPaidCents > 0 ? orderPaidCents : completedPaymentsCents;
-      const isPaidOrder = refundAmountCents > 0 || completedPayments.length > 0;
+      const alreadyRefundedCents = completedRefundPayments.reduce(
+        (sum, payment) => sum + toCents(Number(payment.amount ?? 0)),
+        0,
+      );
+      const totalChargedCents =
+        orderPaidCents > 0 ? orderPaidCents : completedChargeCents;
+      const refundAmountCents = Math.max(
+        0,
+        totalChargedCents - alreadyRefundedCents,
+      );
+      const isPaidOrder =
+        totalChargedCents > 0 || completedChargePayments.length > 0;
 
       if (
         isPaidOrder &&
@@ -677,6 +744,7 @@ export class OrdersService {
         },
         data: {
           status: OrderStatus.CANCELLED,
+          reservationExpiresAt: null,
           ...(isPaidOrder ? { paymentStatus: PaymentStatus.REFUNDED } : {}),
           notes: nextNotes,
         },
@@ -690,42 +758,107 @@ export class OrdersService {
 
       let refundMessage: string | undefined;
       let cardRefundRequired = false;
-      const refundedAmount = fromCents(refundAmountCents);
+      let refundedAmount = fromCents(refundAmountCents);
 
       if (isPaidOrder) {
-        if (completedPayments.length > 0) {
-          await tx.payment.updateMany({
-            where: {
-              orderId: id,
-              status: PaymentStatus.COMPLETED,
-            },
-            data: {
-              status: PaymentStatus.REFUNDED,
-            },
+        // Orijinal CHARGE ödeme kayıtlarının durumu DEĞİŞTİRİLMEZ;
+        // her orijinal tahsilat yöntemi için (önceki iadeler düşülerek) ayrı REFUND ödeme kaydı oluşturulur.
+        const relevantPayments =
+          completedChargePayments.length > 0
+            ? completedChargePayments
+            : payments.filter((p) => p.kind !== PaymentKind.REFUND);
+
+        const chargedByMethodCents = new Map<PaymentMethod, number>();
+        for (const payment of completedChargePayments) {
+          const cents = toCents(Number(payment.amount ?? 0));
+          if (cents <= 0) continue;
+          chargedByMethodCents.set(
+            payment.method,
+            (chargedByMethodCents.get(payment.method) ?? 0) + cents,
+          );
+        }
+
+        const refundedByMethodCents = new Map<PaymentMethod, number>();
+        for (const payment of completedRefundPayments) {
+          const cents = toCents(Number(payment.amount ?? 0));
+          if (cents <= 0) continue;
+          refundedByMethodCents.set(
+            payment.method,
+            (refundedByMethodCents.get(payment.method) ?? 0) + cents,
+          );
+        }
+
+        const refundAllocations: Array<{
+          method: PaymentMethod;
+          amountCents: number;
+        }> = [];
+        let remainingOrderRefundCents = refundAmountCents;
+
+        if (chargedByMethodCents.size > 0) {
+          for (const [method, chargedCents] of chargedByMethodCents.entries()) {
+            if (remainingOrderRefundCents <= 0) break;
+            const priorRefundCents = refundedByMethodCents.get(method) ?? 0;
+            const methodRemainingCents = Math.max(
+              0,
+              chargedCents - priorRefundCents,
+            );
+            const allocatedCents = Math.min(
+              methodRemainingCents,
+              remainingOrderRefundCents,
+            );
+            if (allocatedCents > 0) {
+              refundAllocations.push({ method, amountCents: allocatedCents });
+              remainingOrderRefundCents -= allocatedCents;
+            }
+          }
+        } else if (remainingOrderRefundCents > 0) {
+          const fallbackMethod =
+            relevantPayments[0]?.method ?? PaymentMethod.OTHER;
+          refundAllocations.push({
+            method: fallbackMethod,
+            amountCents: remainingOrderRefundCents,
           });
         }
 
-        const relevantPayments =
-          completedPayments.length > 0 ? completedPayments : payments;
-        cardRefundRequired = relevantPayments.some(
-          (payment) =>
-            payment.method === PaymentMethod.CREDIT_CARD ||
-            payment.method === PaymentMethod.DEBIT_CARD,
+        const allocatedTotalCents = refundAllocations.reduce(
+          (sum, alloc) => sum + alloc.amountCents,
+          0,
         );
-        const refundMethod =
-          relevantPayments[0]?.method ?? PaymentMethod.OTHER;
+        refundedAmount = fromCents(allocatedTotalCents);
 
-        if (refundedAmount > 0) {
-          await createRefundExpenseTransaction(tx, {
+        cardRefundRequired =
+          refundAllocations.some(
+            (alloc) =>
+              alloc.method === PaymentMethod.CREDIT_CARD ||
+              alloc.method === PaymentMethod.DEBIT_CARD,
+          ) ||
+          (refundAllocations.length === 0 &&
+            relevantPayments.some(
+              (payment) =>
+                payment.method === PaymentMethod.CREDIT_CARD ||
+                payment.method === PaymentMethod.DEBIT_CARD,
+            ));
+
+        const needsCashSession = refundAllocations.some(
+          (alloc) => alloc.method === PaymentMethod.CASH,
+        );
+        const activePosSessionId = needsCashSession
+          ? await findActivePosSessionId(tx, userId)
+          : null;
+
+        for (const allocation of refundAllocations) {
+          await createRefundPayment(tx, {
             orderId: order.id,
-            orderNumber: order.orderNumber,
-            amount: refundedAmount,
-            paymentMethod: refundMethod,
-            reference: order.orderNumber,
+            amount: fromCents(allocation.amountCents),
+            method: allocation.method,
+            reference: `cancel:${order.id}:${allocation.method}`,
             notes: reason
-              ? `Sipariş iptali: ${reason}`
-              : 'Sipariş iptali iadesi',
-            userId,
+              ? `Sipariş iptali (${order.orderNumber}): ${reason}`
+              : `Sipariş iptali iadesi (${order.orderNumber})`,
+            posSessionId:
+              allocation.method === PaymentMethod.CASH
+                ? activePosSessionId
+                : null,
           });
         }
 
@@ -734,46 +867,8 @@ export class OrdersService {
           : 'Sipariş iptal edildi ve ödeme iade olarak kaydedildi.';
       }
 
-      // Sipariş edilen miktar - tamamlanmış iadelerde zaten iade edilmiş miktar
-      const orderedByVariant = new Map<string, number>();
-      for (const item of order.items) {
-        orderedByVariant.set(
-          item.variantId,
-          (orderedByVariant.get(item.variantId) || 0) + item.quantity,
-        );
-      }
-
-      const returnedByVariant = new Map<string, number>();
-      for (const ret of order.returns) {
-        for (const item of ret.items) {
-          returnedByVariant.set(
-            item.variantId,
-            (returnedByVariant.get(item.variantId) || 0) + item.quantity,
-          );
-        }
-      }
-
-      for (const [variantId, orderedQty] of orderedByVariant.entries()) {
-        const alreadyReturned = returnedByVariant.get(variantId) || 0;
-        const restockQty = Math.max(0, orderedQty - alreadyReturned);
-        if (restockQty > 0) {
-          await tx.variant.update({
-            where: { id: variantId },
-            data: { stock: { increment: restockQty } },
-          });
-        }
-      }
-
-      // Kupon kullanımını geri bırak (0'ın altına düşmez)
-      if (order.couponCode) {
-        await tx.coupon.updateMany({
-          where: {
-            code: order.couponCode.toUpperCase(),
-            usageCount: { gt: 0 },
-          },
-          data: { usageCount: { decrement: 1 } },
-        });
-      }
+      await this.restockOrderItems(tx, order);
+      await this.releaseOrderCoupon(tx, order.couponCode);
 
       return {
         ...order,
@@ -797,10 +892,126 @@ export class OrdersService {
     return updatedOrder;
   }
 
+  /**
+   * Ödeme süresi (rezervasyon) dolmuş ödenmemiş PENDING siparişi atomik olarak iptal eder.
+   * Çoklu API örneği (instance) altında güvenlidir: yalnızca koşullu updateMany count === 1
+   * döndürdüğünde stok iadesi ve kupon serbest bırakma uygulanır.
+   */
+  async cancelUnpaidExpired(orderId: string): Promise<boolean> {
+    const cancelledOrderNumber = await this.prisma.$transaction(async (tx) => {
+      const order = await tx.order.findUnique({
+        where: { id: orderId },
+        include: {
+          items: true,
+          returns: {
+            where: { status: ReturnStatus.COMPLETED },
+            include: { items: true },
+          },
+        },
+      });
+
+      if (!order) {
+        return null;
+      }
+
+      const now = new Date();
+      const nextNotes = `${order.notes ? `${order.notes}\n` : ''}[OTOMATİK İPTAL - ${now.toLocaleString('tr-TR')}] Ödeme süresi dolduğu için sipariş otomatik iptal edildi`;
+
+      const cancelResult = await tx.order.updateMany({
+        where: {
+          id: orderId,
+          status: OrderStatus.PENDING,
+          paymentStatus: PaymentStatus.PENDING,
+          reservationExpiresAt: { lt: now },
+        },
+        data: {
+          status: OrderStatus.CANCELLED,
+          reservationExpiresAt: null,
+          notes: nextNotes,
+        },
+      });
+
+      if (cancelResult.count !== 1) {
+        return null;
+      }
+
+      await this.restockOrderItems(tx, order);
+      await this.releaseOrderCoupon(tx, order.couponCode);
+
+      return order.orderNumber;
+    });
+
+    if (cancelledOrderNumber) {
+      this.logger.log(
+        `Süresi dolan ödenmemiş sipariş otomatik iptal edildi: ${cancelledOrderNumber}`,
+      );
+      return true;
+    }
+
+    return false;
+  }
+
+  private async restockOrderItems(
+    tx: Prisma.TransactionClient,
+    order: {
+      items: Array<{ variantId: string; quantity: number }>;
+      returns?: Array<{
+        items: Array<{ variantId: string; quantity: number }>;
+      }>;
+    },
+  ): Promise<void> {
+    const orderedByVariant = new Map<string, number>();
+    for (const item of order.items) {
+      orderedByVariant.set(
+        item.variantId,
+        (orderedByVariant.get(item.variantId) || 0) + item.quantity,
+      );
+    }
+
+    const returnedByVariant = new Map<string, number>();
+    for (const ret of order.returns ?? []) {
+      for (const item of ret.items) {
+        returnedByVariant.set(
+          item.variantId,
+          (returnedByVariant.get(item.variantId) || 0) + item.quantity,
+        );
+      }
+    }
+
+    for (const [variantId, orderedQty] of orderedByVariant.entries()) {
+      const alreadyReturned = returnedByVariant.get(variantId) || 0;
+      const restockQty = Math.max(0, orderedQty - alreadyReturned);
+      if (restockQty > 0) {
+        await tx.variant.update({
+          where: { id: variantId },
+          data: { stock: { increment: restockQty } },
+        });
+      }
+    }
+  }
+
+  private async releaseOrderCoupon(
+    tx: Prisma.TransactionClient,
+    couponCode?: string | null,
+  ): Promise<void> {
+    if (!couponCode) {
+      return;
+    }
+
+    await tx.coupon.updateMany({
+      where: {
+        code: couponCode.toUpperCase(),
+        usageCount: { gt: 0 },
+      },
+      data: { usageCount: { decrement: 1 } },
+    });
+  }
+
   private getOriginalPayment<
     T extends {
       id?: string;
       method: PaymentMethod;
+      kind?: PaymentKind;
       status?: PaymentStatus;
       amount?: Prisma.Decimal | number | string;
       createdAt?: Date | string;
@@ -810,18 +1021,25 @@ export class OrdersService {
       return undefined;
     }
 
-    const withTimestamps = payments.filter(
+    const chargePayments = payments.filter(
+      (payment) => payment.kind !== PaymentKind.REFUND,
+    );
+    if (chargePayments.length === 0) {
+      return undefined;
+    }
+
+    const withTimestamps = chargePayments.filter(
       (payment) =>
         payment.createdAt !== undefined && payment.createdAt !== null,
     );
-    if (withTimestamps.length === payments.length) {
-      return [...payments].sort(
+    if (withTimestamps.length === chargePayments.length) {
+      return [...chargePayments].sort(
         (a, b) =>
           new Date(a.createdAt!).getTime() - new Date(b.createdAt!).getTime(),
       )[0];
     }
 
-    return payments[0];
+    return chargePayments[0];
   }
 
   private isCashOnDeliveryOrder(order: {
@@ -878,6 +1096,12 @@ export class OrdersService {
    * Siparişe ödeme ekle (satır kilidi ve kuruş bazlı atomik işlem)
    */
   async addPayment(orderId: string, paymentDto: AddPaymentDto, userId: string) {
+    if ((paymentDto.method as PaymentMethod) === PaymentMethod.STORE_CREDIT) {
+      throw new BadRequestException(
+        'Mağaza kredisi yalnızca değişim akışıyla kullanılabilir',
+      );
+    }
+
     const amountCents = toCents(Number(paymentDto.amount));
     if (!Number.isFinite(Number(paymentDto.amount)) || amountCents <= 0) {
       throw new BadRequestException('Ödeme tutarı 0 TL’den büyük olmalıdır');
@@ -911,7 +1135,11 @@ export class OrdersService {
 
         const totalCents = toCents(Number(order.totalAmount ?? 0));
         const completedPaidCents = (order.payments ?? [])
-          .filter((p) => p.status === PaymentStatus.COMPLETED)
+          .filter(
+            (p) =>
+              p.status === PaymentStatus.COMPLETED &&
+              p.kind !== PaymentKind.REFUND,
+          )
           .reduce((sum, p) => sum + toCents(Number(p.amount ?? 0)), 0);
         const remainingCents = Math.max(0, totalCents - completedPaidCents);
 
@@ -930,6 +1158,11 @@ export class OrdersService {
             toCents(Number(originalPayment.amount ?? 0)) === amountCents,
         );
 
+        const activePosSessionId =
+          paymentDto.method === PaymentMethod.CASH
+            ? await findActivePosSessionId(tx, userId)
+            : null;
+
         const settledPayment = canSettleOriginalPending
           ? await tx.payment.update({
               where: { id: originalPayment!.id },
@@ -937,6 +1170,9 @@ export class OrdersService {
                 method: paymentDto.method,
                 amount: normalizedAmount,
                 status: PaymentStatus.COMPLETED,
+                ...(activePosSessionId
+                  ? { posSessionId: activePosSessionId }
+                  : {}),
                 ...(paymentDto.note !== undefined
                   ? { notes: paymentDto.note }
                   : {}),
@@ -946,8 +1182,12 @@ export class OrdersService {
               data: {
                 orderId,
                 method: paymentDto.method,
+                kind: PaymentKind.CHARGE,
                 amount: normalizedAmount,
                 status: PaymentStatus.COMPLETED,
+                ...(activePosSessionId
+                  ? { posSessionId: activePosSessionId }
+                  : {}),
                 notes: paymentDto.note,
               },
             });
@@ -964,6 +1204,7 @@ export class OrdersService {
             .filter(
               (p) =>
                 p.status === PaymentStatus.PENDING &&
+                p.kind !== PaymentKind.REFUND &&
                 p.id !== settledPayment.id,
             )
             .map((p) => p.id);
@@ -989,6 +1230,7 @@ export class OrdersService {
           data: {
             paymentStatus,
             paidAmount: newTotalPaid,
+            ...(isFullyPaid ? { reservationExpiresAt: null } : {}),
           },
         });
 

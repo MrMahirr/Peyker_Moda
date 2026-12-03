@@ -19,10 +19,11 @@ import { toast } from "sonner";
 
 export default function CheckoutPage() {
     const router = useRouter();
-    const { items, subtotal, clearCart, coupon } = useCart();
+    const { items, subtotal, clearCart, coupon, applyCoupon } = useCart();
     const [loading, setLoading] = useState(false);
     const [step, setStep] = useState<'info' | 'payment' | 'success'>('info');
     const [orderNumber, setOrderNumber] = useState('');
+    const [orderReservationExpiresAt, setOrderReservationExpiresAt] = useState<string | null>(null);
     const [error, setError] = useState<string | null>(null);
     const [validationErrors, setValidationErrors] = useState<Record<string, string>>({});
 
@@ -36,6 +37,7 @@ export default function CheckoutPage() {
     const [pendingCardOrder, setPendingCardOrder] = useState<{
         id: string;
         orderNumber: string;
+        reservationExpiresAt?: string | null;
     } | null>(null);
     const [retryingPayment, setRetryingPayment] = useState(false);
     const { cartSummary, isCalculatingCart, getLinePricing } = useCartCalculation();
@@ -252,6 +254,7 @@ export default function CheckoutPage() {
                     setPendingCardOrder({
                         id: orderResult.id,
                         orderNumber: orderResult.orderNumber,
+                        reservationExpiresAt: orderResult.reservationExpiresAt ?? null,
                     });
                     setError(
                         `Siparişiniz oluşturuldu ancak kart ödemesi başlatılamadı: ${paymentErrorMessage}`,
@@ -263,6 +266,7 @@ export default function CheckoutPage() {
             }
 
             setOrderNumber(orderResult.orderNumber);
+            setOrderReservationExpiresAt(orderResult.reservationExpiresAt ?? null);
             clearCart();
             toast.success('Siparişiniz başarıyla oluşturuldu!');
             setStep('success');
@@ -309,6 +313,20 @@ export default function CheckoutPage() {
                                 <p className="text-sm text-stone-600">Sipariş Numaranız</p>
                                 <p className="text-2xl font-mono font-bold text-amber-600">
                                     {pendingCardOrder.orderNumber}
+                                </p>
+                            </div>
+                        )}
+                        {pendingCardOrder.reservationExpiresAt && (
+                            <div className="bg-amber-50 border border-amber-200 rounded-lg p-3.5 mb-6 text-sm text-amber-900">
+                                <p className="font-semibold">Ödeme için son tarih</p>
+                                <p className="mt-0.5 font-mono font-medium">
+                                    {new Date(pendingCardOrder.reservationExpiresAt).toLocaleString('tr-TR', {
+                                        year: 'numeric',
+                                        month: 'long',
+                                        day: 'numeric',
+                                        hour: '2-digit',
+                                        minute: '2-digit',
+                                    })}
                                 </p>
                             </div>
                         )}
@@ -386,6 +404,20 @@ export default function CheckoutPage() {
                             <p className="text-sm text-stone-600">Sipariş Numaranız</p>
                             <p className="text-2xl font-mono font-bold text-amber-600">{orderNumber}</p>
                         </div>
+                        {orderReservationExpiresAt && (
+                            <div className="bg-amber-50 border border-amber-200 rounded-lg p-3.5 mb-6 text-sm text-amber-900">
+                                <p className="font-semibold">Ödeme için son tarih</p>
+                                <p className="mt-0.5 font-mono font-medium">
+                                    {new Date(orderReservationExpiresAt).toLocaleString('tr-TR', {
+                                        year: 'numeric',
+                                        month: 'long',
+                                        day: 'numeric',
+                                        hour: '2-digit',
+                                        minute: '2-digit',
+                                    })}
+                                </p>
+                            </div>
+                        )}
                         <p className="text-sm text-stone-500 mb-8">
                             Sipariş durumunuzu takip etmek için bu numarayı saklayın.
                         </p>
@@ -669,6 +701,23 @@ export default function CheckoutPage() {
                                             İndirim ({coupon?.code || cartSummary?.coupon?.code})
                                         </span>
                                         <span>-{formatPrice(displayDiscount)}</span>
+                                    </div>
+                                )}
+                                {cartSummary?.couponError && (
+                                    <div className="flex items-start justify-between gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
+                                        <span>
+                                            {coupon?.code ? `${coupon.code}: ` : ''}
+                                            {cartSummary.couponError}
+                                        </span>
+                                        {coupon && (
+                                            <button
+                                                type="button"
+                                                onClick={() => applyCoupon(null)}
+                                                className="shrink-0 font-semibold underline hover:text-rose-900"
+                                            >
+                                                Kaldır
+                                            </button>
+                                        )}
                                     </div>
                                 )}
                                 <div className="flex justify-between text-stone-600">

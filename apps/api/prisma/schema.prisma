@@ -9,30 +9,33 @@ datasource db {
 }
 
 model User {
-  id            String         @id @default(uuid())
-  email         String         @unique
-  password      String
-  firstName     String
-  lastName      String
-  phone         String?
-  avatar        String?
-  isActive      Boolean        @default(true)
-  createdAt     DateTime       @default(now())
-  updatedAt     DateTime       @updatedAt
-  failedLogins  Int            @default(0)
-  lastLoginAt   DateTime?
-  lockedUntil   DateTime?
-  roleId        String
-  blogPosts     BlogPost[]
-  customerNotes CustomerNote[]
-  heldSales     HeldSale[]
-  notifications Notification[]
-  orderNotes    OrderNote[]
-  orders        Order[]
-  posSessions   PosSession[]
-  refreshTokens RefreshToken[]
-  transactions  Transaction[]
-  role          Role           @relation(fields: [roleId], references: [id])
+  id                  String         @id @default(uuid())
+  email               String         @unique
+  password            String
+  firstName           String
+  lastName            String
+  phone               String?
+  avatar              String?
+  isActive            Boolean        @default(true)
+  createdAt           DateTime       @default(now())
+  updatedAt           DateTime       @updatedAt
+  failedLogins        Int            @default(0)
+  lastLoginAt         DateTime?
+  lockedUntil         DateTime?
+  roleId              String
+  blogPosts           BlogPost[]
+  customerNotes       CustomerNote[]
+  heldSales           HeldSale[]
+  notifications       Notification[]
+  orderNotes          OrderNote[]
+  orders              Order[]
+  posSessions         PosSession[]
+  refreshTokens       RefreshToken[]
+  transactions        Transaction[]
+  createdReturns      Return[]       @relation("ReturnCreatedBy")
+  approvedReturns     Return[]       @relation("ReturnApprovedBy")
+  cashApprovedReturns Return[]       @relation("ReturnCashApprovedBy")
+  role                Role           @relation(fields: [roleId], references: [id])
 
   @@index([roleId])
   @@map("users")
@@ -112,15 +115,15 @@ model Category {
 }
 
 model Collection {
-  id          String     @id @default(uuid())
+  id          String    @id @default(uuid())
   name        String
-  slug        String     @unique
+  slug        String    @unique
   description String?
   imageUrl    String?
-  order       Int        @default(0)
-  isActive    Boolean    @default(true)
-  createdAt   DateTime   @default(now())
-  updatedAt   DateTime   @updatedAt
+  order       Int       @default(0)
+  isActive    Boolean   @default(true)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
   products    Product[]
 
   @@map("collections")
@@ -263,41 +266,50 @@ model Favorite {
 }
 
 model Order {
-  id                String        @id @default(uuid())
-  orderNumber       String        @unique
-  barcodeValue      String        @unique
-  customerId        String?
-  userId            String?
-  status            OrderStatus   @default(PENDING)
-  paymentStatus     PaymentStatus @default(PENDING)
-  source            OrderSource   @default(POS)
-  subtotal          Decimal       @db.Decimal(12, 2)
-  discountAmount    Decimal       @default(0) @db.Decimal(12, 2)
-  shippingCost      Decimal       @default(0) @db.Decimal(12, 2)
-  totalAmount       Decimal       @db.Decimal(12, 2)
-  paidAmount        Decimal       @default(0) @db.Decimal(12, 2)
-  couponCode        String?
-  notes             String?
-  shippingAddress   Json?
-  cargoTrackingCode String?
-  cargoProvider     String?
-  createdAt         DateTime      @default(now())
-  updatedAt         DateTime      @updatedAt
-  Installment       Installment[]
-  invoice           Invoice?
-  items             OrderItem[]
-  OrderNote         OrderNote[]
-  customer          Customer?     @relation(fields: [customerId], references: [id])
-  user              User?         @relation(fields: [userId], references: [id])
-  payments          Payment[]
-  returns           Return[]
-  shipments         Shipment[]
-  transactions      Transaction[]
+  id                   String        @id @default(uuid())
+  orderNumber          String        @unique
+  barcodeValue         String        @unique
+  customerId           String?
+  userId               String?
+  status               OrderStatus   @default(PENDING)
+  paymentStatus        PaymentStatus @default(PENDING)
+  source               OrderSource   @default(POS)
+  subtotal             Decimal       @db.Decimal(12, 2)
+  discountAmount       Decimal       @default(0) @db.Decimal(12, 2)
+  shippingCost         Decimal       @default(0) @db.Decimal(12, 2)
+  totalAmount          Decimal       @db.Decimal(12, 2)
+  paidAmount           Decimal       @default(0) @db.Decimal(12, 2)
+  taxRate              Int?
+  taxAmount            Decimal       @default(0) @db.Decimal(12, 2)
+  posSessionId         String?
+  reservationExpiresAt DateTime?
+  couponCode           String?
+  notes                String?
+  shippingAddress      Json?
+  cargoTrackingCode    String?
+  cargoProvider        String?
+  createdAt            DateTime      @default(now())
+  updatedAt            DateTime      @updatedAt
+  Installment          Installment[]
+  invoice              Invoice?
+  items                OrderItem[]
+  OrderNote            OrderNote[]
+  customer             Customer?     @relation(fields: [customerId], references: [id])
+  user                 User?         @relation(fields: [userId], references: [id])
+  posSession           PosSession?   @relation(fields: [posSessionId], references: [id], onDelete: SetNull)
+  payments             Payment[]
+  returns              Return[]      @relation("OrderReturns")
+  creditedReturns      Return[]      @relation("ReturnCreditedOrder")
+  shipments            Shipment[]
+  transactions         Transaction[]
 
   @@index([customerId])
   @@index([userId])
   @@index([status])
   @@index([createdAt])
+  @@index([posSessionId])
+  @@index([status, reservationExpiresAt])
+  @@index([couponCode, customerId])
   @@map("orders")
 }
 
@@ -369,6 +381,8 @@ model OrderItem {
   unitPrice Decimal @db.Decimal(10, 2)
   discount  Decimal @default(0) @db.Decimal(10, 2)
   total     Decimal @db.Decimal(10, 2)
+  taxRate   Int     @default(0)
+  taxAmount Decimal @default(0) @db.Decimal(10, 2)
   order     Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
   variant   Variant @relation(fields: [variantId], references: [id])
 
@@ -377,44 +391,64 @@ model OrderItem {
 }
 
 model Payment {
-  id        String        @id @default(uuid())
-  orderId   String
-  amount    Decimal       @db.Decimal(12, 2)
-  method    PaymentMethod
-  status    PaymentStatus @default(PENDING)
-  reference String?
-  notes     String?
-  createdAt DateTime      @default(now())
-  updatedAt DateTime      @updatedAt
-  order     Order         @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  id           String        @id @default(uuid())
+  orderId      String
+  amount       Decimal       @db.Decimal(12, 2)
+  method       PaymentMethod
+  kind         PaymentKind   @default(CHARGE)
+  status       PaymentStatus @default(PENDING)
+  reference    String?
+  notes        String?
+  posSessionId String?
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+  order        Order         @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  posSession   PosSession?   @relation(fields: [posSessionId], references: [id], onDelete: SetNull)
 
+  @@unique([orderId, reference])
   @@index([orderId])
   @@map("payments")
 }
 
 model Return {
-  id           String       @id @default(uuid())
-  orderId      String
-  reason       String
-  status       ReturnStatus @default(PENDING)
-  refundAmount Decimal      @db.Decimal(12, 2)
-  notes        String?
-  createdAt    DateTime     @default(now())
-  updatedAt    DateTime     @updatedAt
-  items        ReturnItem[]
-  order        Order        @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  id                     String         @id @default(uuid())
+  orderId                String
+  reason                 String
+  status                 ReturnStatus   @default(PENDING)
+  refundAmount           Decimal        @db.Decimal(12, 2)
+  notes                  String?
+  createdById            String?
+  approvedById           String?
+  completedAt            DateTime?
+  approvedAt             DateTime?
+  refundMethod           PaymentMethod?
+  cashRefundApprovedById String?
+  creditedOrderId        String?
+  createdAt              DateTime       @default(now())
+  updatedAt              DateTime       @updatedAt
+  items                  ReturnItem[]
+  order                  Order          @relation("OrderReturns", fields: [orderId], references: [id], onDelete: Cascade)
+  createdBy              User?          @relation("ReturnCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  approvedBy             User?          @relation("ReturnApprovedBy", fields: [approvedById], references: [id], onDelete: SetNull)
+  cashRefundApprovedBy   User?          @relation("ReturnCashApprovedBy", fields: [cashRefundApprovedById], references: [id], onDelete: SetNull)
+  creditedOrder          Order?         @relation("ReturnCreditedOrder", fields: [creditedOrderId], references: [id], onDelete: SetNull)
 
   @@index([orderId])
+  @@index([status])
+  @@index([completedAt])
   @@map("returns")
 }
 
 model ReturnItem {
-  id        String  @id @default(uuid())
-  returnId  String
-  variantId String
-  quantity  Int
-  reason    String?
-  return    Return  @relation(fields: [returnId], references: [id], onDelete: Cascade)
+  id              String  @id @default(uuid())
+  returnId        String
+  variantId       String
+  quantity        Int
+  reason          String?
+  taxRate         Int     @default(0)
+  refundAmount    Decimal @default(0) @db.Decimal(12, 2)
+  refundTaxAmount Decimal @default(0) @db.Decimal(12, 2)
+  return          Return  @relation(fields: [returnId], references: [id], onDelete: Cascade)
 
   @@index([returnId])
   @@map("return_items")
@@ -433,6 +467,8 @@ model PosSession {
   openedAt          DateTime  @default(now())
   closedAt          DateTime?
   user              User      @relation(fields: [userId], references: [id])
+  orders            Order[]
+  payments          Payment[]
 
   @@index([userId])
   @@map("pos_sessions")
@@ -456,6 +492,8 @@ model Transaction {
   type            TransactionType
   category        String?
   amount          Decimal         @db.Decimal(12, 2)
+  taxRate         Int?
+  taxAmount       Decimal?        @db.Decimal(12, 2)
   description     String?
   reference       String?
   paymentMethod   PaymentMethod?
@@ -778,6 +816,12 @@ enum PaymentMethod {
   DEBIT_CARD
   BANK_TRANSFER
   OTHER
+  STORE_CREDIT
+}
+
+enum PaymentKind {
+  CHARGE
+  REFUND
 }
 
 enum PaymentStatus {

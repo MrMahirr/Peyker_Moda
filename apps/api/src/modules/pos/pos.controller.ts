@@ -76,22 +76,36 @@ export class PosController {
   @Get('queue')
   @Roles('admin', 'manager', 'staff')
   @ApiOperation({ summary: 'Bekleyen satışlar' })
-  async getHeldSales(@CurrentUser('id') userId: string) {
-    return this.posService.getHeldSales();
+  async getHeldSales(
+    @CurrentUser()
+    user: { id: string; roleName?: string; role?: { name?: string } },
+  ) {
+    const userRole = user?.role?.name || user?.roleName;
+    return this.posService.getHeldSales(user.id, userRole);
   }
 
   @Get('queue/:id')
   @Roles('admin', 'manager', 'staff')
   @ApiOperation({ summary: 'Bekleyen satış detayı' })
-  async getHeldSale(@Param('id') id: string) {
-    return this.posService.getHeldSale(id);
+  async getHeldSale(
+    @Param('id') id: string,
+    @CurrentUser()
+    user: { id: string; roleName?: string; role?: { name?: string } },
+  ) {
+    const userRole = user?.role?.name || user?.roleName;
+    return this.posService.getHeldSale(id, user.id, userRole);
   }
 
   @Delete('queue/:id')
   @Roles('admin', 'manager', 'staff')
   @ApiOperation({ summary: 'Bekleyen satışı iptal et' })
-  async cancelHeldSale(@Param('id') id: string) {
-    return this.posService.cancelHeldSale(id);
+  async cancelHeldSale(
+    @Param('id') id: string,
+    @CurrentUser()
+    user: { id: string; roleName?: string; role?: { name?: string } },
+  ) {
+    const userRole = user?.role?.name || user?.roleName;
+    return this.posService.cancelHeldSale(id, user.id, userRole);
   }
 
   @Get('sessions/current')
@@ -135,7 +149,12 @@ export class PosController {
   @Get('sessions/:id/report')
   @Roles('admin', 'manager', 'staff')
   @ApiOperation({ summary: 'Oturum raporu' })
-  async getSessionReport(@Param('id') id: string) {
-    return this.posService.getSessionReport(id);
+  async getSessionReport(
+    @Param('id') id: string,
+    @CurrentUser()
+    user: { id: string; roleName?: string; role?: { name?: string } },
+  ) {
+    const userRole = user?.role?.name || user?.roleName;
+    return this.posService.getSessionReport(id, user.id, userRole);
   }
 }

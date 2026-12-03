@@ -1,17 +1,21 @@
 import {
   BadRequestException,
+  ForbiddenException,
   Injectable,
   Logger,
   NotFoundException,
 } from '@nestjs/common';
 import {
   OrderStatus,
+  PaymentKind,
+  PaymentMethod,
   PaymentStatus,
   Prisma,
   ReturnStatus,
 } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
+  ApproveCashRefundDto,
   ApproveReturnDto,
   ApprovedReturnItemDto,
   CompleteReturnDto,
@@ -23,8 +27,12 @@ import {
   ReturnQueryDto,
 } from './dto';
 import {
+  CreateRefundPaymentParams,
+  allocateProportionally,
   createPaginatedResult,
-  createRefundExpenseTransaction,
+  createRefundPayment,
+  extractIncludedVat,
+  findActivePosSessionId,
   fromCents,
   getPaginationParams,
   lockOrderRow,
@@ -45,6 +53,20 @@ const variantWithProductInclude = Prisma.validator<Prisma.VariantInclude>()({
 
 const returnInclude = Prisma.validator<Prisma.ReturnInclude>()({
   items: true,
+  createdBy: {
+    select: { id: true, firstName: true, lastName: true },
+  },
+  approvedBy: {
+    select: { id: true, firstName: true, lastName: true },
+  },
+  cashRefundApprovedBy: {
+    select: {
+      id: true,
+      firstName: true,
+      lastName: true,
+      role: { select: { name: true } },
+    },
+  },
   order: {
     include: {
       customer: {
@@ -91,6 +113,7 @@ const orderForReturnInclude = Prisma.validator<Prisma.OrderInclude>()({
 
 const completedReturnOrderInclude = Prisma.validator<Prisma.OrderInclude>()({
   items: true,
+  payments: true,
   returns: {
     where: { status: ReturnStatus.COMPLETED },
     include: { items: true },
@@ -128,13 +151,19 @@ type ReturnLine = {
   variantId: string;
   quantity: number;
   reason?: string;
+  taxRate: number;
+  refundAmountCents: number;
   refundAmount: number;
+  refundTaxAmount: number;
 };
 
 type DbClient = Prisma.TransactionClient | PrismaService;
 
 type ReturnCompletionOptions = {
   updatePaymentStatus: boolean;
+  refundMethod?: PaymentMethod;
+  cashRefundApprovedById?: string;
+  refundPayment?: CreateRefundPaymentParams;
 };
 
 type OrderReturnSummary = {
@@ -179,11 +208,66 @@ export class ReturnsService {
     query: ReturnQueryDto,
   ): Promise<PaginatedResult<HydratedReturn>> {
     const { page, limit, skip } = getPaginationParams(query);
+    const where = this.buildReturnWhere(query);
+
+    const [returns, total] = await Promise.all([
+      this.prisma.return.findMany({
+        where,
+        skip,
+        take: limit,
+        orderBy: { createdAt: 'desc' },
+        include: returnInclude,
+      }),
+      this.prisma.return.count({ where }),
+    ]);
+
+    const hydrated = await this.hydrateReturns(returns);
+    return createPaginatedResult(hydrated, total, page, limit);
+  }
+
+  async findApprovals(
+    query: ReturnQueryDto,
+  ): Promise<PaginatedResult<HydratedReturn>> {
+    const allowedApprovalStatuses: ReturnStatus[] = [
+      ReturnStatus.PENDING,
+      ReturnStatus.APPROVED,
+    ];
+    if (query.status && !allowedApprovalStatuses.includes(query.status)) {
+      throw new BadRequestException(
+        'İade onay kuyruğunda yalnızca PENDING veya APPROVED durumları filtrelenebilir',
+      );
+    }
+
+    const { page, limit, skip } = getPaginationParams(query);
+    const where = this.buildReturnWhere(query, allowedApprovalStatuses);
+
+    const [returns, total] = await Promise.all([
+      this.prisma.return.findMany({
+        where,
+        skip,
+        take: limit,
+        orderBy: { createdAt: 'desc' },
+        include: returnInclude,
+      }),
+      this.prisma.return.count({ where }),
+    ]);
+
+    const hydrated = await this.hydrateReturns(returns);
+    return createPaginatedResult(hydrated, total, page, limit);
+  }
+
+  private buildReturnWhere(
+    query: ReturnQueryDto,
+    defaultStatuses?: ReturnStatus[],
+  ): Prisma.ReturnWhereInput {
     const where: Prisma.ReturnWhereInput = {};
     const orderWhere: Prisma.OrderWhereInput = {};
+    const andFilters: Prisma.ReturnWhereInput[] = [];
 
     if (query.status) {
       where.status = query.status;
+    } else if (defaultStatuses && defaultStatuses.length > 0) {
+      where.status = { in: defaultStatuses };
     }
 
     if (query.dateFrom || query.dateTo) {
@@ -249,19 +333,31 @@ export class ReturnsService {
       where.order = { is: orderWhere };
     }
 
-    const [returns, total] = await Promise.all([
-      this.prisma.return.findMany({
-        where,
-        skip,
-        take: limit,
-        orderBy: { createdAt: 'desc' },
-        include: returnInclude,
-      }),
-      this.prisma.return.count({ where }),
-    ]);
+    if (query.paymentMethod) {
+      andFilters.push({
+        OR: [
+          { refundMethod: query.paymentMethod },
+          {
+            order: {
+              is: {
+                payments: {
+                  some: {
+                    kind: PaymentKind.CHARGE,
+                    method: query.paymentMethod,
+                  },
+                },
+              },
+            },
+          },
+        ],
+      });
+    }
 
-    const hydrated = await this.hydrateReturns(returns);
-    return createPaginatedResult(hydrated, total, page, limit);
+    if (andFilters.length > 0) {
+      where.AND = andFilters;
+    }
+
+    return where;
   }
 
   async findOne(id: string): Promise<HydratedReturn> {
@@ -306,7 +402,7 @@ export class ReturnsService {
       }
 
       const rawCandidateCents = lines.reduce(
-        (sum, item) => sum + toCents(item.refundAmount),
+        (sum, item) => sum + item.refundAmountCents,
         0,
       );
       const coversAllRemaining = this.coversAllRemainingReturnableUnits(
@@ -330,7 +426,13 @@ export class ReturnsService {
           totalOrderedUnits,
         },
       );
+      const reconciledLines = this.reconcileReturnLinesToTotal(
+        lines,
+        refundCents,
+      );
       const refundAmount = fromCents(refundCents);
+      const resolvedRefundMethod =
+        createReturnDto.refundMethod ?? this.resolveDefaultRefundMethod(order);
 
       const created = await tx.return.create({
         data: {
@@ -338,15 +440,22 @@ export class ReturnsService {
           reason: createReturnDto.reason,
           refundAmount,
           status: ReturnStatus.PENDING,
+          ...(resolvedRefundMethod
+            ? { refundMethod: resolvedRefundMethod }
+            : {}),
+          ...(userId ? { createdById: userId } : {}),
           notes: this.appendSystemNote(
             createReturnDto.notes,
             `Created by ${userId || 'system'}`,
           ),
           items: {
-            create: lines.map((item) => ({
+            create: reconciledLines.map((item) => ({
               variantId: item.variantId,
               quantity: item.quantity,
               reason: item.reason,
+              taxRate: item.taxRate,
+              refundAmount: item.refundAmount,
+              refundTaxAmount: item.refundTaxAmount,
             })),
           },
         },
@@ -431,10 +540,7 @@ export class ReturnsService {
         ? this.buildApprovedReturnLines(ret, approveReturnDto.approvedItems)
         : null;
       const rawCandidateCents = approvedLines
-        ? approvedLines.reduce(
-            (sum, item) => sum + toCents(item.refundAmount),
-            0,
-          )
+        ? approvedLines.reduce((sum, item) => sum + item.refundAmountCents, 0)
         : toCents(Number(ret.refundAmount));
 
       const activeReturns = await tx.return.findMany({
@@ -482,6 +588,9 @@ export class ReturnsService {
           totalOrderedUnits,
         },
       );
+      const reconciledApprovedLines = approvedLines
+        ? this.reconcileReturnLinesToTotal(approvedLines, refundCents)
+        : null;
       const refundAmount = fromCents(refundCents);
 
       const restockNote =
@@ -497,6 +606,11 @@ export class ReturnsService {
         data: {
           status: ReturnStatus.APPROVED,
           refundAmount,
+          approvedById: userId,
+          approvedAt: new Date(),
+          ...(approveReturnDto.refundMethod
+            ? { refundMethod: approveReturnDto.refundMethod }
+            : {}),
           notes: this.appendSystemNote(
             ret.notes,
             `Approved by ${userId}.${restockNote}${approveReturnDto.notes ? ` ${approveReturnDto.notes}` : ''}`,
@@ -510,16 +624,112 @@ export class ReturnsService {
         );
       }
 
-      if (approvedLines) {
+      if (reconciledApprovedLines) {
         await tx.returnItem.deleteMany({ where: { returnId: id } });
         await tx.returnItem.createMany({
-          data: approvedLines.map((item) => ({
+          data: reconciledApprovedLines.map((item) => ({
             returnId: id,
             variantId: item.variantId,
             quantity: item.quantity,
             reason: item.reason,
+            taxRate: item.taxRate,
+            refundAmount: item.refundAmount,
+            refundTaxAmount: item.refundTaxAmount,
           })),
         });
+      }
+    });
+
+    return this.findOne(id);
+  }
+
+  async approveCashRefund(
+    id: string,
+    dto: ApproveCashRefundDto,
+    userId: string,
+    userRole?: string,
+  ): Promise<HydratedReturn> {
+    if (!this.isAdminRole(userRole)) {
+      throw new ForbiddenException(
+        'Kartla yapılan satışa nakit iade için admin onayı gerekir',
+      );
+    }
+
+    await this.prisma.$transaction(async (tx) => {
+      const retRef = await this.getReturnOrThrow(id, tx);
+      await lockOrderRow(tx, retRef.orderId);
+
+      const ret = await this.getReturnOrThrow(id, tx);
+
+      if (
+        ret.status === ReturnStatus.COMPLETED ||
+        ret.status === ReturnStatus.REJECTED
+      ) {
+        throw new BadRequestException(
+          'Yalnızca bekleyen veya onaylı iadeler için nakit iade onayı verilebilir',
+        );
+      }
+
+      const now = new Date();
+      const isPending = ret.status === ReturnStatus.PENDING;
+
+      if (isPending) {
+        const activeReturns = await tx.return.findMany({
+          where: {
+            orderId: ret.orderId,
+            status: { not: ReturnStatus.REJECTED },
+            id: { not: ret.id },
+          },
+          select: {
+            id: true,
+            status: true,
+            refundAmount: true,
+            items: {
+              select: {
+                variantId: true,
+                quantity: true,
+              },
+            },
+          },
+        });
+        await this.resolveAndAssertRefundWithinPaidCap(
+          ret.order,
+          toCents(Number(ret.refundAmount)),
+          {
+            excludeReturnId: ret.id,
+            client: tx,
+            preloadedReturns: activeReturns,
+            allowRoundingClamp: false,
+          },
+        );
+      }
+
+      const transition = await tx.return.updateMany({
+        where: {
+          id,
+          status: ret.status,
+        },
+        data: {
+          ...(isPending
+            ? {
+                status: ReturnStatus.APPROVED,
+                approvedById: ret.approvedById ?? userId,
+              }
+            : {}),
+          approvedAt: ret.approvedAt ?? now,
+          refundMethod: PaymentMethod.CASH,
+          cashRefundApprovedById: userId,
+          notes: this.appendSystemNote(
+            ret.notes,
+            `Cash refund approved by admin ${userId}${dto?.notes ? `: ${dto.notes}` : ''}`,
+          ),
+        },
+      });
+
+      if (transition.count !== 1) {
+        throw new BadRequestException(
+          'İade talebi başka bir işlem tarafından güncellendi; nakit iade onaylanamadı',
+        );
       }
     });
 
@@ -573,6 +783,7 @@ export class ReturnsService {
     id: string,
     refundReturnDto: RefundReturnDto,
     userId: string,
+    userRole?: string,
   ): Promise<HydratedReturn> {
     const updatedId = await this.prisma.$transaction(async (tx) => {
       const retRef = await this.getReturnOrThrow(id, tx);
@@ -589,6 +800,15 @@ export class ReturnsService {
         throw new BadRequestException('İade tutarı geçersiz');
       }
 
+      const refundMethod =
+        refundReturnDto.method ??
+        ret.refundMethod ??
+        this.resolveDefaultRefundMethod(ret.order);
+
+      if (!refundMethod) {
+        throw new BadRequestException('İade ödeme yöntemi belirlenemedi');
+      }
+
       await this.resolveAndAssertRefundWithinPaidCap(
         ret.order,
         toCents(amount),
@@ -599,6 +819,42 @@ export class ReturnsService {
         },
       );
 
+      let cashRefundApprovedByIdToStore: string | undefined;
+      if (
+        refundMethod === PaymentMethod.CASH &&
+        this.wasOrderPaidByCard(ret.order)
+      ) {
+        const isRefundingAdmin = this.isAdminRole(userRole);
+        const alreadyApprovedByAdmin =
+          await this.hasValidAdminCashRefundApproval(ret, tx);
+
+        if (!isRefundingAdmin && !alreadyApprovedByAdmin) {
+          throw new ForbiddenException(
+            'Kartla yapılan satışa nakit iade için admin onayı gerekir',
+          );
+        }
+
+        if (!ret.cashRefundApprovedById && isRefundingAdmin) {
+          cashRefundApprovedByIdToStore = userId;
+        }
+      }
+
+      // Nakit iadede yalnızca mevcut kullanıcının açık kasa oturumunu bağla (eski/kapalı sipariş oturumuna düşme).
+      const activePosSessionId =
+        refundMethod === PaymentMethod.CASH
+          ? await findActivePosSessionId(tx, userId)
+          : null;
+      const externalRefNote = refundReturnDto.reference?.trim()
+        ? `Ref: ${refundReturnDto.reference.trim()}`
+        : '';
+      const paymentNotes = [
+        `İade geri ödemesi (${ret.order.orderNumber})`,
+        externalRefNote,
+        refundReturnDto.notes?.trim(),
+      ]
+        .filter(Boolean)
+        .join(' - ');
+
       await this.completeReturnInTransaction(
         ret,
         {
@@ -607,18 +863,20 @@ export class ReturnsService {
         },
         userId,
         tx,
-        { updatePaymentStatus: true },
+        {
+          updatePaymentStatus: true,
+          refundMethod,
+          cashRefundApprovedById: cashRefundApprovedByIdToStore,
+          refundPayment: {
+            orderId: ret.orderId,
+            amount,
+            method: refundMethod,
+            reference: ret.id,
+            notes: paymentNotes,
+            posSessionId: activePosSessionId,
+          },
+        },
       );
-
-      await createRefundExpenseTransaction(tx, {
-        orderId: ret.orderId,
-        orderNumber: ret.order.orderNumber,
-        amount,
-        paymentMethod: refundReturnDto.method,
-        reference: refundReturnDto.reference || ret.id,
-        notes: refundReturnDto.notes,
-        userId,
-      });
 
       return ret.id;
     });
@@ -685,6 +943,7 @@ export class ReturnsService {
       throw new BadRequestException('Only approved returns can be completed');
     }
 
+    const now = new Date();
     const transition = await tx.return.updateMany({
       where: {
         id: ret.id,
@@ -692,6 +951,14 @@ export class ReturnsService {
       },
       data: {
         status: ReturnStatus.COMPLETED,
+        completedAt: now,
+        ...(options.refundMethod ? { refundMethod: options.refundMethod } : {}),
+        ...(options.cashRefundApprovedById
+          ? {
+              cashRefundApprovedById: options.cashRefundApprovedById,
+              ...(!ret.approvedAt ? { approvedAt: now } : {}),
+            }
+          : {}),
         notes: this.appendSystemNote(
           ret.notes,
           `Completed by ${userId}${completeReturnDto.notes ? `: ${completeReturnDto.notes}` : ''}`,
@@ -714,6 +981,11 @@ export class ReturnsService {
           data: { stock: { increment: item.quantity } },
         });
       }
+    }
+
+    // Orijinal CHARGE ödeme kayıtlarının durumunu değiştirmeden REFUND ödeme kaydı oluştur
+    if (options.refundPayment) {
+      await createRefundPayment(tx, options.refundPayment);
     }
 
     await this.updateOrderAfterCompletedReturn(ret.orderId, tx, options);
@@ -835,12 +1107,17 @@ export class ReturnsService {
           requested.quantity,
           requested.orderItemId,
         );
+        const itemTaxRate = orderItem.taxRate ?? order.taxRate ?? 0;
+        const refundTaxCents = extractIncludedVat(lineRefundCents, itemTaxRate);
 
         return {
           variantId: orderItem.variantId,
           quantity: requested.quantity,
           reason: requested.reason,
+          taxRate: itemTaxRate,
+          refundAmountCents: lineRefundCents,
           refundAmount: fromCents(lineRefundCents),
+          refundTaxAmount: fromCents(refundTaxCents),
         };
       })
       .filter((line): line is ReturnLine => line !== null);
@@ -901,12 +1178,17 @@ export class ReturnsService {
         approved.quantity,
         approved.orderItemId,
       );
+      const itemTaxRate = orderItem.taxRate ?? ret.order.taxRate ?? 0;
+      const refundTaxCents = extractIncludedVat(lineRefundCents, itemTaxRate);
 
       return {
         variantId: approved.variantId,
         quantity: approved.quantity,
         reason: approved.reason,
+        taxRate: itemTaxRate,
+        refundAmountCents: lineRefundCents,
         refundAmount: fromCents(lineRefundCents),
+        refundTaxAmount: fromCents(refundTaxCents),
       };
     });
   }
@@ -957,13 +1239,10 @@ export class ReturnsService {
     )[0];
 
     const effectivePaidCents = this.getEffectivePaidAmountCents(order);
-    const committedRefundsCents = order.returns
-      .filter(
-        (ret) =>
-          ret.status === ReturnStatus.APPROVED ||
-          ret.status === ReturnStatus.COMPLETED,
-      )
-      .reduce((sum, ret) => sum + toCents(Number(ret.refundAmount ?? 0)), 0);
+    const committedRefundsCents = this.calculateCommittedAndRefundedCents(
+      order.payments,
+      order.returns,
+    );
     const rawReturnableCents = returnableItems.reduce(
       (sum, item) =>
         sum +
@@ -1050,26 +1329,65 @@ export class ReturnsService {
     return netOrderMerchandise / subtotal;
   }
 
+  private reconcileReturnLinesToTotal(
+    lines: ReturnLine[],
+    targetTotalCents: number,
+  ): ReturnLine[] {
+    if (lines.length === 0) {
+      return lines;
+    }
+
+    const currentTotalCents = lines.reduce(
+      (sum, line) => sum + line.refundAmountCents,
+      0,
+    );
+    if (currentTotalCents === targetTotalCents) {
+      return lines;
+    }
+
+    const allocated = allocateProportionally(
+      lines.map((line) => line.refundAmountCents),
+      targetTotalCents,
+    );
+
+    return lines.map((line, idx) => {
+      const nextRefundCents = allocated[idx];
+      const nextTaxCents = extractIncludedVat(nextRefundCents, line.taxRate);
+      return {
+        ...line,
+        refundAmountCents: nextRefundCents,
+        refundAmount: fromCents(nextRefundCents),
+        refundTaxAmount: fromCents(nextTaxCents),
+      };
+    });
+  }
+
   private getEffectivePaidAmountCents(order: {
     status?: OrderStatus;
     totalAmount?: Prisma.Decimal | number | string | null;
     paidAmount?: Prisma.Decimal | number | string | null;
     payments?: Array<{
+      kind?: PaymentKind;
       status: PaymentStatus;
       amount: Prisma.Decimal | number | string;
     }>;
   }): number {
+    const payments = order.payments ?? [];
+    const completedChargeCents = payments
+      .filter(
+        (payment) =>
+          payment.status === PaymentStatus.COMPLETED &&
+          payment.kind !== PaymentKind.REFUND,
+      )
+      .reduce((sum, payment) => sum + toCents(Number(payment.amount ?? 0)), 0);
+
     const orderPaidCents = toCents(Number(order.paidAmount ?? 0));
     if (orderPaidCents > 0) {
       return orderPaidCents;
     }
 
-    const payments = order.payments ?? [];
-    const completedPaymentsCents = payments
-      .filter((payment) => payment.status === PaymentStatus.COMPLETED)
-      .reduce((sum, payment) => sum + toCents(Number(payment.amount ?? 0)), 0);
-    if (completedPaymentsCents > 0) {
-      return completedPaymentsCents;
+    if (completedChargeCents > 0) {
+      return completedChargeCents;
     }
 
     if (
@@ -1081,6 +1399,57 @@ export class ReturnsService {
     }
 
     return 0;
+  }
+
+  /**
+   * Sipariş için daha önce kaydedilmiş REFUND ödemelerini ve henüz ödenmemiş
+   * APPROVED (veya REFUND ödemesi olmayan eski COMPLETED) iadeleri çift saymadan toplar.
+   */
+  private calculateCommittedAndRefundedCents(
+    payments:
+      | Array<{
+          kind?: PaymentKind;
+          status: PaymentStatus;
+          amount: Prisma.Decimal | number | string;
+          reference?: string | null;
+        }>
+      | undefined,
+    returns: Array<{
+      id: string;
+      status: ReturnStatus;
+      refundAmount: Prisma.Decimal | number | string;
+    }>,
+    excludeReturnId?: string,
+  ): number {
+    const completedRefundPayments = (payments ?? []).filter(
+      (payment) =>
+        payment.status === PaymentStatus.COMPLETED &&
+        payment.kind === PaymentKind.REFUND &&
+        (!excludeReturnId || payment.reference !== excludeReturnId),
+    );
+
+    const refundedReturnIds = new Set(
+      completedRefundPayments
+        .map((payment) => payment.reference)
+        .filter((ref): ref is string => Boolean(ref)),
+    );
+
+    const refundPaymentsCents = completedRefundPayments.reduce(
+      (sum, payment) => sum + toCents(Number(payment.amount ?? 0)),
+      0,
+    );
+
+    const unrecordedCommittedReturnsCents = returns
+      .filter(
+        (ret) =>
+          ret.id !== excludeReturnId &&
+          (ret.status === ReturnStatus.APPROVED ||
+            (ret.status === ReturnStatus.COMPLETED &&
+              !refundedReturnIds.has(ret.id))),
+      )
+      .reduce((sum, ret) => sum + toCents(Number(ret.refundAmount ?? 0)), 0);
+
+    return refundPaymentsCents + unrecordedCommittedReturnsCents;
   }
 
   private coversAllRemainingReturnableUnits(
@@ -1138,8 +1507,10 @@ export class ReturnsService {
       totalAmount?: Prisma.Decimal | number | string | null;
       paidAmount?: Prisma.Decimal | number | string | null;
       payments?: Array<{
+        kind?: PaymentKind;
         status: PaymentStatus;
         amount: Prisma.Decimal | number | string;
+        reference?: string | null;
       }>;
     },
     candidateCents: number,
@@ -1188,9 +1559,10 @@ export class ReturnsService {
           },
         });
 
-    const existingRefundsCents = committedReturns.reduce(
-      (sum, ret) => sum + toCents(Number(ret.refundAmount ?? 0)),
-      0,
+    const existingRefundsCents = this.calculateCommittedAndRefundedCents(
+      order.payments,
+      committedReturns,
+      options.excludeReturnId,
     );
     const remainingCapCents = effectivePaidCents - existingRefundsCents;
 
@@ -1332,25 +1704,37 @@ export class ReturnsService {
       returnedByVariant,
     });
 
+    let nextPaymentStatus = statusModel.paymentStatus;
+    if (options.updatePaymentStatus) {
+      const totalChargedCents = this.getEffectivePaidAmountCents(order);
+      const totalRefundedCents = (order.payments ?? [])
+        .filter(
+          (p) =>
+            p.status === PaymentStatus.COMPLETED &&
+            p.kind === PaymentKind.REFUND,
+        )
+        .reduce((sum, p) => sum + toCents(Number(p.amount ?? 0)), 0);
+      if (
+        statusModel.paymentStatus === PaymentStatus.REFUNDED ||
+        (totalChargedCents > 0 && totalRefundedCents >= totalChargedCents)
+      ) {
+        nextPaymentStatus = PaymentStatus.REFUNDED;
+      } else {
+        nextPaymentStatus = PaymentStatus.PARTIAL;
+      }
+    }
+
+    // Orijinal CHARGE ödeme kayıtlarının durumunu DEĞİŞTİRME; yalnızca siparişin
+    // özet paymentStatus alanını (REFUNDED / PARTIAL) güncelle.
     await client.order.update({
       where: { id: orderId },
       data: {
         ...(statusModel.orderStatus && { status: statusModel.orderStatus }),
         ...(options.updatePaymentStatus && {
-          paymentStatus: statusModel.paymentStatus,
+          paymentStatus: nextPaymentStatus,
         }),
       },
     });
-
-    if (options.updatePaymentStatus) {
-      await client.payment.updateMany({
-        where: {
-          orderId,
-          status: { not: PaymentStatus.FAILED },
-        },
-        data: { status: statusModel.paymentStatus },
-      });
-    }
   }
 
   private calculateCompletedReturnStatus(
@@ -1408,6 +1792,91 @@ export class ReturnsService {
         variant: variantMap.get(item.variantId) || null,
       })),
     };
+  }
+
+  private isAdminRole(userRole?: string | null): boolean {
+    return userRole?.toLowerCase() === 'admin';
+  }
+
+  private isCardPaymentMethod(method?: PaymentMethod | null): boolean {
+    return (
+      method === PaymentMethod.CREDIT_CARD ||
+      method === PaymentMethod.DEBIT_CARD
+    );
+  }
+
+  private getOrderOriginalChargePayments<
+    T extends {
+      method: PaymentMethod;
+      kind?: PaymentKind;
+      status?: PaymentStatus;
+      createdAt?: Date | string;
+    },
+  >(order: { payments?: T[] }): T[] {
+    const payments = order.payments ?? [];
+    const chargePayments = payments.filter(
+      (payment) => payment.kind !== PaymentKind.REFUND,
+    );
+    const completedCharges = chargePayments.filter(
+      (payment) => payment.status === PaymentStatus.COMPLETED,
+    );
+    const source =
+      completedCharges.length > 0 ? completedCharges : chargePayments;
+    return [...source].sort((a, b) => {
+      const aTime = a.createdAt ? new Date(a.createdAt).getTime() : 0;
+      const bTime = b.createdAt ? new Date(b.createdAt).getTime() : 0;
+      return aTime - bTime;
+    });
+  }
+
+  private wasOrderPaidByCard(order: {
+    payments?: Array<{
+      method: PaymentMethod;
+      kind?: PaymentKind;
+      status?: PaymentStatus;
+      createdAt?: Date | string;
+    }>;
+  }): boolean {
+    return this.getOrderOriginalChargePayments(order).some((payment) =>
+      this.isCardPaymentMethod(payment.method),
+    );
+  }
+
+  private resolveDefaultRefundMethod(order: {
+    payments?: Array<{
+      method: PaymentMethod;
+      kind?: PaymentKind;
+      status?: PaymentStatus;
+      createdAt?: Date | string;
+    }>;
+  }): PaymentMethod | undefined {
+    return this.getOrderOriginalChargePayments(order)[0]?.method;
+  }
+
+  private async hasValidAdminCashRefundApproval(
+    ret: {
+      cashRefundApprovedById?: string | null;
+      cashRefundApprovedBy?: { role?: { name?: string | null } | null } | null;
+    },
+    client: DbClient,
+  ): Promise<boolean> {
+    if (!ret.cashRefundApprovedById) {
+      return false;
+    }
+
+    if (ret.cashRefundApprovedBy?.role?.name) {
+      return this.isAdminRole(ret.cashRefundApprovedBy.role.name);
+    }
+
+    if (typeof (client as PrismaService).user?.findUnique === 'function') {
+      const approver = await (client as PrismaService).user.findUnique({
+        where: { id: ret.cashRefundApprovedById },
+        select: { role: { select: { name: true } } },
+      });
+      return this.isAdminRole(approver?.role?.name);
+    }
+
+    return false;
   }
 
   private appendSystemNote(

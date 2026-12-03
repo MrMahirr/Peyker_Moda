@@ -4,17 +4,21 @@ import {
   IsNumber,
   IsInt,
   Min,
+  Max,
   IsEnum,
   IsDateString,
   IsBoolean,
   IsArray,
   IsUUID,
   Validate,
+  ValidateIf,
+  ValidateNested,
   ValidationArguments,
   ValidatorConstraint,
   ValidatorConstraintInterface,
 } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional, PartialType } from '@nestjs/swagger';
+import { Type } from 'class-transformer';
 import { DiscountType } from '@prisma/client';
 
 @ValidatorConstraint({ name: 'isEndDateAfterOrEqualStartDate', async: false })
@@ -73,6 +77,8 @@ export class CreateCampaignDto {
   })
   @IsNumber()
   @Min(0)
+  @ValidateIf((o: { discountType?: DiscountType }) => o.discountType === DiscountType.PERCENTAGE)
+  @Max(100, { message: 'Yüzde indirim oranı 100’den büyük olamaz' })
   discountValue: number;
 
   @ApiPropertyOptional({ example: 100, description: 'Minimum sepet tutarı' })
@@ -144,6 +150,8 @@ export class CreateCouponDto {
   @ApiProperty({ example: 15, description: 'İndirim değeri' })
   @IsNumber()
   @Min(0)
+  @ValidateIf((o: { discountType?: DiscountType }) => o.discountType === DiscountType.PERCENTAGE)
+  @Max(100, { message: 'Yüzde indirim oranı 100’den büyük olamaz' })
   discountValue: number;
 
   @ApiPropertyOptional({ example: 200, description: 'Minimum sepet tutarı' })
@@ -196,6 +204,12 @@ export class UpdateCouponDto {
   @ApiPropertyOptional({ example: 15 })
   @IsNumber()
   @Min(0)
+  @ValidateIf(
+    (o: { discountType?: DiscountType; discountValue?: number }) =>
+      o.discountType === DiscountType.PERCENTAGE &&
+      o.discountValue !== undefined,
+  )
+  @Max(100, { message: 'Yüzde indirim oranı 100’den büyük olamaz' })
   @IsOptional()
   discountValue?: number;
 
@@ -228,6 +242,22 @@ export class UpdateCouponDto {
   isActive?: boolean;
 }
 
+export class ValidateCouponItemDto {
+  @ApiProperty({ example: 'product-uuid' })
+  @IsString()
+  productId: string;
+
+  @ApiPropertyOptional({ example: 'category-uuid' })
+  @IsString()
+  @IsOptional()
+  categoryId?: string | null;
+
+  @ApiProperty({ example: 250 })
+  @IsNumber()
+  @Min(0)
+  total: number;
+}
+
 export class ValidateCouponDto {
   @ApiProperty({ example: 'SUMMER20', description: 'Kupon kodu' })
   @IsString()
@@ -242,4 +272,14 @@ export class ValidateCouponDto {
   @IsUUID()
   @IsOptional()
   customerId?: string;
+
+  @ApiPropertyOptional({
+    type: [ValidateCouponItemDto],
+    description: 'Kodlu kampanyalarda ürün/kategori kapsamını kontrol etmek için sepet satırları',
+  })
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => ValidateCouponItemDto)
+  @IsOptional()
+  items?: ValidateCouponItemDto[];
 }

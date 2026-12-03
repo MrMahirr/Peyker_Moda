@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
-import { AlertCircle, Loader2, RefreshCcw } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
+import { AlertCircle, ArrowUpRight, Loader2, RefreshCcw } from 'lucide-react';
 import { PageHeader } from '@/components/shared/PageHeader';
 import { Button } from '@/components/ui/Button';
+import { useAuth } from '@/context/AuthContext';
 import { toast } from 'sonner';
-import { swal } from '@/utils/swal';
-import { formatCurrency } from '@/utils/formatters';
 import {
     type ReturnRequest,
     type ReturnSource,
@@ -15,6 +15,11 @@ import { ReturnFilters } from './ReturnFilters';
 import { ReturnTable } from './ReturnTable';
 
 export const ReturnRequests = () => {
+    const navigate = useNavigate();
+    const { user } = useAuth();
+    const userRole = user?.role?.toLowerCase() || '';
+    const canViewApprovals = userRole === 'admin' || userRole === 'manager';
+
     const [returns, setReturns] = useState<ReturnRequest[]>([]);
     const [loading, setLoading] = useState(true);
     const [refreshing, setRefreshing] = useState(false);
@@ -75,70 +80,9 @@ export const ReturnRequests = () => {
         setDateTo('');
     };
 
-    const handleApprove = useCallback(
-        async (ret: ReturnRequest) => {
-            const result = await swal.fire({
-                title: 'İade onaylansın mı?',
-                text: `${ret.orderNumber} siparişi için ${formatCurrency(ret.amount)} iade talebi onaylanacak.`,
-                icon: 'question',
-                showCancelButton: true,
-                confirmButtonText: 'Onayla',
-                cancelButtonText: 'Vazgeç',
-            });
-
-            if (!result.isConfirmed) return;
-
-            try {
-                await returnsService.approve(ret.id);
-                toast.success('İade talebi onaylandı.');
-                handleRefresh();
-            } catch (err) {
-                console.error('Return approve error:', err);
-                toast.error('İade onaylanamadı.');
-            }
-        },
-        [handleRefresh],
-    );
-
-    const handleReject = useCallback(
-        async (ret: ReturnRequest) => {
-            const result = await swal.fire({
-                title: 'İadeyi reddet',
-                input: 'textarea',
-                inputLabel: 'Red sebebi',
-                inputPlaceholder: 'Müşteriye ve ekibe görünecek kısa sebep...',
-                inputValidator: (value) => {
-                    if (!value?.trim()) return 'Red sebebi zorunludur.';
-                    return null;
-                },
-                icon: 'warning',
-                showCancelButton: true,
-                confirmButtonText: 'Reddet',
-                cancelButtonText: 'Vazgeç',
-                customClass: {
-                    popup: 'rounded-xl shadow-xl border border-zinc-200 bg-white text-zinc-900',
-                    title: 'text-zinc-900 font-bold',
-                    htmlContainer: 'text-zinc-500',
-                    confirmButton:
-                        'bg-red-600 text-white font-medium px-4 py-2 rounded-lg hover:bg-red-700 focus:ring-4 focus:ring-red-100 motion-safe:transition-all mx-2',
-                    cancelButton:
-                        'bg-zinc-100 text-zinc-600 font-medium px-4 py-2 rounded-lg hover:bg-zinc-200 focus:ring-4 focus:ring-zinc-100 motion-safe:transition-all mx-2',
-                },
-            });
-
-            if (!result.isConfirmed || typeof result.value !== 'string') return;
-
-            try {
-                await returnsService.reject(ret.id, result.value.trim());
-                toast.info('İade talebi reddedildi.');
-                handleRefresh();
-            } catch (err) {
-                console.error('Return reject error:', err);
-                toast.error('İade reddedilemedi.');
-            }
-        },
-        [handleRefresh],
-    );
+    const handleGoToApprovals = useCallback(() => {
+        navigate('/sales/returns/approvals');
+    }, [navigate]);
 
     const handleShowDetail = useCallback(() => {
         toast.info('Detay ekranı sonraki fazda bağlanacak.');
@@ -148,7 +92,9 @@ export const ReturnRequests = () => {
         return (
             <div className="flex flex-col items-center justify-center h-64 gap-3">
                 <Loader2 className="w-8 h-8 animate-spin text-zinc-900" />
-                <p className="text-sm font-medium text-zinc-500">İade talepleri yükleniyor...</p>
+                <p className="text-sm font-medium text-zinc-500">
+                    İade talepleri yükleniyor...
+                </p>
             </div>
         );
     }
@@ -157,18 +103,33 @@ export const ReturnRequests = () => {
         <div className="space-y-6 min-w-0">
             <PageHeader
                 title="İade Talepleri"
-                subtitle="POS ve online kanaldan gelen iade taleplerini filtreleyin ve yönetin."
+                subtitle="POS ve online kanaldan gelen iade taleplerini filtreleyin ve görüntüleyin."
                 actions={
                     <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 w-full sm:w-auto">
                         <span className="inline-flex items-center justify-center min-h-10 rounded-lg bg-zinc-100 px-3 py-2 text-xs font-bold text-zinc-700 border border-zinc-200/70">
                             Toplam {totalCount}
                         </span>
+                        {canViewApprovals && (
+                            <Button
+                                type="button"
+                                variant="primary"
+                                onClick={handleGoToApprovals}
+                                icon={<ArrowUpRight className="h-4 w-4" />}
+                                className="w-full sm:w-auto"
+                            >
+                                İade Onayları
+                            </Button>
+                        )}
                         <Button
                             type="button"
                             variant="secondary"
                             onClick={handleRefresh}
                             loading={refreshing}
-                            icon={!refreshing ? <RefreshCcw className="h-4 w-4" /> : undefined}
+                            icon={
+                                !refreshing ? (
+                                    <RefreshCcw className="h-4 w-4" />
+                                ) : undefined
+                            }
                             className="w-full sm:w-auto"
                         >
                             Yenile
@@ -223,8 +184,8 @@ export const ReturnRequests = () => {
             ) : (
                 <ReturnTable
                     data={returns}
-                    onApprove={(item) => void handleApprove(item)}
-                    onReject={(item) => void handleReject(item)}
+                    canViewApprovals={canViewApprovals}
+                    onGoToApprovals={handleGoToApprovals}
                     onDetail={handleShowDetail}
                 />
             )}

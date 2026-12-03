@@ -16,6 +16,38 @@ import { storeApi, Product, type ShippingInfo } from "@/lib/api";
 import { useCart } from "@/lib/CartContext";
 import { useFavorites } from "@/lib/FavoritesContext";
 import { resolveProductImages, calculateDiscount } from "@/lib/utils";
+import type { ProductVariant } from "@/lib/api";
+
+const getVariantSize = (variant: ProductVariant): string | undefined =>
+    variant.attributes?.size ||
+    variant.attributes?.beden ||
+    variant.attributes?.Beden ||
+    variant.attributes?.Size ||
+    (variant as unknown as { size?: string }).size ||
+    undefined;
+
+const getVariantColor = (variant: ProductVariant): string | undefined =>
+    variant.attributes?.color ||
+    variant.attributes?.renk ||
+    variant.attributes?.Renk ||
+    variant.attributes?.Color ||
+    (variant as unknown as { color?: string }).color ||
+    undefined;
+
+const pickDefaultCheapestVariant = (
+    variants?: ProductVariant[],
+): ProductVariant | undefined => {
+    if (!variants || variants.length === 0) return undefined;
+    const inStock = variants.filter((v) => (v.stock ?? 0) > 0);
+    const pool = inStock.length > 0 ? inStock : variants;
+    return pool.reduce((cheapest, current) => {
+        const cheapestPrice = Number(cheapest.price);
+        const currentPrice = Number(current.price);
+        if (!Number.isFinite(cheapestPrice)) return current;
+        if (!Number.isFinite(currentPrice)) return cheapest;
+        return currentPrice < cheapestPrice ? current : cheapest;
+    });
+};
 
 export default function ProductDetailPage() {
     const params = useParams();
@@ -44,10 +76,16 @@ export default function ProductDetailPage() {
 
     useEffect(() => {
         if (product) {
-            const sizes = Array.from(new Set(product.variants?.map(v => v.attributes?.size || v.attributes?.beden || v.attributes?.Beden || v.attributes?.Size || (v as any).size).filter(Boolean))) as string[];
-            const colors = Array.from(new Set(product.variants?.map(v => v.attributes?.color || v.attributes?.renk || v.attributes?.Renk || v.attributes?.Color || (v as any).color).filter(Boolean))) as string[];
-            if (sizes.length > 0) setSelectedSize(sizes[0]);
-            if (colors.length > 0) setSelectedColor(colors[0]);
+            const variants = product.variants ?? [];
+            const defaultVariant = pickDefaultCheapestVariant(variants);
+            const sizes = Array.from(new Set(variants.map(getVariantSize).filter(Boolean))) as string[];
+            const colors = Array.from(new Set(variants.map(getVariantColor).filter(Boolean))) as string[];
+
+            const defaultSize = defaultVariant ? getVariantSize(defaultVariant) : undefined;
+            const defaultColor = defaultVariant ? getVariantColor(defaultVariant) : undefined;
+
+            setSelectedSize(defaultSize ?? sizes[0] ?? '');
+            setSelectedColor(defaultColor ?? colors[0] ?? '');
         }
     }, [product]);
 
@@ -68,8 +106,8 @@ export default function ProductDetailPage() {
 
         // Find matching variant
         const selectedVariant = product.variants?.find(v => {
-            const sizeAttr = v.attributes?.size || v.attributes?.beden || v.attributes?.Beden || v.attributes?.Size || (v as any).size;
-            const colorAttr = v.attributes?.color || v.attributes?.renk || v.attributes?.Renk || v.attributes?.Color || (v as any).color;
+            const sizeAttr = getVariantSize(v);
+            const colorAttr = getVariantColor(v);
             return (sizeAttr === selectedSize || !sizeAttr) && (colorAttr === selectedColor || !colorAttr);
         });
 
@@ -126,12 +164,12 @@ export default function ProductDetailPage() {
 
     const resolvedImages = resolveProductImages(product.images);
 
-    const availableSizes = Array.from(new Set(product.variants?.map(v => v.attributes?.size || v.attributes?.beden || v.attributes?.Beden || v.attributes?.Size || (v as any).size).filter(Boolean))) as string[];
-    const availableColors = Array.from(new Set(product.variants?.map(v => v.attributes?.color || v.attributes?.renk || v.attributes?.Renk || v.attributes?.Color || (v as any).color).filter(Boolean))) as string[];
+    const availableSizes = Array.from(new Set(product.variants?.map(getVariantSize).filter(Boolean))) as string[];
+    const availableColors = Array.from(new Set(product.variants?.map(getVariantColor).filter(Boolean))) as string[];
 
     const selectedVariant = product.variants?.find(v => {
-        const sizeAttr = v.attributes?.size || v.attributes?.beden || v.attributes?.Beden || v.attributes?.Size || (v as any).size;
-        const colorAttr = v.attributes?.color || v.attributes?.renk || v.attributes?.Renk || v.attributes?.Color || (v as any).color;
+        const sizeAttr = getVariantSize(v);
+        const colorAttr = getVariantColor(v);
         
         const sizeMatch = availableSizes.length === 0 || sizeAttr === selectedSize;
         const colorMatch = availableColors.length === 0 || colorAttr === selectedColor;

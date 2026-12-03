@@ -73,6 +73,10 @@ export const cartService = {
         subtotal: Number(payload?.subtotal ?? 0),
         discount: Number(payload?.discount ?? 0),
         coupon: payload?.coupon ?? null,
+        couponError:
+          typeof payload?.couponError === "string" && payload.couponError.trim()
+            ? payload.couponError
+            : null,
         shippingCost: Number(payload?.shippingCost ?? 0),
         total: Number(payload?.total ?? 0),
         freeShippingThreshold: Number(payload?.freeShippingThreshold ?? 0),

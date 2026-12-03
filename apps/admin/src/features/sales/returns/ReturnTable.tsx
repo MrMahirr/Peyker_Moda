@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import type { ColumnDef } from '@tanstack/react-table';
-import { BadgeCheck, FileText, XCircle } from 'lucide-react';
+import { ArrowUpRight, FileText } from 'lucide-react';
 import { DataGrid } from '@/components/shared/DataGrid';
 import { Button } from '@/components/ui/Button';
 import { formatCurrency } from '@/utils/formatters';
@@ -11,15 +11,15 @@ import { ReturnMobileCard } from './ReturnMobileCard';
 
 interface ReturnTableProps {
     data: ReturnRequest[];
-    onApprove: (ret: ReturnRequest) => void;
-    onReject: (ret: ReturnRequest) => void;
+    canViewApprovals: boolean;
+    onGoToApprovals: () => void;
     onDetail: (ret: ReturnRequest) => void;
 }
 
 export const ReturnTable = ({
     data,
-    onApprove,
-    onReject,
+    canViewApprovals,
+    onGoToApprovals,
     onDetail,
 }: ReturnTableProps) => {
     const columns = useMemo<ColumnDef<ReturnRequest>[]>(
@@ -47,7 +47,9 @@ export const ReturnTable = ({
                 header: 'Kaynak',
                 accessorKey: 'source',
                 meta: { hideBelow: 'md' },
-                cell: ({ row }) => <ReturnSourceBadge source={row.original.source} />,
+                cell: ({ row }) => (
+                    <ReturnSourceBadge source={row.original.source} />
+                ),
             },
             {
                 header: 'Müşteri',
@@ -97,7 +99,9 @@ export const ReturnTable = ({
             {
                 header: 'Durum',
                 accessorKey: 'status',
-                cell: ({ row }) => <ReturnStatusBadge status={row.original.status} />,
+                cell: ({ row }) => (
+                    <ReturnStatusBadge status={row.original.status} />
+                ),
             },
             {
                 header: 'İşlemler',
@@ -105,35 +109,20 @@ export const ReturnTable = ({
                 enableSorting: false,
                 cell: ({ row }) => {
                     const ret = row.original;
-                    const canApprove = ret.status === 'PENDING';
-                    const canReject = ret.status === 'PENDING' || ret.status === 'APPROVED';
+                    const needsApprovalFlow =
+                        ret.status === 'PENDING' || ret.status === 'APPROVED';
 
                     return (
-                        <div className="flex justify-end items-center gap-1">
-                            {canApprove && (
+                        <div className="flex justify-end items-center gap-1.5">
+                            {canViewApprovals && needsApprovalFlow && (
                                 <Button
                                     type="button"
-                                    variant="ghost"
-                                    size="icon"
-                                    className="text-zinc-500 hover:text-emerald-600 hover:bg-emerald-50"
-                                    onClick={() => onApprove(ret)}
-                                    title="Onayla"
-                                    aria-label="İade talebini onayla"
+                                    variant="secondary"
+                                    size="sm"
+                                    onClick={onGoToApprovals}
+                                    icon={<ArrowUpRight className="h-3.5 w-3.5" />}
                                 >
-                                    <BadgeCheck className="h-4 w-4" />
-                                </Button>
-                            )}
-                            {canReject && (
-                                <Button
-                                    type="button"
-                                    variant="ghost"
-                                    size="icon"
-                                    className="text-zinc-500 hover:text-red-600 hover:bg-red-50"
-                                    onClick={() => onReject(ret)}
-                                    title="Reddet"
-                                    aria-label="İade talebini reddet"
-                                >
-                                    <XCircle className="h-4 w-4" />
+                                    Onay Ekranı
                                 </Button>
                             )}
                             <Button
@@ -152,7 +141,7 @@ export const ReturnTable = ({
                 },
             },
         ],
-        [onApprove, onDetail, onReject],
+        [canViewApprovals, onDetail, onGoToApprovals],
     );
 
     return (
@@ -162,8 +151,8 @@ export const ReturnTable = ({
             renderMobileCard={(ret) => (
                 <ReturnMobileCard
                     returnRequest={ret}
-                    onApprove={onApprove}
-                    onReject={onReject}
+                    canViewApprovals={canViewApprovals}
+                    onGoToApprovals={onGoToApprovals}
                     onDetail={onDetail}
                 />
             )}

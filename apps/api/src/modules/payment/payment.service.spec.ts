@@ -6,7 +6,12 @@ import {
   ValidationPipe,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { OrderStatus, PaymentMethod, PaymentStatus } from '@prisma/client';
+import {
+  OrderStatus,
+  PaymentKind,
+  PaymentMethod,
+  PaymentStatus,
+} from '@prisma/client';
 import type { Request, Response } from 'express';
 import { PrismaService } from '../../prisma/prisma.service';
 import { InitializePaymentDto, PaymentCallbackDto } from './dto';
@@ -287,6 +292,7 @@ describe('PaymentService, PaymentController & IyzicoPaymentProvider (C1, L5, D2)
           status: OrderStatus.CONFIRMED,
           paymentStatus: PaymentStatus.COMPLETED,
           paidAmount: 299.9,
+          reservationExpiresAt: null,
         },
       });
       expect(tx.payment.update).toHaveBeenCalledWith({
@@ -435,6 +441,7 @@ describe('PaymentService, PaymentController & IyzicoPaymentProvider (C1, L5, D2)
       expect(prisma.payment.findFirst).toHaveBeenCalledWith({
         where: {
           orderId: 'order-1',
+          kind: PaymentKind.CHARGE,
           status: PaymentStatus.COMPLETED,
           reference: 'iyz-tx-99',
         },
@@ -472,6 +479,7 @@ describe('PaymentService, PaymentController & IyzicoPaymentProvider (C1, L5, D2)
       expect(prisma.payment.findFirst).toHaveBeenCalledWith({
         where: {
           orderId: 'order-paid-other',
+          kind: PaymentKind.CHARGE,
           status: PaymentStatus.COMPLETED,
           reference: 'iyz-tx-new',
         },
@@ -896,7 +904,7 @@ describe('PaymentService, PaymentController & IyzicoPaymentProvider (C1, L5, D2)
       });
     });
 
-    it('D5 - replay on CANCELLED order with existing payment row for same provider reference skips creating a new row', async () => {
+    it('D5 - replay on CANCELLED order hits @@unique([orderId, reference]) P2002 and handles idempotently without check-then-create', async () => {
       provider.handleCallback.mockResolvedValue({
         status: 'SUCCESS',
         paymentStatus: 'SUCCESS',
@@ -914,12 +922,7 @@ describe('PaymentService, PaymentController & IyzicoPaymentProvider (C1, L5, D2)
         totalAmount: 180,
         paidAmount: 0,
       });
-      prisma.payment.findFirst.mockResolvedValue({
-        id: 'pay-existing-1',
-        orderId: 'order-can-replay',
-        status: PaymentStatus.FAILED,
-        reference: 'iyz-tx-can-replay',
-      });
+      prisma.payment.create.mockRejectedValueOnce({ code: 'P2002' });
 
       const res = await service.processCallback({ token: 'tok-can-replay' });
 
@@ -927,16 +930,17 @@ describe('PaymentService, PaymentController & IyzicoPaymentProvider (C1, L5, D2)
       expect(res.message).toMatch(/manuel iade/i);
       expect(res.orderId).toBe('order-can-replay');
       expect(prisma.$transaction).not.toHaveBeenCalled();
-      expect(prisma.payment.findFirst).toHaveBeenCalledWith({
-        where: {
+      expect(prisma.payment.findFirst).not.toHaveBeenCalled();
+      expect(prisma.payment.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
           orderId: 'order-can-replay',
           reference: 'iyz-tx-can-replay',
-        },
+          status: PaymentStatus.FAILED,
+        }),
       });
-      expect(prisma.payment.create).not.toHaveBeenCalled();
     });
 
-    it('D5 - replay on REFUNDED order with existing payment row for same provider reference skips creating a new row', async () => {
+    it('D5 - replay on REFUNDED order hits @@unique([orderId, reference]) P2002 idempotently', async () => {
       provider.handleCallback.mockResolvedValue({
         status: 'SUCCESS',
         paymentStatus: 'SUCCESS',
@@ -954,12 +958,7 @@ describe('PaymentService, PaymentController & IyzicoPaymentProvider (C1, L5, D2)
         totalAmount: 220,
         paidAmount: 0,
       });
-      prisma.payment.findFirst.mockResolvedValue({
-        id: 'pay-refunded-1',
-        orderId: 'order-ref-replay',
-        status: PaymentStatus.REFUNDED,
-        reference: 'iyz-tx-ref-replay',
-      });
+      prisma.payment.create.mockRejectedValueOnce({ code: 'P2002' });
 
       const res = await service.processCallback({ token: 'tok-ref-replay' });
 
@@ -967,10 +966,11 @@ describe('PaymentService, PaymentController & IyzicoPaymentProvider (C1, L5, D2)
       expect(res.message).toMatch(/manuel iade/i);
       expect(res.orderId).toBe('order-ref-replay');
       expect(prisma.$transaction).not.toHaveBeenCalled();
-      expect(prisma.payment.create).not.toHaveBeenCalled();
+      expect(prisma.payment.findFirst).not.toHaveBeenCalled();
+      expect(prisma.payment.create).toHaveBeenCalledTimes(1);
     });
 
-    it('D5 - replay after concurrent race (!txResult.updated) skips creating duplicate manual refund row when reference already exists', async () => {
+    it('D5 - replay after concurrent race (!txResult.updated) relies on @@unique([orderId, reference]) P2002', async () => {
       provider.handleCallback.mockResolvedValue({
         status: 'SUCCESS',
         paymentStatus: 'SUCCESS',
@@ -997,18 +997,13 @@ describe('PaymentService, PaymentController & IyzicoPaymentProvider (C1, L5, D2)
           paidAmount: 0,
         });
       tx.order.updateMany.mockResolvedValue({ count: 0 });
-      prisma.payment.findFirst.mockResolvedValue({
-        id: 'pay-existing-race',
-        orderId: 'order-race-replay',
-        status: PaymentStatus.FAILED,
-        reference: 'iyz-tx-race-replay',
-      });
+      prisma.payment.create.mockRejectedValueOnce({ code: 'P2002' });
 
       const res = await service.processCallback({ token: 'tok-race-replay' });
 
       expect(res.status).toBe('failure');
       expect(res.message).toMatch(/manuel iade/i);
-      expect(prisma.payment.create).not.toHaveBeenCalled();
+      expect(prisma.payment.create).toHaveBeenCalledTimes(1);
     });
 
     it('#8 - browser callback redirects 302 on missing token and unconfigured provider; JSON Accept gets JSON error', async () => {

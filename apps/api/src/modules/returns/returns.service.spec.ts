@@ -1,12 +1,17 @@
-import { BadRequestException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ForbiddenException,
+  ValidationPipe,
+} from '@nestjs/common';
 import {
   OrderStatus,
+  PaymentKind,
   PaymentMethod,
   PaymentStatus,
   ReturnStatus,
-  TransactionType,
 } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
+import { RefundReturnDto } from './dto';
 import { ReturnsService } from './returns.service';
 
 describe('ReturnsService - prorated refunds, rounding, legacy fallback & concurrency (C3, D1, D3, D4)', () => {
@@ -22,6 +27,7 @@ describe('ReturnsService - prorated refunds, rounding, legacy fallback & concurr
       create: jest.Mock;
       findUnique: jest.Mock;
       findMany: jest.Mock;
+      count: jest.Mock;
       update: jest.Mock;
       updateMany: jest.Mock;
     };
@@ -30,8 +36,9 @@ describe('ReturnsService - prorated refunds, rounding, legacy fallback & concurr
       createMany: jest.Mock;
     };
     variant: { findMany: jest.Mock; update: jest.Mock };
+    posSession: { findFirst: jest.Mock };
     transaction: { create: jest.Mock };
-    payment: { updateMany: jest.Mock };
+    payment: { updateMany: jest.Mock; create: jest.Mock };
     $queryRaw: jest.Mock;
     $transaction: jest.Mock;
   };
@@ -48,6 +55,7 @@ describe('ReturnsService - prorated refunds, rounding, legacy fallback & concurr
         create: jest.fn(),
         findUnique: jest.fn(),
         findMany: jest.fn().mockResolvedValue([]),
+        count: jest.fn().mockResolvedValue(0),
         update: jest.fn(),
         updateMany: jest.fn().mockResolvedValue({ count: 1 }),
       },
@@ -59,11 +67,19 @@ describe('ReturnsService - prorated refunds, rounding, legacy fallback & concurr
         findMany: jest.fn().mockResolvedValue([]),
         update: jest.fn(),
       },
+      posSession: {
+        findFirst: jest.fn().mockResolvedValue(null),
+      },
       transaction: {
         create: jest.fn(),
       },
       payment: {
         updateMany: jest.fn(),
+        create: jest
+          .fn()
+          .mockImplementation(({ data }) =>
+            Promise.resolve({ id: 'pay-refund-1', ...data }),
+          ),
       },
       $queryRaw: jest.fn().mockResolvedValue([{ id: 'ord-1' }]),
       $transaction: jest.fn((cb: (tx: typeof prisma) => Promise<unknown>) =>
@@ -527,10 +543,11 @@ describe('ReturnsService - prorated refunds, rounding, legacy fallback & concurr
         data: expect.objectContaining({ status: ReturnStatus.COMPLETED }),
       });
       expect(prisma.variant.update).not.toHaveBeenCalled();
+      expect(prisma.payment.create).not.toHaveBeenCalled();
       expect(prisma.transaction.create).not.toHaveBeenCalled();
     });
 
-    it('creates EXPENSE transaction and restocks when refund conditional update returns count=1', async () => {
+    it('creates REFUND payment (without flipping CHARGE payments or creating EXPENSE transaction) and restocks when refund succeeds', async () => {
       prisma.return.findUnique
         .mockResolvedValueOnce(approvedReturn)
         .mockResolvedValueOnce(approvedReturn)
@@ -542,7 +559,21 @@ describe('ReturnsService - prorated refunds, rounding, legacy fallback & concurr
       prisma.return.updateMany.mockResolvedValue({ count: 1 });
       prisma.order.findUnique.mockResolvedValue({
         id: 'ord-1',
+        paidAmount: 200,
         items: [{ variantId: 'var-1', quantity: 2 }],
+        payments: [
+          {
+            kind: PaymentKind.CHARGE,
+            status: PaymentStatus.COMPLETED,
+            amount: 200,
+          },
+          {
+            kind: PaymentKind.REFUND,
+            status: PaymentStatus.COMPLETED,
+            amount: 100,
+            reference: 'ret-2',
+          },
+        ],
         returns: [
           {
             status: ReturnStatus.COMPLETED,
@@ -560,22 +591,141 @@ describe('ReturnsService - prorated refunds, rounding, legacy fallback & concurr
       expectOrderLockQuery('ord-1');
       expect(prisma.return.updateMany).toHaveBeenCalledWith({
         where: { id: 'ret-2', status: ReturnStatus.APPROVED },
-        data: expect.objectContaining({ status: ReturnStatus.COMPLETED }),
+        data: expect.objectContaining({
+          status: ReturnStatus.COMPLETED,
+          refundMethod: PaymentMethod.CASH,
+        }),
       });
       expect(prisma.variant.update).toHaveBeenCalledWith({
         where: { id: 'var-1' },
         data: { stock: { increment: 1 } },
       });
-      expect(prisma.transaction.create).toHaveBeenCalledWith({
+      expect(prisma.payment.create).toHaveBeenCalledWith({
         data: expect.objectContaining({
-          type: TransactionType.EXPENSE,
-          category: 'RETURN_REFUND',
-          amount: 100,
-          paymentMethod: PaymentMethod.CASH,
           orderId: 'ord-1',
-          userId: 'admin-1',
+          amount: 100,
+          method: PaymentMethod.CASH,
+          kind: PaymentKind.REFUND,
+          status: PaymentStatus.COMPLETED,
+          reference: 'ret-2',
         }),
       });
+      expect(prisma.payment.updateMany).not.toHaveBeenCalled();
+      expect(prisma.transaction.create).not.toHaveBeenCalled();
+      expect(prisma.order.update).toHaveBeenCalledWith({
+        where: { id: 'ord-1' },
+        data: { paymentStatus: PaymentStatus.PARTIAL },
+      });
+    });
+
+    it('snapshots taxRate, refundAmount, and refundTaxAmount on ReturnItem during create', async () => {
+      prisma.order.findFirst.mockResolvedValue({
+        id: 'ord-vat-1',
+        orderNumber: 'PM-VAT-1',
+        status: OrderStatus.DELIVERED,
+        subtotal: 240,
+        discountAmount: 0,
+        shippingCost: 0,
+        totalAmount: 240,
+        paidAmount: 240,
+        taxRate: 20,
+        items: [
+          {
+            id: 'oi-1',
+            variantId: 'var-1',
+            quantity: 2,
+            total: 240,
+            taxRate: 20,
+            taxAmount: 40,
+          },
+        ],
+        payments: [
+          {
+            kind: PaymentKind.CHARGE,
+            status: PaymentStatus.COMPLETED,
+            amount: 240,
+          },
+        ],
+        returns: [],
+      });
+      prisma.return.create.mockImplementation(({ data }) =>
+        Promise.resolve({
+          id: 'ret-vat-1',
+          ...data,
+          items: data.items.create,
+          order: { items: [], payments: [] },
+        }),
+      );
+
+      await service.create(
+        {
+          orderId: 'ord-vat-1',
+          reason: 'Beden uymadı',
+          items: [{ orderItemId: 'oi-1', variantId: 'var-1', quantity: 1 }],
+        },
+        'admin-1',
+      );
+
+      expect(prisma.return.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            refundAmount: 120,
+            createdById: 'admin-1',
+            items: {
+              create: [
+                expect.objectContaining({
+                  variantId: 'var-1',
+                  quantity: 1,
+                  taxRate: 20,
+                  refundAmount: 120,
+                  refundTaxAmount: 20,
+                }),
+              ],
+            },
+          }),
+        }),
+      );
+    });
+
+    it('enforces refund cap using CHARGE minus existing REFUND payments without double-counting', async () => {
+      prisma.order.findFirst.mockResolvedValue({
+        id: 'ord-cap-1',
+        orderNumber: 'PM-CAP-1',
+        status: OrderStatus.DELIVERED,
+        subtotal: 200,
+        discountAmount: 0,
+        shippingCost: 0,
+        totalAmount: 200,
+        paidAmount: 200,
+        items: [
+          { id: 'oi-1', variantId: 'var-1', quantity: 2, total: 200, taxRate: 20 },
+        ],
+        payments: [
+          {
+            kind: PaymentKind.CHARGE,
+            status: PaymentStatus.COMPLETED,
+            amount: 200,
+          },
+          {
+            kind: PaymentKind.REFUND,
+            status: PaymentStatus.COMPLETED,
+            amount: 150,
+            reference: 'manual-refund-1',
+          },
+        ],
+        returns: [],
+      });
+
+      await expect(
+        service.create(
+          {
+            orderId: 'ord-cap-1',
+            reason: 'İade',
+            items: [{ orderItemId: 'oi-1', variantId: 'var-1', quantity: 1 }], // 100 TL > 50 TL remaining
+          },
+          'admin-1',
+        ),
+      ).rejects.toThrow(/ödenen tutarını aşamaz/i);
     });
 
     it('locks order row and prevents double restock on concurrent complete() when count=0', async () => {
@@ -666,6 +816,447 @@ describe('ReturnsService - prorated refunds, rounding, legacy fallback & concurr
 
       expectOrderLockQuery('ord-1');
       expect(prisma.return.updateMany).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('Batch 2 Step B2 (A & B) - card->cash admin approval, default refundMethod, approvals queue & drawer posSessionId', () => {
+    const cardOrderReturn = {
+      id: 'ret-card-1',
+      orderId: 'ord-card-1',
+      status: ReturnStatus.APPROVED,
+      reason: 'Beden uymadı',
+      refundAmount: 200,
+      refundMethod: PaymentMethod.CASH,
+      notes: null,
+      createdById: 'staff-1',
+      approvedById: 'mgr-1',
+      approvedAt: new Date('2026-05-01T10:00:00.000Z'),
+      cashRefundApprovedById: null,
+      cashRefundApprovedBy: null,
+      items: [{ id: 'ri-1', variantId: 'var-1', quantity: 1, reason: null }],
+      order: {
+        id: 'ord-card-1',
+        orderNumber: 'PM-CARD-1',
+        status: OrderStatus.COMPLETED,
+        subtotal: 200,
+        discountAmount: 0,
+        shippingCost: 0,
+        totalAmount: 200,
+        paidAmount: 200,
+        posSessionId: 'old-closed-session',
+        items: [{ id: 'oi-1', variantId: 'var-1', quantity: 1, total: 200 }],
+        payments: [
+          {
+            id: 'pay-card-1',
+            kind: PaymentKind.CHARGE,
+            method: PaymentMethod.CREDIT_CARD,
+            status: PaymentStatus.COMPLETED,
+            amount: 200,
+            createdAt: new Date('2026-05-01T09:00:00.000Z'),
+          },
+        ],
+      },
+    };
+
+    it('defaults refundMethod on create() to the order original payment method and stores createdById', async () => {
+      prisma.order.findFirst.mockResolvedValue({
+        id: 'ord-card-1',
+        orderNumber: 'PM-CARD-1',
+        status: OrderStatus.COMPLETED,
+        subtotal: 200,
+        discountAmount: 0,
+        shippingCost: 0,
+        totalAmount: 200,
+        paidAmount: 200,
+        items: [{ id: 'oi-1', variantId: 'var-1', quantity: 1, total: 200 }],
+        payments: [
+          {
+            kind: PaymentKind.CHARGE,
+            method: PaymentMethod.CREDIT_CARD,
+            status: PaymentStatus.COMPLETED,
+            amount: 200,
+          },
+        ],
+        returns: [],
+      });
+      prisma.return.create.mockImplementation(({ data }) =>
+        Promise.resolve({
+          id: 'ret-new-1',
+          ...data,
+          items: [{ id: 'ri-1', variantId: 'var-1', quantity: 1, reason: null }],
+          order: { items: [], payments: [] },
+        }),
+      );
+
+      await service.create(
+        {
+          orderId: 'ord-card-1',
+          reason: 'Beden uymadı',
+          items: [{ variantId: 'var-1', quantity: 1 }],
+        },
+        'staff-42',
+      );
+
+      expect(prisma.return.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            createdById: 'staff-42',
+            refundMethod: PaymentMethod.CREDIT_CARD,
+          }),
+        }),
+      );
+    });
+
+    it('rejects CASH refund on a card-paid order with 403 when non-admin lacks admin cash approval', async () => {
+      prisma.return.findUnique.mockResolvedValue(cardOrderReturn);
+
+      await expect(
+        service.refund(
+          'ret-card-1',
+          { method: PaymentMethod.CASH },
+          'mgr-1',
+          'manager',
+        ),
+      ).rejects.toThrow(
+        new ForbiddenException(
+          'Kartla yapılan satışa nakit iade için admin onayı gerekir',
+        ),
+      );
+
+      expect(prisma.payment.create).not.toHaveBeenCalled();
+    });
+
+    it('allows manager CASH refund on a card-paid order after admin approves cash refund, and uses CURRENT user open posSessionId', async () => {
+      const preApproved = {
+        ...cardOrderReturn,
+        cashRefundApprovedById: 'admin-1',
+        cashRefundApprovedBy: {
+          id: 'admin-1',
+          firstName: 'Admin',
+          lastName: 'User',
+          role: { name: 'admin' },
+        },
+      };
+      prisma.return.findUnique.mockResolvedValue(preApproved);
+      prisma.posSession.findFirst.mockResolvedValue({ id: 'mgr-open-sess' });
+      prisma.order.findUnique.mockResolvedValue({
+        ...cardOrderReturn.order,
+        returns: [
+          {
+            id: 'ret-card-1',
+            status: ReturnStatus.COMPLETED,
+            items: [{ variantId: 'var-1', quantity: 1 }],
+          },
+        ],
+      });
+
+      await service.refund(
+        'ret-card-1',
+        { method: PaymentMethod.CASH },
+        'mgr-1',
+        'manager',
+      );
+
+      expect(prisma.payment.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          orderId: 'ord-card-1',
+          amount: 200,
+          method: PaymentMethod.CASH,
+          kind: PaymentKind.REFUND,
+          status: PaymentStatus.COMPLETED,
+          posSessionId: 'mgr-open-sess',
+        }),
+      });
+    });
+
+    it('allows admin to directly CASH-refund a card-paid order and records cashRefundApprovedById without falling back to order.posSessionId', async () => {
+      prisma.return.findUnique.mockResolvedValue(cardOrderReturn);
+      prisma.posSession.findFirst.mockResolvedValue(null);
+      prisma.order.findUnique.mockResolvedValue({
+        ...cardOrderReturn.order,
+        returns: [
+          {
+            id: 'ret-card-1',
+            status: ReturnStatus.COMPLETED,
+            items: [{ variantId: 'var-1', quantity: 1 }],
+          },
+        ],
+      });
+
+      await service.refund(
+        'ret-card-1',
+        { method: PaymentMethod.CASH },
+        'admin-1',
+        'admin',
+      );
+
+      expect(prisma.return.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            status: ReturnStatus.COMPLETED,
+            refundMethod: PaymentMethod.CASH,
+            cashRefundApprovedById: 'admin-1',
+          }),
+        }),
+      );
+      const createdPayment = prisma.payment.create.mock.calls[0][0].data;
+      expect(createdPayment.posSessionId).toBeUndefined();
+    });
+
+    it('defaults refund() method to order original payment method when omitted and does not attach posSessionId for card refunds', async () => {
+      const retWithoutMethod = {
+        ...cardOrderReturn,
+        refundMethod: null,
+      };
+      prisma.return.findUnique.mockResolvedValue(retWithoutMethod);
+      prisma.posSession.findFirst.mockResolvedValue({ id: 'mgr-open-sess' });
+      prisma.order.findUnique.mockResolvedValue({
+        ...cardOrderReturn.order,
+        returns: [
+          {
+            id: 'ret-card-1',
+            status: ReturnStatus.COMPLETED,
+            items: [{ variantId: 'var-1', quantity: 1 }],
+          },
+        ],
+      });
+
+      await service.refund('ret-card-1', {}, 'mgr-1', 'manager');
+
+      expect(prisma.payment.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          method: PaymentMethod.CREDIT_CARD,
+          kind: PaymentKind.REFUND,
+        }),
+      });
+      const createdPayment = prisma.payment.create.mock.calls[0][0].data;
+      expect(createdPayment.posSessionId).toBeUndefined();
+    });
+
+    it('approveCashRefund() rejects non-admin (403) and lets admin approve PENDING card->cash return with approvedAt & cashRefundApprovedById', async () => {
+      await expect(
+        service.approveCashRefund('ret-card-1', {}, 'mgr-1', 'manager'),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+
+      const pendingCardReturn = {
+        ...cardOrderReturn,
+        status: ReturnStatus.PENDING,
+        approvedById: null,
+        approvedAt: null,
+      };
+      prisma.return.findUnique
+        .mockResolvedValueOnce(pendingCardReturn)
+        .mockResolvedValueOnce(pendingCardReturn)
+        .mockResolvedValueOnce({
+          ...pendingCardReturn,
+          status: ReturnStatus.APPROVED,
+          approvedById: 'admin-1',
+          cashRefundApprovedById: 'admin-1',
+        });
+
+      const res = await service.approveCashRefund(
+        'ret-card-1',
+        { notes: 'Admin onayı' },
+        'admin-1',
+        'admin',
+      );
+
+      expect(prisma.return.updateMany).toHaveBeenCalledWith({
+        where: { id: 'ret-card-1', status: ReturnStatus.PENDING },
+        data: expect.objectContaining({
+          status: ReturnStatus.APPROVED,
+          approvedById: 'admin-1',
+          approvedAt: expect.any(Date),
+          refundMethod: PaymentMethod.CASH,
+          cashRefundApprovedById: 'admin-1',
+        }),
+      });
+      expect(res.cashRefundApprovedById).toBe('admin-1');
+    });
+
+    it('findApprovals() defaults to PENDING & APPROVED and supports paymentMethod/date/status filters & pagination', async () => {
+      prisma.return.findMany.mockResolvedValue([cardOrderReturn]);
+      prisma.return.count.mockResolvedValue(1);
+
+      const result = await service.findApprovals({
+        page: 2,
+        limit: 10,
+        paymentMethod: PaymentMethod.CREDIT_CARD,
+        dateFrom: '2026-05-01',
+        dateTo: '2026-05-31',
+      });
+
+      expect(prisma.return.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          skip: 10,
+          take: 10,
+          where: expect.objectContaining({
+            status: { in: [ReturnStatus.PENDING, ReturnStatus.APPROVED] },
+            createdAt: expect.objectContaining({
+              gte: new Date('2026-05-01'),
+              lte: new Date('2026-05-31T23:59:59.999Z'),
+            }),
+            AND: [
+              {
+                OR: [
+                  { refundMethod: PaymentMethod.CREDIT_CARD },
+                  {
+                    order: {
+                      is: {
+                        payments: {
+                          some: {
+                            kind: PaymentKind.CHARGE,
+                            method: PaymentMethod.CREDIT_CARD,
+                          },
+                        },
+                      },
+                    },
+                  },
+                ],
+              },
+            ],
+          }),
+        }),
+      );
+      expect(result.meta).toMatchObject({
+        total: 1,
+        page: 2,
+        limit: 10,
+        totalPages: 1,
+      });
+    });
+
+    it('allows creator to approve their own return request', async () => {
+      const ownPendingReturn = {
+        ...cardOrderReturn,
+        status: ReturnStatus.PENDING,
+        createdById: 'mgr-1',
+        approvedById: null,
+        approvedAt: null,
+      };
+      prisma.return.findUnique
+        .mockResolvedValueOnce(ownPendingReturn)
+        .mockResolvedValueOnce(ownPendingReturn)
+        .mockResolvedValueOnce({
+          ...ownPendingReturn,
+          status: ReturnStatus.APPROVED,
+          approvedById: 'mgr-1',
+        });
+
+      const approved = await service.approve('ret-card-1', {}, 'mgr-1');
+
+      expect(prisma.return.updateMany).toHaveBeenCalledWith({
+        where: { id: 'ret-card-1', status: ReturnStatus.PENDING },
+        data: expect.objectContaining({
+          status: ReturnStatus.APPROVED,
+          approvedById: 'mgr-1',
+          approvedAt: expect.any(Date),
+        }),
+      });
+      expect(approved.status).toBe(ReturnStatus.APPROVED);
+    });
+
+    it('sets Return.completedAt on both refund() and complete()', async () => {
+      prisma.return.findUnique.mockResolvedValue(cardOrderReturn);
+      prisma.order.findUnique.mockResolvedValue({
+        ...cardOrderReturn.order,
+        returns: [
+          {
+            id: 'ret-card-1',
+            status: ReturnStatus.COMPLETED,
+            items: [{ variantId: 'var-1', quantity: 1 }],
+          },
+        ],
+      });
+
+      await service.refund(
+        'ret-card-1',
+        { method: PaymentMethod.CREDIT_CARD },
+        'mgr-1',
+        'manager',
+      );
+      expect(prisma.return.updateMany).toHaveBeenCalledWith({
+        where: { id: 'ret-card-1', status: ReturnStatus.APPROVED },
+        data: expect.objectContaining({
+          status: ReturnStatus.COMPLETED,
+          completedAt: expect.any(Date),
+        }),
+      });
+
+      prisma.return.updateMany.mockClear();
+      await service.complete('ret-card-1', { restock: true }, 'staff-1');
+      expect(prisma.return.updateMany).toHaveBeenCalledWith({
+        where: { id: 'ret-card-1', status: ReturnStatus.APPROVED },
+        data: expect.objectContaining({
+          status: ReturnStatus.COMPLETED,
+          completedAt: expect.any(Date),
+        }),
+      });
+    });
+
+    it('fails closed in hasValidAdminCashRefundApproval when user delegate is missing and cashRefundApprovedBy role is not preloaded', async () => {
+      const returnWithoutPreloadedApprover = {
+        ...cardOrderReturn,
+        cashRefundApprovedById: 'admin-1',
+        cashRefundApprovedBy: null,
+      };
+      prisma.return.findUnique.mockResolvedValue(
+        returnWithoutPreloadedApprover,
+      );
+      // Remove user delegate to verify fail-closed behaviour
+      const prismaWithoutUser = {
+        ...prisma,
+        user: undefined,
+      };
+      const serviceWithoutUser = new ReturnsService(
+        prismaWithoutUser as unknown as PrismaService,
+      );
+
+      await expect(
+        serviceWithoutUser.refund(
+          'ret-card-1',
+          { method: PaymentMethod.CASH },
+          'mgr-1',
+          'manager',
+        ),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+      expect(prisma.payment.create).not.toHaveBeenCalled();
+    });
+
+    it('rejects non-PENDING/APPROVED status filters in findApprovals()', async () => {
+      await expect(
+        service.findApprovals({ status: ReturnStatus.COMPLETED }),
+      ).rejects.toBeInstanceOf(BadRequestException);
+
+      await expect(
+        service.findApprovals({ status: ReturnStatus.REJECTED }),
+      ).rejects.toBeInstanceOf(BadRequestException);
+
+      expect(prisma.return.findMany).not.toHaveBeenCalled();
+
+      prisma.return.findMany.mockResolvedValue([]);
+      prisma.return.count.mockResolvedValue(0);
+      await expect(
+        service.findApprovals({ status: ReturnStatus.PENDING }),
+      ).resolves.toBeDefined();
+      await expect(
+        service.findApprovals({ status: ReturnStatus.APPROVED }),
+      ).resolves.toBeDefined();
+    });
+
+    it('rejects removed amount field in RefundReturnDto validation', async () => {
+      const pipe = new ValidationPipe({
+        whitelist: true,
+        forbidNonWhitelisted: true,
+        transform: true,
+      });
+
+      await expect(
+        pipe.transform(
+          { method: PaymentMethod.CASH, amount: 100 },
+          { type: 'body', metatype: RefundReturnDto },
+        ),
+      ).rejects.toBeInstanceOf(BadRequestException);
     });
   });
 });

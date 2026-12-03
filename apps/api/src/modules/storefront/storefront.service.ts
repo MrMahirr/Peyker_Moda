@@ -3,6 +3,7 @@ import {
   NotFoundException,
   BadRequestException,
   Logger,
+  Optional,
   UnauthorizedException,
   ConflictException,
 } from '@nestjs/common';
@@ -29,14 +30,27 @@ import {
   createPaginatedResult,
   generateOrderNumber,
   generateOrderBarcodeValue,
+  calculateStorefrontPrice,
+  calculateStorefrontProductHeadlinePrice,
+  fromCents,
+  toCents,
 } from '../../common/utils';
 import {
   OrderSource,
   OrderStatus,
+  PaymentMethod,
   PaymentStatus,
   Prisma,
 } from '@prisma/client';
 import { PageHeaderStorageService } from '../banners/page-header.storage.service';
+
+export const FREE_SHIPPING_THRESHOLD = 500;
+export const STANDARD_SHIPPING_COST = 29.99;
+
+const OFFLINE_CHECKOUT_PAYMENT_METHODS = new Set<PaymentMethod>([
+  PaymentMethod.CASH,
+  PaymentMethod.BANK_TRANSFER,
+]);
 import { BannerStorageService } from '../banners/banner.storage.service';
 import { PriceListsService } from '../price-lists/price-lists.service';
 import {
@@ -47,6 +61,7 @@ import {
 } from '../price-lists/price-lists.types';
 import { CollectionsService } from '../collections/collections.service';
 import { NOT_DELETED } from '../products/products.constants';
+import { PaymentService } from '../payment/payment.service';
 
 @Injectable()
 export class StorefrontService {
@@ -64,6 +79,8 @@ export class StorefrontService {
     private returnsService: ReturnsService,
     private priceListsService: PriceListsService,
     private collectionsService: CollectionsService,
+    @Optional()
+    private paymentService?: PaymentService,
   ) {}
 
   // ========== AUTHENTICATION ==========
@@ -348,7 +365,7 @@ export class StorefrontService {
     return category;
   }
 
-  async getCollectionBySlug(slug: string) {
+  async getCollectionBySlug(slug: string, customerGroupId?: string | null) {
     const collection = await this.prisma.collection.findUnique({
       where: { slug },
       include: {
@@ -365,8 +382,13 @@ export class StorefrontService {
             category: { select: { id: true, name: true, slug: true } },
             variants: {
               where: { stock: { gt: 0 } },
-              select: { id: true, size: true, color: true, stock: true },
-              take: 5,
+              select: {
+                id: true,
+                size: true,
+                color: true,
+                stock: true,
+                price: true,
+              },
             },
             _count: { select: { variants: true } },
           },
@@ -378,11 +400,10 @@ export class StorefrontService {
       throw new NotFoundException('Koleksiyon bulunamadı');
     }
 
-    const campaigns = await this.campaignsService.getActiveCampaigns();
-    const allPriceLists = await this.priceListsService.findAll();
-    const activePriceLists = allPriceLists.filter(
-      (pl) => pl.effectiveStatus === 'ACTIVE',
-    );
+    const [campaigns, activePriceLists] = await Promise.all([
+      this.campaignsService.getActiveCampaigns(),
+      this.getActivePriceLists(customerGroupId),
+    ]);
 
     return {
       id: collection.id,
@@ -403,7 +424,10 @@ export class StorefrontService {
   /**
    * Mağaza ürün listesi
    */
-  async getProducts(query: StoreProductQueryDto) {
+  async getProducts(
+    query: StoreProductQueryDto,
+    customerGroupId?: string | null,
+  ) {
     const { page, limit, skip } = getPaginationParams(query);
 
     const where: any = {
@@ -457,11 +481,10 @@ export class StorefrontService {
     }
 
     // Sıralama
-    const campaigns = await this.campaignsService.getActiveCampaigns();
-    const allPriceLists = await this.priceListsService.findAll();
-    const activePriceLists = allPriceLists.filter(
-      (pl) => pl.effectiveStatus === 'ACTIVE',
-    );
+    const [campaigns, activePriceLists] = await Promise.all([
+      this.campaignsService.getActiveCampaigns(),
+      this.getActivePriceLists(customerGroupId),
+    ]);
 
     const productSelect = {
       id: true,
@@ -474,8 +497,13 @@ export class StorefrontService {
       category: { select: { id: true, name: true, slug: true } },
       variants: {
         where: { stock: { gt: 0 } },
-        select: { id: true, size: true, color: true, stock: true },
-        take: 5,
+        select: {
+          id: true,
+          size: true,
+          color: true,
+          stock: true,
+          price: true,
+        },
       },
       _count: { select: { variants: true } },
     } as const;
@@ -493,46 +521,33 @@ export class StorefrontService {
         select: productSelect,
       });
 
-      let productsWithDiscounts = this.applyStorefrontPricing(
-        products,
-        campaigns,
-        activePriceLists,
+      let pricedEntries = products.map((product) =>
+        this.buildPricedProductEntry(product, campaigns, activePriceLists),
       );
 
       if (query.onSale === 'true') {
-        productsWithDiscounts = productsWithDiscounts.filter(
-          (product) =>
-            this.calculateBestPrice(product, campaigns, activePriceLists)
-              .discountAmount > 0,
+        pricedEntries = pricedEntries.filter(
+          (entry) => entry.pricing.discountAmount > 0,
         );
       }
 
-      productsWithDiscounts.sort((a, b) => {
-        const aPricing = this.calculateBestPrice(
-          a,
-          campaigns,
-          activePriceLists,
-        );
-        const bPricing = this.calculateBestPrice(
-          b,
-          campaigns,
-          activePriceLists,
-        );
-
+      pricedEntries.sort((a, b) => {
         switch (query.sort) {
           case 'price_asc':
-            return aPricing.finalPrice - bPricing.finalPrice;
+            return a.pricing.finalPrice - b.pricing.finalPrice;
           case 'price_desc':
-            return bPricing.finalPrice - aPricing.finalPrice;
+            return b.pricing.finalPrice - a.pricing.finalPrice;
           case 'discount':
-            return bPricing.discountPercent - aPricing.discountPercent;
+            return b.pricing.discountPercent - a.pricing.discountPercent;
           default:
             return 0;
         }
       });
 
-      const total = productsWithDiscounts.length;
-      const pagedProducts = productsWithDiscounts.slice(skip, skip + limit);
+      const total = pricedEntries.length;
+      const pagedProducts = pricedEntries
+        .slice(skip, skip + limit)
+        .map((entry) => entry.product);
 
       return createPaginatedResult(pagedProducts, total, page, limit);
     }
@@ -571,98 +586,101 @@ export class StorefrontService {
   }
 
   /**
-   * Storefront pricing helpers
+   * Storefront pricing helpers — ortak `calculateStorefrontPrice` kullanır
    */
+  private async resolveCustomerGroupId(
+    customerId?: string,
+    customerGroupId?: string | null,
+  ): Promise<string | null> {
+    if (customerGroupId !== undefined) {
+      return customerGroupId?.trim() || null;
+    }
+
+    if (!customerId || !this.prisma.customer?.findUnique) {
+      return null;
+    }
+
+    const customer = await this.prisma.customer.findUnique({
+      where: { id: customerId },
+      select: { groupId: true },
+    });
+
+    return customer?.groupId?.trim() || null;
+  }
+
+  private async getActivePriceLists(
+    customerGroupId?: string | null,
+  ): Promise<PriceListResponse[]> {
+    const allPriceLists = await this.priceListsService.findAll();
+    const normalizedGroupId = customerGroupId?.trim() || null;
+
+    return allPriceLists.filter((pl) => {
+      if (pl.effectiveStatus !== PriceListEffectiveStatus.ACTIVE) {
+        return false;
+      }
+
+      const listGroupId = pl.customerGroupId?.trim() || null;
+      if (!listGroupId) {
+        return true;
+      }
+
+      return normalizedGroupId !== null && listGroupId === normalizedGroupId;
+    });
+  }
+
+  private buildPricedProductEntry(
+    product: any,
+    campaigns: any[],
+    priceLists: PriceListResponse[],
+  ) {
+    const pricing = calculateStorefrontProductHeadlinePrice(
+      product,
+      campaigns,
+      priceLists,
+    );
+    const pricedVariants = Array.isArray(product.variants)
+      ? product.variants.map((variant: any) => {
+          const variantPricing = calculateStorefrontPrice(
+            product,
+            campaigns,
+            priceLists,
+            variant.price,
+          );
+          return {
+            ...variant,
+            price: variantPricing.finalPrice,
+            listPrice: variantPricing.basePrice,
+          };
+        })
+      : undefined;
+
+    return {
+      product: {
+        ...product,
+        basePrice: pricing.basePrice,
+        salePrice: pricing.effectiveSalePrice,
+        ...(pricedVariants !== undefined ? { variants: pricedVariants } : {}),
+      },
+      pricing,
+    };
+  }
+
   private applyStorefrontPricing(
     products: any[],
     campaigns: any[],
     priceLists: PriceListResponse[],
   ) {
-    return products.map((product) => {
-      const pricing = this.calculateBestPrice(product, campaigns, priceLists);
-
-      return {
-        ...product,
-        salePrice:
-          pricing.finalPrice < Number(product.basePrice)
-            ? pricing.finalPrice
-            : product.salePrice,
-      };
-    });
-  }
-
-  private calculateBestPrice(
-    product: any,
-    campaigns: any[],
-    priceLists: PriceListResponse[],
-  ) {
-    const basePrice = Number(product.basePrice ?? 0);
-    const initialSalePrice =
-      product.salePrice !== null && product.salePrice !== undefined
-        ? Number(product.salePrice)
-        : basePrice;
-
-    let bestPrice = initialSalePrice;
-
-    // Check campaigns
-    for (const campaign of campaigns) {
-      const applies =
-        (campaign.productIds as string[])?.includes(product.id) ||
-        (campaign.categoryIds as string[])?.includes(
-          product.category?.id || '',
-        );
-
-      if (applies) {
-        let campaignPrice = basePrice;
-        if (campaign.discountType === 'PERCENTAGE') {
-          campaignPrice =
-            basePrice - basePrice * (Number(campaign.discountValue) / 100);
-        } else if (campaign.discountType === 'FIXED_AMOUNT') {
-          campaignPrice = basePrice - Number(campaign.discountValue);
-        }
-
-        campaignPrice = Math.max(0, campaignPrice);
-        if (campaignPrice < bestPrice) bestPrice = campaignPrice;
-      }
-    }
-
-    // Check price lists
-    for (const pl of priceLists) {
-      const applies =
-        pl.scopeType === 'ALL_PRODUCTS' ||
-        (pl.scopeType === 'PRODUCT' && pl.productId === product.id) ||
-        (pl.scopeType === 'CATEGORY' && pl.categoryId === product.category?.id);
-
-      if (applies) {
-        let plPrice = basePrice;
-        if (pl.adjustmentType === 'PERCENTAGE_DISCOUNT') {
-          plPrice = basePrice - basePrice * (Number(pl.amount) / 100);
-        } else if (pl.adjustmentType === 'FIXED_DISCOUNT') {
-          plPrice = basePrice - Number(pl.amount);
-        } else if (pl.adjustmentType === 'FIXED_PRICE') {
-          plPrice = Number(pl.amount);
-        }
-
-        plPrice = Math.max(0, plPrice);
-        if (plPrice < bestPrice) bestPrice = plPrice;
-      }
-    }
-
-    const discountAmount = Math.max(0, basePrice - bestPrice);
-
-    return {
-      finalPrice: bestPrice,
-      discountAmount,
-      discountPercent: basePrice > 0 ? (discountAmount / basePrice) * 100 : 0,
-    };
-  }
-
-  async getProductBySlug(slug: string) {
-    const campaigns = await this.campaignsService.getActiveCampaigns();
-    const allPriceLists = await this.priceListsService.findAll();
-    const activePriceLists = allPriceLists.filter(
-      (pl) => pl.effectiveStatus === 'ACTIVE',
+    return products.map(
+      (product) =>
+        this.buildPricedProductEntry(product, campaigns, priceLists).product,
     );
+  }
+
+  async getProductBySlug(slug: string, customerGroupId?: string | null) {
+    const [campaigns, activePriceLists] = await Promise.all([
+      this.campaignsService.getActiveCampaigns(),
+      this.getActivePriceLists(customerGroupId),
+    ]);
 
     const product = await this.prisma.product.findFirst({
       where: { slug, isActive: true, ...NOT_DELETED },
@@ -710,17 +728,38 @@ export class StorefrontService {
         salePrice: true,
         images: true,
         category: { select: { id: true, name: true, slug: true } },
+        variants: {
+          where: { stock: { gt: 0 } },
+          select: {
+            id: true,
+            size: true,
+            color: true,
+            stock: true,
+            price: true,
+          },
+        },
       },
     });
 
-    const pricing = this.calculateBestPrice(
+    const headlinePricing = calculateStorefrontProductHeadlinePrice(
       product,
       campaigns,
       activePriceLists,
     );
-    if (pricing.finalPrice < Number(product.basePrice)) {
-      product.salePrice = new Prisma.Decimal(pricing.finalPrice);
-    }
+
+    const pricedVariants = (product.variants ?? []).map((variant) => {
+      const variantPricing = calculateStorefrontPrice(
+        product,
+        campaigns,
+        activePriceLists,
+        variant.price,
+      );
+      return {
+        ...variant,
+        price: variantPricing.finalPrice,
+        listPrice: variantPricing.basePrice,
+      };
+    });
 
     const relatedProductsWithDiscounts = this.applyStorefrontPricing(
       relatedProducts,
@@ -730,6 +769,9 @@ export class StorefrontService {
 
     return {
       ...product,
+      basePrice: headlinePricing.basePrice,
+      salePrice: headlinePricing.effectiveSalePrice,
+      variants: pricedVariants,
       relatedProducts: relatedProductsWithDiscounts,
     };
   }
@@ -773,12 +815,15 @@ export class StorefrontService {
 
   // ========== HOME / SETTINGS ==========
 
-  async getFavorites(customerId: string) {
-    const campaigns = await this.campaignsService.getActiveCampaigns();
-    const allPriceLists = await this.priceListsService.findAll();
-    const activePriceLists = allPriceLists.filter(
-      (pl) => pl.effectiveStatus === 'ACTIVE',
+  async getFavorites(customerId: string, customerGroupId?: string | null) {
+    const effectiveGroupId = await this.resolveCustomerGroupId(
+      customerId,
+      customerGroupId,
     );
+    const [campaigns, activePriceLists] = await Promise.all([
+      this.campaignsService.getActiveCampaigns(),
+      this.getActivePriceLists(effectiveGroupId),
+    ]);
 
     const favorites = await this.prisma.favorite.findMany({
       where: { customerId, product: NOT_DELETED },
@@ -792,6 +837,10 @@ export class StorefrontService {
             salePrice: true,
             images: true,
             category: { select: { id: true, name: true, slug: true } },
+            variants: {
+              where: { stock: { gt: 0 } },
+              select: { price: true },
+            },
           },
         },
       },
@@ -801,7 +850,7 @@ export class StorefrontService {
     return favorites.map((fav) => {
       const product = fav.product;
       const images = product.images as string[];
-      const pricing = this.calculateBestPrice(
+      const pricing = calculateStorefrontProductHeadlinePrice(
         product,
         campaigns,
         activePriceLists,
@@ -809,9 +858,7 @@ export class StorefrontService {
 
       const price = pricing.finalPrice;
       const compareAtPrice =
-        price < Number(product.basePrice)
-          ? Number(product.basePrice)
-          : undefined;
+        pricing.discountAmount > 0 ? pricing.basePrice : undefined;
 
       return {
         id: product.id,
@@ -966,13 +1013,29 @@ export class StorefrontService {
 
   // ========== CART & CHECKOUT ==========
 
+  getShippingInfo() {
+    return {
+      freeShippingThreshold: FREE_SHIPPING_THRESHOLD,
+      shippingCost: STANDARD_SHIPPING_COST,
+    };
+  }
+
   /**
-   * Sepet hesaplama
+   * Sepet hesaplama — listeleme ve ürün detayı ile birebir aynı
+   * `calculateStorefrontPrice` fonksiyonunu (kampanya + aktif fiyat listeleri,
+   * indirimler üst üste binmeden, <= 0 tanımsız kuralıyla) kullanır.
    */
-  async calculateCart(items: CartItemDto[], couponCode?: string) {
-    let subtotal = 0;
+  async calculateCart(
+    items: CartItemDto[],
+    couponCode?: string,
+    customerGroupId?: string | null,
+  ) {
+    let subtotalCents = 0;
     const cartItems: any[] = [];
-    const campaigns = await this.campaignsService.getActiveCampaigns();
+    const [campaigns, activePriceLists] = await Promise.all([
+      this.campaignsService.getActiveCampaigns(),
+      this.getActivePriceLists(customerGroupId),
+    ]);
 
     for (const item of items) {
       const variant = await this.prisma.variant.findFirst({
@@ -1002,36 +1065,16 @@ export class StorefrontService {
         );
       }
 
-      const basePrice = Number(variant.price || variant.product.basePrice);
-      let price = Number(
-        variant.price || variant.product.salePrice || variant.product.basePrice,
+      const pricing = calculateStorefrontPrice(
+        variant.product,
+        campaigns,
+        activePriceLists,
+        variant.price,
       );
-
-      // Aktif kampanyaları al ve uygula
-      const applicableCampaign = campaigns.find(
-        (c) =>
-          (c.productIds as string[])?.includes(variant.product.id) ||
-          (c.categoryIds as string[])?.includes(
-            (variant.product as any).categoryId,
-          ),
-      );
-
-      if (applicableCampaign) {
-        let campaignDiscount = 0;
-        if (applicableCampaign.discountType === 'PERCENTAGE') {
-          campaignDiscount =
-            basePrice * (Number(applicableCampaign.discountValue) / 100);
-        } else {
-          campaignDiscount = Number(applicableCampaign.discountValue);
-        }
-        const campaignPrice = basePrice - campaignDiscount;
-        if (campaignPrice < price) {
-          price = campaignPrice;
-        }
-      }
-
-      const itemTotal = Number(price) * item.quantity;
-      subtotal += itemTotal;
+      const price = pricing.finalPrice;
+      const itemTotalCents = toCents(price) * item.quantity;
+      const itemTotal = fromCents(itemTotalCents);
+      subtotalCents += itemTotalCents;
 
       cartItems.push({
         variantId: variant.id,
@@ -1042,6 +1085,8 @@ export class StorefrontService {
         total: itemTotal,
       });
     }
+
+    const subtotal = fromCents(subtotalCents);
 
     // Kupon indirimi
     let discount = 0;
@@ -1060,8 +1105,11 @@ export class StorefrontService {
       }
     }
 
-    const shippingCost = subtotal >= 500 ? 0 : 29.99; // 500 TL üzeri ücretsiz kargo
-    const total = subtotal - discount + shippingCost;
+    const shippingCost =
+      subtotal >= FREE_SHIPPING_THRESHOLD ? 0 : STANDARD_SHIPPING_COST;
+    const total = fromCents(
+      Math.max(0, subtotalCents - toCents(discount) + toCents(shippingCost)),
+    );
 
     return {
       items: cartItems,
@@ -1070,19 +1118,38 @@ export class StorefrontService {
       coupon: couponInfo,
       shippingCost,
       total,
-      freeShippingThreshold: 500,
-      remainingForFreeShipping: Math.max(0, 500 - subtotal),
+      freeShippingThreshold: FREE_SHIPPING_THRESHOLD,
+      remainingForFreeShipping: fromCents(
+        Math.max(0, toCents(FREE_SHIPPING_THRESHOLD) - subtotalCents),
+      ),
     };
   }
 
   /**
    * Checkout (sipariş oluştur)
    */
-  async checkout(checkoutDto: CheckoutDto, customerId?: string) {
+  async checkout(
+    checkoutDto: CheckoutDto,
+    customerId?: string,
+    customerGroupId?: string | null,
+  ) {
+    if (
+      !OFFLINE_CHECKOUT_PAYMENT_METHODS.has(checkoutDto.paymentMethod) &&
+      !this.paymentService?.getPaymentConfig().cardPaymentEnabled
+    ) {
+      throw new BadRequestException('Kartla ödeme şu an kullanılamıyor');
+    }
+
+    const effectiveGroupId = await this.resolveCustomerGroupId(
+      customerId,
+      customerGroupId,
+    );
+
     // Sepeti hesapla
     const cart = await this.calculateCart(
       checkoutDto.items,
       checkoutDto.couponCode,
+      effectiveGroupId,
     );
     const variantQuantities = this.getCartVariantQuantities(checkoutDto.items);
 

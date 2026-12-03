@@ -9,6 +9,7 @@ import {
   IsDateString,
   IsArray,
   ValidateNested,
+  Matches,
 } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { InvoiceStatus } from '@prisma/client';
@@ -51,6 +52,10 @@ export class CreateInvoiceDto {
   @ApiPropertyOptional({ description: 'Fatura Numarası' })
   @IsOptional()
   @IsString()
+  @Matches(/^[A-Za-z0-9_-]{1,64}$/, {
+    message:
+      'Fatura numarası yalnızca harf, rakam, tire (-) ve alt çizgi (_) içerebilir',
+  })
   invoiceNumber?: string;
 
   @ApiPropertyOptional({ description: 'Müşteri / Cari Adı' })

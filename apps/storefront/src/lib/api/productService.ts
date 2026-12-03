@@ -1,3 +1,4 @@
+import { getAuthHeaders } from "./authStorage";
 import { API_BASE_URL } from "./config";
 import { mapProduct } from "./productMapper";
 import {
@@ -41,7 +42,7 @@ const buildProductSearchParams = (params?: ProductQueryParams) => {
 };
 
 const fetchProductList = async (url: string): Promise<Product[]> => {
-  const response = await fetch(url);
+  const response = await fetch(url, { headers: getAuthHeaders() });
   const data = await response.json();
   return (data.data || []).map(mapProduct);
 };
@@ -52,6 +53,7 @@ export const productService = {
       const searchParams = buildProductSearchParams(params);
       const response = await fetch(
         `${API_BASE_URL}/store/products?${searchParams}`,
+        { headers: getAuthHeaders() },
       );
       const data = await response.json();
 
@@ -69,7 +71,9 @@ export const productService = {
 
   async getProductBySlug(slug: string): Promise<Product | null> {
     try {
-      const response = await fetch(`${API_BASE_URL}/store/products/${slug}`);
+      const response = await fetch(`${API_BASE_URL}/store/products/${slug}`, {
+        headers: getAuthHeaders(),
+      });
       const data = await response.json();
       return data.data ? mapProduct(data.data) : null;
     } catch (error) {
@@ -135,7 +139,10 @@ export const productService = {
 
   async getCollectionBySlug(slug: string): Promise<CollectionData | null> {
     try {
-      const response = await fetch(`${API_BASE_URL}/store/collections/${slug}`);
+      const response = await fetch(
+        `${API_BASE_URL}/store/collections/${slug}`,
+        { headers: getAuthHeaders() },
+      );
       const data = await response.json();
 
       if (data.data?.products) {

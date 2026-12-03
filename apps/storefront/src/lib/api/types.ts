@@ -32,8 +32,14 @@ export interface ProductVariant {
   name: string;
   sku: string;
   price: number;
+  listPrice?: number;
   stock: number;
   attributes: Record<string, string>;
+}
+
+export interface ShippingInfo {
+  freeShippingThreshold: number;
+  shippingCost: number;
 }
 
 export interface CartItem {
@@ -43,16 +49,41 @@ export interface CartItem {
   price: number;
 }
 
+export interface CartCalculationRequestItem {
+  variantId: string;
+  quantity: number;
+}
+
+export interface CartCalculationItem {
+  variantId: string;
+  quantity: number;
+  unitPrice: number;
+  total: number;
+  product?: {
+    id: string;
+    name: string;
+    slug: string;
+    images?: unknown;
+  };
+  variant?: {
+    size?: string | null;
+    color?: string | null;
+  };
+}
+
 export interface CartCalculation {
-  items: CartItem[];
+  items: CartCalculationItem[];
   subtotal: number;
   discount: number;
-  tax: number;
-  total: number;
-  appliedCoupon?: {
+  coupon?: {
     code: string;
-    discountAmount: number;
-  };
+    discountType?: string;
+    discountValue?: number;
+  } | null;
+  shippingCost: number;
+  total: number;
+  freeShippingThreshold: number;
+  remainingForFreeShipping: number;
 }
 
 export interface CheckoutData {
@@ -77,6 +108,10 @@ export interface OrderResult {
   total: number;
   status: string;
   createdAt: string;
+}
+
+export interface PaymentConfig {
+  cardPaymentEnabled: boolean;
 }
 
 export interface Order {

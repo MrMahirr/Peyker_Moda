@@ -5,15 +5,17 @@ import { useParams } from "next/navigation";
 import Image from "next/image";
 import Link from "next/link";
 import { motion } from "framer-motion";
-import { ShoppingBag, Heart, ChevronLeft, Loader2, Minus, Plus, Truck, Shield, RotateCcw } from "lucide-react";
+import { ShoppingBag, Heart, ChevronLeft, Loader2, Minus, Plus, Shield, RotateCcw } from "lucide-react";
 import { toast } from "sonner";
 import Header from "@/components/layout/Header";
 import Footer from "@/components/layout/Footer";
+import { ProductPriceDisplay } from "@/components/shop/ProductPriceDisplay";
+import { ProductShippingBadge } from "@/components/shop/ProductShippingBadge";
 import { Button } from "@/components/ui/button";
-import { storeApi, Product } from "@/lib/api";
+import { storeApi, Product, type ShippingInfo } from "@/lib/api";
 import { useCart } from "@/lib/CartContext";
 import { useFavorites } from "@/lib/FavoritesContext";
-import { formatPrice, resolveProductImages, calculateDiscount } from "@/lib/utils";
+import { resolveProductImages, calculateDiscount } from "@/lib/utils";
 
 export default function ProductDetailPage() {
     const params = useParams();
@@ -22,12 +24,17 @@ export default function ProductDetailPage() {
     const { toggleFavorite, isFavorite } = useFavorites();
 
     const [product, setProduct] = useState<Product | null>(null);
+    const [shippingInfo, setShippingInfo] = useState<ShippingInfo | null>(null);
     const [loading, setLoading] = useState(true);
     const [selectedImage, setSelectedImage] = useState(0);
     const [quantity, setQuantity] = useState(1);
     const [added, setAdded] = useState(false);
     const [selectedSize, setSelectedSize] = useState<string>('');
     const [selectedColor, setSelectedColor] = useState<string>('');
+
+    useEffect(() => {
+        storeApi.getShippingInfo().then(setShippingInfo);
+    }, []);
 
     useEffect(() => {
         if (slug) {
@@ -75,7 +82,7 @@ export default function ProductDetailPage() {
             productId: product.id,
             variantId: selectedVariant?.id,
             name: product.name,
-            price: selectedVariant?.price || product.price,
+            price: selectedVariant?.price ?? product.price,
             image: resolvedImages[0] || '',
             variant: variantDesc || undefined,
             quantity: quantity,
@@ -119,8 +126,6 @@ export default function ProductDetailPage() {
 
     const resolvedImages = resolveProductImages(product.images);
 
-    const discountPercent = calculateDiscount(product.price, product.compareAtPrice);
-
     const availableSizes = Array.from(new Set(product.variants?.map(v => v.attributes?.size || v.attributes?.beden || v.attributes?.Beden || v.attributes?.Size || (v as any).size).filter(Boolean))) as string[];
     const availableColors = Array.from(new Set(product.variants?.map(v => v.attributes?.color || v.attributes?.renk || v.attributes?.Renk || v.attributes?.Color || (v as any).color).filter(Boolean))) as string[];
 
@@ -133,6 +138,16 @@ export default function ProductDetailPage() {
         
         return sizeMatch && colorMatch;
     });
+
+    const displayPrice = selectedVariant ? selectedVariant.price : product.price;
+    const displayListPrice = selectedVariant
+        ? (selectedVariant.listPrice !== undefined && selectedVariant.listPrice > selectedVariant.price
+            ? selectedVariant.listPrice
+            : undefined)
+        : (product.compareAtPrice !== undefined && product.compareAtPrice > product.price
+            ? product.compareAtPrice
+            : undefined);
+    const discountPercent = calculateDiscount(displayPrice, displayListPrice);
 
     const currentStock = selectedVariant ? selectedVariant.stock : product.stock;
 
@@ -203,16 +218,10 @@ export default function ProductDetailPage() {
                         </div>
 
                         {/* Price */}
-                        <div className="flex items-baseline gap-3">
-                            <span className="text-3xl font-bold text-stone-900">
-                                {formatPrice(product.price)}
-                            </span>
-                            {product.compareAtPrice && (
-                                <span className="text-xl text-stone-400 line-through">
-                                    {formatPrice(product.compareAtPrice)}
-                                </span>
-                            )}
-                        </div>
+                        <ProductPriceDisplay
+                            price={displayPrice}
+                            listPrice={displayListPrice}
+                        />
 
                         {/* Description */}
                         {product.description && (
@@ -313,11 +322,9 @@ export default function ProductDetailPage() {
 
                         {/* Features */}
                         <div className="grid grid-cols-3 gap-4 pt-6 border-t border-stone-200">
-                            <div className="text-center">
-                                <Truck className="w-6 h-6 mx-auto mb-2 text-amber-600" />
-                                <p className="text-xs text-stone-600">Ücretsiz Kargo</p>
-                                <p className="text-xs text-stone-400">1500₺ üzeri</p>
-                            </div>
+                            <ProductShippingBadge
+                                freeShippingThreshold={shippingInfo?.freeShippingThreshold}
+                            />
                             <div className="text-center">
                                 <RotateCcw className="w-6 h-6 mx-auto mb-2 text-amber-600" />
                                 <p className="text-xs text-stone-600">Kolay İade</p>

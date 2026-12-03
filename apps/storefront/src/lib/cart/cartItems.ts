@@ -32,3 +32,25 @@ export const updateCartItemQuantity = (
 
   return items.map((item) => (item.id === id ? { ...item, quantity } : item));
 };
+
+export const syncCartItemPrices = (
+  items: CartItem[],
+  priceByVariantId: Record<string, number>,
+): CartItem[] => {
+  let changed = false;
+  const nextItems = items.map((item) => {
+    const key = item.variantId || item.id;
+    const serverPrice = priceByVariantId[key];
+    if (
+      typeof serverPrice === "number" &&
+      Number.isFinite(serverPrice) &&
+      serverPrice !== item.price
+    ) {
+      changed = true;
+      return { ...item, price: serverPrice };
+    }
+    return item;
+  });
+
+  return changed ? nextItems : items;
+};

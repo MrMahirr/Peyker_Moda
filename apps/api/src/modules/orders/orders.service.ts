@@ -2,6 +2,8 @@ import {
   Injectable,
   NotFoundException,
   BadRequestException,
+  ConflictException,
+  ForbiddenException,
   Logger,
 } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -16,16 +18,64 @@ import {
   createPaginatedResult,
   generateOrderNumber,
   generateOrderBarcodeValue,
+  resolveCatalogUnitPrice,
+  assertDiscountPermission,
+  calculateValidatedOrderLine,
+  calculateValidatedOrderTotal,
+  createRefundExpenseTransaction,
+  fromCents,
+  lockOrderRow,
+  toCents,
 } from '../../common/utils';
 import {
   OrderSource,
   OrderStatus,
+  PaymentMethod,
   PaymentStatus,
   Prisma,
+  ReturnStatus,
 } from '@prisma/client';
 import { CargoService } from '../cargo/cargo.service';
 import { EmailService } from '../email/email.service';
 import { NOT_DELETED } from '../products/products.constants';
+
+const ALLOWED_ORDER_STATUS_TRANSITIONS: Record<
+  OrderStatus,
+  readonly OrderStatus[]
+> = {
+  [OrderStatus.PENDING]: [OrderStatus.CONFIRMED],
+  [OrderStatus.CONFIRMED]: [OrderStatus.PROCESSING],
+  [OrderStatus.PROCESSING]: [OrderStatus.SHIPPED],
+  [OrderStatus.SHIPPED]: [OrderStatus.DELIVERED],
+  [OrderStatus.DELIVERED]: [],
+  [OrderStatus.COMPLETED]: [],
+  [OrderStatus.CANCELLED]: [],
+  [OrderStatus.RETURNED]: [],
+};
+
+const CANCELLABLE_ORDER_STATUSES: readonly OrderStatus[] = [
+  OrderStatus.PENDING,
+  OrderStatus.CONFIRMED,
+  OrderStatus.PROCESSING,
+];
+
+const NON_CANCELLABLE_FINAL_STATUSES: ReadonlySet<OrderStatus> = new Set([
+  OrderStatus.COMPLETED,
+  OrderStatus.RETURNED,
+  OrderStatus.SHIPPED,
+  OrderStatus.DELIVERED,
+]);
+
+const NON_SHIPPABLE_FINAL_STATUSES: ReadonlySet<OrderStatus> = new Set([
+  OrderStatus.CANCELLED,
+  OrderStatus.RETURNED,
+  OrderStatus.COMPLETED,
+]);
+
+const CANCEL_PAID_ORDER_ROLES: ReadonlySet<string> = new Set([
+  'admin',
+  'manager',
+]);
 
 @Injectable()
 export class OrdersService {
@@ -55,6 +105,9 @@ export class OrdersService {
       where: { id },
       include: {
         customer: true,
+        payments: {
+          orderBy: { createdAt: 'asc' },
+        },
         items: { include: { variant: { include: { product: true } } } },
       },
     });
@@ -69,6 +122,20 @@ export class OrdersService {
     ) {
       throw new BadRequestException('Sipariş zaten kargoya verilmiş');
     }
+
+    if (NON_SHIPPABLE_FINAL_STATUSES.has(order.status)) {
+      throw new BadRequestException(
+        'İptal edilmiş, iade edilmiş veya tamamlanmış siparişler kargoya verilemez',
+      );
+    }
+
+    if (order.status === OrderStatus.PENDING) {
+      throw new BadRequestException(
+        'Beklemedeki sipariş kargoya verilmeden önce onaylanmalıdır',
+      );
+    }
+
+    this.assertOnlinePaymentSatisfiedForFulfillment(order);
 
     // Update order status
     const updatedOrder = await this.prisma.order.update({
@@ -262,79 +329,126 @@ export class OrdersService {
   /**
    * Yeni sipariş oluştur
    */
-  async create(createOrderDto: CreateOrderDto, userId: string) {
-    // Sipariş numarası oluştur
-    const orderNumber = await this.generateUniqueOrderNumber();
-    const barcodeValue = await this.generateUniqueBarcodeValue();
+  async create(
+    createOrderDto: CreateOrderDto,
+    userId: string,
+    userRole?: string,
+  ) {
+    if (!createOrderDto.items || createOrderDto.items.length === 0) {
+      throw new BadRequestException('En az bir sipariş kalemi gereklidir');
+    }
 
-    // Stok kontrolü ve toplam hesaplama
-    let subtotal = 0;
-    const orderItems: any[] = [];
+    assertDiscountPermission(
+      userRole,
+      createOrderDto.items.map((item) => item.discount ?? 0),
+      createOrderDto.discountAmount ?? 0,
+    );
 
+    const variantQuantities = new Map<string, number>();
     for (const item of createOrderDto.items) {
-      const variant = await this.prisma.variant.findFirst({
-        where: { id: item.variantId, product: NOT_DELETED },
-        include: { product: true },
-      });
+      variantQuantities.set(
+        item.variantId,
+        (variantQuantities.get(item.variantId) || 0) + item.quantity,
+      );
+    }
 
-      if (!variant) {
-        throw new BadRequestException(`Varyant bulunamadı: ${item.variantId}`);
-      }
+    const order = await this.prisma.$transaction(async (tx) => {
+      // Sipariş numarası oluştur
+      const orderNumber = await this.generateUniqueOrderNumber(tx);
+      const barcodeValue = await this.generateUniqueBarcodeValue(tx);
 
-      if (variant.stock < item.quantity) {
-        throw new BadRequestException(
-          `Yetersiz stok: ${variant.product.name} (${variant.size}/${variant.color}) - Mevcut: ${variant.stock}`,
+      // Stok kontrolü ve sunucu taraflı toplam hesaplama
+      let subtotalCents = 0;
+      const orderItems: Prisma.OrderItemUncheckedCreateWithoutOrderInput[] = [];
+
+      for (const item of createOrderDto.items) {
+        const variant = await tx.variant.findFirst({
+          where: { id: item.variantId, product: NOT_DELETED },
+          include: { product: true },
+        });
+
+        if (!variant) {
+          throw new BadRequestException(
+            `Varyant bulunamadı: ${item.variantId}`,
+          );
+        }
+
+        const requestedQuantity = variantQuantities.get(item.variantId) || 0;
+        if (variant.stock < requestedQuantity) {
+          throw new BadRequestException(
+            `Yetersiz stok: ${variant.product.name} (${variant.size}/${variant.color}) - Mevcut: ${variant.stock}`,
+          );
+        }
+
+        const catalogUnitPrice = resolveCatalogUnitPrice(variant);
+        const line = calculateValidatedOrderLine(
+          catalogUnitPrice,
+          item.quantity,
+          item.discount ?? 0,
         );
+        subtotalCents += line.totalCents;
+
+        orderItems.push({
+          variantId: item.variantId,
+          quantity: item.quantity,
+          unitPrice: line.unitPrice,
+          discount: line.discount,
+          total: line.total,
+        });
       }
 
-      const itemTotal = item.unitPrice * item.quantity - (item.discount || 0);
-      subtotal += itemTotal;
+      // İndirim ve toplam doğrulaması
+      const { subtotal, discountAmount, totalAmount } =
+        calculateValidatedOrderTotal(
+          subtotalCents,
+          createOrderDto.discountAmount ?? 0,
+        );
 
-      orderItems.push({
-        variantId: item.variantId,
-        quantity: item.quantity,
-        unitPrice: item.unitPrice,
-        discount: item.discount || 0,
-        total: itemTotal,
+      // Sipariş oluştur
+      const createdOrder = await tx.order.create({
+        data: {
+          orderNumber,
+          barcodeValue,
+          customerId: createOrderDto.customerId,
+          userId,
+          subtotal,
+          discountAmount,
+          totalAmount,
+          notes: createOrderDto.notes,
+          status: OrderStatus.PENDING,
+          paymentStatus: PaymentStatus.PENDING,
+          items: {
+            create: orderItems,
+          },
+        },
+        include: {
+          items: true,
+          customer: {
+            select: { id: true, firstName: true, lastName: true },
+          },
+        },
       });
-    }
 
-    // İndirim uygula
-    const discountAmount = createOrderDto.discountAmount || 0;
-    const totalAmount = subtotal - discountAmount;
+      // Stokları atomik olarak düşür
+      for (const [variantId, quantity] of variantQuantities.entries()) {
+        const stockUpdate = await tx.variant.updateMany({
+          where: {
+            id: variantId,
+            stock: { gte: quantity },
+            product: NOT_DELETED,
+          },
+          data: { stock: { decrement: quantity } },
+        });
 
-    // Sipariş oluştur
-    const order = await this.prisma.order.create({
-      data: {
-        orderNumber,
-        barcodeValue,
-        customerId: createOrderDto.customerId,
-        userId,
-        subtotal,
-        discountAmount,
-        totalAmount,
-        notes: createOrderDto.notes,
-        status: OrderStatus.PENDING,
-        paymentStatus: PaymentStatus.PENDING,
-        items: {
-          create: orderItems,
-        },
-      },
-      include: {
-        items: true,
-        customer: {
-          select: { id: true, firstName: true, lastName: true },
-        },
-      },
+        if (stockUpdate.count !== 1) {
+          throw new BadRequestException(
+            `Yetersiz stok veya ürün bulunamadı: ${variantId}`,
+          );
+        }
+      }
+
+      return createdOrder;
     });
-
-    // Stokları düşür
-    for (const item of createOrderDto.items) {
-      await this.prisma.variant.update({
-        where: { id: item.variantId },
-        data: { stock: { decrement: item.quantity } },
-      });
-    }
 
     this.logger.log(`Yeni sipariş oluşturuldu: ${order.orderNumber}`);
 
@@ -342,131 +456,551 @@ export class OrdersService {
   }
 
   /**
-   * Sipariş durumu güncelle
+   * Sipariş durumu güncelle (satır kilidi ve koşullu updateMany ile atomik geçiş)
    */
   async updateStatus(
     id: string,
     updateStatusDto: UpdateOrderStatusDto,
     userId: string,
   ) {
-    const order = await this.findOne(id);
+    const nextStatus = updateStatusDto.status;
 
-    // Durum geçiş kontrolü
-    if (order.status === OrderStatus.CANCELLED) {
-      throw new BadRequestException('İptal edilmiş sipariş güncellenemez');
-    }
-
-    if (
-      order.status === OrderStatus.DELIVERED &&
-      updateStatusDto.status !== OrderStatus.RETURNED
-    ) {
+    if (nextStatus === OrderStatus.CANCELLED) {
       throw new BadRequestException(
-        'Teslim edilmiş sipariş sadece iade edilebilir',
+        'Sipariş iptali yalnızca iptal işlemi üzerinden yapılabilir',
       );
     }
 
-    const updatedOrder = await this.prisma.order.update({
-      where: { id },
-      data: {
-        status: updateStatusDto.status,
-        notes: updateStatusDto.note
-          ? `${order.notes || ''}\n[${new Date().toLocaleString('tr-TR')}] ${updateStatusDto.note}`
-          : order.notes,
-      },
+    if (nextStatus === OrderStatus.RETURNED) {
+      throw new BadRequestException(
+        'İade durumu yalnızca iade akışı üzerinden güncellenebilir',
+      );
+    }
+
+    if (nextStatus === OrderStatus.COMPLETED) {
+      throw new BadRequestException(
+        'Tamamlandı durumu yalnızca POS satış işlemi tarafından atanabilir',
+      );
+    }
+
+    const updatedOrder = await this.prisma.$transaction(async (tx) => {
+      await lockOrderRow(tx, id);
+
+      const order = await tx.order.findUnique({
+        where: { id },
+        include: {
+          payments: {
+            orderBy: { createdAt: 'asc' },
+          },
+        },
+      });
+
+      if (!order) {
+        throw new NotFoundException('Sipariş bulunamadı');
+      }
+
+      if (order.status === nextStatus) {
+        throw new BadRequestException('Sipariş zaten bu durumda');
+      }
+
+      const expectedCurrentStatus = order.status;
+      const allowedNext =
+        ALLOWED_ORDER_STATUS_TRANSITIONS[expectedCurrentStatus] ?? [];
+      if (!allowedNext.includes(nextStatus)) {
+        throw new BadRequestException(
+          `Geçersiz sipariş durum geçişi: ${expectedCurrentStatus} -> ${nextStatus}`,
+        );
+      }
+
+      if (
+        nextStatus === OrderStatus.SHIPPED ||
+        nextStatus === OrderStatus.DELIVERED
+      ) {
+        this.assertOnlinePaymentSatisfiedForFulfillment(order);
+      }
+
+      const nextNotes = updateStatusDto.note
+        ? `${order.notes || ''}\n[${new Date().toLocaleString('tr-TR')}] ${updateStatusDto.note}`
+        : order.notes;
+
+      const paymentsForOrder = order.payments ?? [];
+      const totalCents = toCents(Number(order.totalAmount ?? 0));
+      const isCashOnDelivery = this.isCashOnDeliveryOrder({
+        payments: paymentsForOrder,
+      });
+      const shouldSettleCodPayment =
+        nextStatus === OrderStatus.DELIVERED &&
+        isCashOnDelivery &&
+        (order.paymentStatus !== PaymentStatus.COMPLETED ||
+          toCents(Number(order.paidAmount ?? 0)) < totalCents);
+
+      const updateResult = await tx.order.updateMany({
+        where: {
+          id,
+          status: expectedCurrentStatus,
+        },
+        data: {
+          status: nextStatus,
+          notes: nextNotes,
+          ...(shouldSettleCodPayment
+            ? {
+                paymentStatus: PaymentStatus.COMPLETED,
+                paidAmount: fromCents(totalCents),
+              }
+            : {}),
+        },
+      });
+
+      if (updateResult.count !== 1) {
+        throw new ConflictException(
+          'Sipariş durumu değişti, sayfayı yenileyin',
+        );
+      }
+
+      if (shouldSettleCodPayment) {
+        const originalCodPayment = this.getOriginalPayment(paymentsForOrder);
+        const completedPaidCents = paymentsForOrder
+          .filter((payment) => payment.status === PaymentStatus.COMPLETED)
+          .reduce(
+            (sum, payment) => sum + toCents(Number(payment.amount ?? 0)),
+            0,
+          );
+        const remainingCents = Math.max(0, totalCents - completedPaidCents);
+        const remainingAmount = fromCents(remainingCents);
+
+        if (remainingCents > 0) {
+          if (
+            originalCodPayment?.id &&
+            originalCodPayment.method === PaymentMethod.CASH &&
+            originalCodPayment.status === PaymentStatus.PENDING
+          ) {
+            await tx.payment.update({
+              where: { id: originalCodPayment.id },
+              data: {
+                status: PaymentStatus.COMPLETED,
+                amount: remainingAmount,
+              },
+            });
+          } else {
+            await tx.payment.create({
+              data: {
+                orderId: id,
+                amount: remainingAmount,
+                method: PaymentMethod.CASH,
+                status: PaymentStatus.COMPLETED,
+                notes: 'Kapıda ödeme teslimatta tahsil edildi',
+              },
+            });
+          }
+        }
+      }
+
+      return {
+        ...order,
+        status: nextStatus,
+        notes: nextNotes,
+        ...(shouldSettleCodPayment
+          ? {
+              paymentStatus: PaymentStatus.COMPLETED,
+              paidAmount: fromCents(totalCents),
+            }
+          : {}),
+      };
     });
 
     this.logger.log(
-      `Sipariş durumu güncellendi: ${order.orderNumber} -> ${updateStatusDto.status}`,
+      `Sipariş durumu güncellendi: ${updatedOrder.orderNumber} -> ${nextStatus} (user=${userId})`,
     );
 
     return updatedOrder;
   }
 
   /**
-   * Sipariş iptal et
+   * Sipariş iptal et (atomik durum geçişi, iade edilen miktar düşülerek stok iadesi ve kupon serbest bırakma)
    */
-  async cancel(id: string, reason: string, userId: string) {
-    const order = await this.findOne(id);
-
-    if (order.status === OrderStatus.CANCELLED) {
-      throw new BadRequestException('Sipariş zaten iptal edilmiş');
-    }
-
-    if (order.status === OrderStatus.DELIVERED) {
-      throw new BadRequestException(
-        'Teslim edilmiş sipariş iptal edilemez. İade işlemi başlatın.',
-      );
-    }
-
-    // Stokları geri ekle
-    for (const item of order.items) {
-      await this.prisma.variant.update({
-        where: { id: item.variantId },
-        data: { stock: { increment: item.quantity } },
+  async cancel(id: string, reason: string, userId: string, userRole?: string) {
+    const updatedOrder = await this.prisma.$transaction(async (tx) => {
+      const order = await tx.order.findUnique({
+        where: { id },
+        include: {
+          items: true,
+          payments: true,
+          returns: {
+            where: { status: ReturnStatus.COMPLETED },
+            include: { items: true },
+          },
+        },
       });
-    }
 
-    // Siparişi iptal et
-    const updatedOrder = await this.prisma.order.update({
-      where: { id },
-      data: {
+      if (!order) {
+        throw new NotFoundException('Sipariş bulunamadı');
+      }
+
+      if (order.status === OrderStatus.CANCELLED) {
+        throw new BadRequestException('Sipariş zaten iptal edilmiş');
+      }
+
+      if (NON_CANCELLABLE_FINAL_STATUSES.has(order.status)) {
+        throw new BadRequestException(
+          'Bu durumdaki sipariş iptal edilemez; tamamlanmış satışlar iade akışıyla geri alınır',
+        );
+      }
+
+      const payments = order.payments ?? [];
+      const completedPayments = payments.filter(
+        (payment) => payment.status === PaymentStatus.COMPLETED,
+      );
+      const orderPaidCents = toCents(Number(order.paidAmount ?? 0));
+      const completedPaymentsCents = completedPayments.reduce(
+        (sum, payment) => sum + toCents(Number(payment.amount ?? 0)),
+        0,
+      );
+      const refundAmountCents =
+        orderPaidCents > 0 ? orderPaidCents : completedPaymentsCents;
+      const isPaidOrder = refundAmountCents > 0 || completedPayments.length > 0;
+
+      if (
+        isPaidOrder &&
+        (!userRole || !CANCEL_PAID_ORDER_ROLES.has(userRole.toLowerCase()))
+      ) {
+        throw new ForbiddenException(
+          'Ödenmiş siparişleri yalnızca yönetici veya mağaza müdürü iptal edebilir',
+        );
+      }
+
+      const nextNotes = `${order.notes || ''}\n[İPTAL - ${new Date().toLocaleString('tr-TR')}] ${reason || 'Belirtilmedi'}`;
+
+      const cancelResult = await tx.order.updateMany({
+        where: {
+          id,
+          status: { in: [...CANCELLABLE_ORDER_STATUSES] },
+        },
+        data: {
+          status: OrderStatus.CANCELLED,
+          ...(isPaidOrder ? { paymentStatus: PaymentStatus.REFUNDED } : {}),
+          notes: nextNotes,
+        },
+      });
+
+      if (cancelResult.count !== 1) {
+        throw new BadRequestException(
+          'Sipariş iptal edilemedi veya zaten iptal edilmiş',
+        );
+      }
+
+      let refundMessage: string | undefined;
+      let cardRefundRequired = false;
+      const refundedAmount = fromCents(refundAmountCents);
+
+      if (isPaidOrder) {
+        if (completedPayments.length > 0) {
+          await tx.payment.updateMany({
+            where: {
+              orderId: id,
+              status: PaymentStatus.COMPLETED,
+            },
+            data: {
+              status: PaymentStatus.REFUNDED,
+            },
+          });
+        }
+
+        const relevantPayments =
+          completedPayments.length > 0 ? completedPayments : payments;
+        cardRefundRequired = relevantPayments.some(
+          (payment) =>
+            payment.method === PaymentMethod.CREDIT_CARD ||
+            payment.method === PaymentMethod.DEBIT_CARD,
+        );
+        const refundMethod =
+          relevantPayments[0]?.method ?? PaymentMethod.OTHER;
+
+        if (refundedAmount > 0) {
+          await createRefundExpenseTransaction(tx, {
+            orderId: order.id,
+            orderNumber: order.orderNumber,
+            amount: refundedAmount,
+            paymentMethod: refundMethod,
+            reference: order.orderNumber,
+            notes: reason
+              ? `Sipariş iptali: ${reason}`
+              : 'Sipariş iptali iadesi',
+            userId,
+          });
+        }
+
+        refundMessage = cardRefundRequired
+          ? 'Sipariş iptal edildi ve ödeme iade olarak kaydedildi. Kart ödemesinin gerçek iadesi ödeme sağlayıcı panelinden yapılmalıdır.'
+          : 'Sipariş iptal edildi ve ödeme iade olarak kaydedildi.';
+      }
+
+      // Sipariş edilen miktar - tamamlanmış iadelerde zaten iade edilmiş miktar
+      const orderedByVariant = new Map<string, number>();
+      for (const item of order.items) {
+        orderedByVariant.set(
+          item.variantId,
+          (orderedByVariant.get(item.variantId) || 0) + item.quantity,
+        );
+      }
+
+      const returnedByVariant = new Map<string, number>();
+      for (const ret of order.returns) {
+        for (const item of ret.items) {
+          returnedByVariant.set(
+            item.variantId,
+            (returnedByVariant.get(item.variantId) || 0) + item.quantity,
+          );
+        }
+      }
+
+      for (const [variantId, orderedQty] of orderedByVariant.entries()) {
+        const alreadyReturned = returnedByVariant.get(variantId) || 0;
+        const restockQty = Math.max(0, orderedQty - alreadyReturned);
+        if (restockQty > 0) {
+          await tx.variant.update({
+            where: { id: variantId },
+            data: { stock: { increment: restockQty } },
+          });
+        }
+      }
+
+      // Kupon kullanımını geri bırak (0'ın altına düşmez)
+      if (order.couponCode) {
+        await tx.coupon.updateMany({
+          where: {
+            code: order.couponCode.toUpperCase(),
+            usageCount: { gt: 0 },
+          },
+          data: { usageCount: { decrement: 1 } },
+        });
+      }
+
+      return {
+        ...order,
         status: OrderStatus.CANCELLED,
-        notes: `${order.notes || ''}\n[İPTAL - ${new Date().toLocaleString('tr-TR')}] ${reason}`,
-      },
+        ...(isPaidOrder ? { paymentStatus: PaymentStatus.REFUNDED } : {}),
+        notes: nextNotes,
+        ...(isPaidOrder
+          ? {
+              refundedAmount,
+              cardRefundRequired,
+              message: refundMessage,
+            }
+          : {}),
+      };
     });
 
-    this.logger.log(`Sipariş iptal edildi: ${order.orderNumber}`);
+    this.logger.log(
+      `Sipariş iptal edildi: ${updatedOrder.orderNumber} (user=${userId})`,
+    );
 
     return updatedOrder;
   }
 
+  private getOriginalPayment<
+    T extends {
+      id?: string;
+      method: PaymentMethod;
+      status?: PaymentStatus;
+      amount?: Prisma.Decimal | number | string;
+      createdAt?: Date | string;
+    },
+  >(payments?: T[]): T | undefined {
+    if (!payments || payments.length === 0) {
+      return undefined;
+    }
+
+    const withTimestamps = payments.filter(
+      (payment) =>
+        payment.createdAt !== undefined && payment.createdAt !== null,
+    );
+    if (withTimestamps.length === payments.length) {
+      return [...payments].sort(
+        (a, b) =>
+          new Date(a.createdAt!).getTime() - new Date(b.createdAt!).getTime(),
+      )[0];
+    }
+
+    return payments[0];
+  }
+
+  private isCashOnDeliveryOrder(order: {
+    payments?: Array<{
+      id?: string;
+      method: PaymentMethod;
+      status?: PaymentStatus;
+      createdAt?: Date | string;
+    }>;
+  }): boolean {
+    const originalPayment = this.getOriginalPayment(order.payments);
+    return originalPayment?.method === PaymentMethod.CASH;
+  }
+
+  private assertOnlinePaymentSatisfiedForFulfillment(order: {
+    source: OrderSource;
+    shippingAddress?: Prisma.JsonValue | null;
+    paymentStatus: PaymentStatus;
+    paidAmount?: Prisma.Decimal | number | string | null;
+    totalAmount?: Prisma.Decimal | number | string | null;
+    payments?: Array<{
+      id?: string;
+      method: PaymentMethod;
+      status?: PaymentStatus;
+      createdAt?: Date | string;
+    }>;
+  }): void {
+    const isOnlineOrder =
+      order.source === OrderSource.ONLINE ||
+      (order.source === OrderSource.POS && Boolean(order.shippingAddress));
+
+    if (!isOnlineOrder) {
+      return;
+    }
+
+    if (this.isCashOnDeliveryOrder(order)) {
+      return;
+    }
+
+    const totalCents = toCents(Number(order.totalAmount ?? 0));
+    const paidCents = toCents(Number(order.paidAmount ?? 0));
+    const isPaidInFull =
+      order.paymentStatus === PaymentStatus.COMPLETED ||
+      (totalCents > 0 && paidCents >= totalCents);
+
+    if (!isPaidInFull) {
+      throw new BadRequestException(
+        'Online siparişler ödeme tamamlanmadan kargoya verilemez veya teslim edildi olarak işaretlenemez (kapıda ödeme hariç)',
+      );
+    }
+  }
+
   /**
-   * Siparişe ödeme ekle
+   * Siparişe ödeme ekle (satır kilidi ve kuruş bazlı atomik işlem)
    */
   async addPayment(orderId: string, paymentDto: AddPaymentDto, userId: string) {
-    const order = await this.findOne(orderId);
-
-    // Mevcut ödemelerin toplamını hesapla
-    const totalPaid = order.payments.reduce(
-      (sum, p) => sum + Number(p.amount),
-      0,
-    );
-    const remaining = Number(order.totalAmount) - totalPaid;
-
-    if (paymentDto.amount > remaining) {
-      throw new BadRequestException(
-        `Ödeme tutarı kalan borçtan fazla olamaz. Kalan: ${remaining.toFixed(2)} TL`,
-      );
+    const amountCents = toCents(Number(paymentDto.amount));
+    if (!Number.isFinite(Number(paymentDto.amount)) || amountCents <= 0) {
+      throw new BadRequestException('Ödeme tutarı 0 TL’den büyük olmalıdır');
     }
 
-    // Ödeme oluştur
-    const payment = await this.prisma.payment.create({
-      data: {
-        orderId,
-        method: paymentDto.method,
-        amount: paymentDto.amount,
-        status: PaymentStatus.COMPLETED,
-        notes: paymentDto.note,
-      },
-    });
+    const { payment, orderNumber, normalizedAmount } =
+      await this.prisma.$transaction(async (tx) => {
+        await lockOrderRow(tx, orderId);
 
-    // Ödeme durumunu kontrol et
-    const newTotalPaid = totalPaid + paymentDto.amount;
-    const paymentStatus =
-      newTotalPaid >= Number(order.totalAmount)
-        ? PaymentStatus.COMPLETED
-        : PaymentStatus.PARTIAL;
+        const order = await tx.order.findUnique({
+          where: { id: orderId },
+          include: {
+            payments: {
+              orderBy: { createdAt: 'asc' },
+            },
+          },
+        });
 
-    await this.prisma.order.update({
-      where: { id: orderId },
-      data: {
-        paymentStatus,
-        paidAmount: newTotalPaid,
-      },
-    });
+        if (!order) {
+          throw new NotFoundException('Sipariş bulunamadı');
+        }
+
+        if (
+          order.status === OrderStatus.CANCELLED ||
+          order.status === OrderStatus.RETURNED
+        ) {
+          throw new BadRequestException(
+            'İptal edilmiş veya iade edilmiş siparişlere ödeme eklenemez',
+          );
+        }
+
+        const totalCents = toCents(Number(order.totalAmount ?? 0));
+        const completedPaidCents = (order.payments ?? [])
+          .filter((p) => p.status === PaymentStatus.COMPLETED)
+          .reduce((sum, p) => sum + toCents(Number(p.amount ?? 0)), 0);
+        const remainingCents = Math.max(0, totalCents - completedPaidCents);
+
+        if (amountCents > remainingCents) {
+          throw new BadRequestException(
+            `Ödeme tutarı kalan borçtan fazla olamaz. Kalan: ${fromCents(remainingCents).toFixed(2)} TL`,
+          );
+        }
+
+        const normalizedAmount = fromCents(amountCents);
+        const orderPayments = order.payments ?? [];
+        const originalPayment = this.getOriginalPayment(orderPayments);
+        const canSettleOriginalPending = Boolean(
+          originalPayment?.id &&
+            originalPayment.status === PaymentStatus.PENDING &&
+            toCents(Number(originalPayment.amount ?? 0)) === amountCents,
+        );
+
+        const settledPayment = canSettleOriginalPending
+          ? await tx.payment.update({
+              where: { id: originalPayment!.id },
+              data: {
+                method: paymentDto.method,
+                amount: normalizedAmount,
+                status: PaymentStatus.COMPLETED,
+                ...(paymentDto.note !== undefined
+                  ? { notes: paymentDto.note }
+                  : {}),
+              },
+            })
+          : await tx.payment.create({
+              data: {
+                orderId,
+                method: paymentDto.method,
+                amount: normalizedAmount,
+                status: PaymentStatus.COMPLETED,
+                notes: paymentDto.note,
+              },
+            });
+
+        const newTotalPaidCents = completedPaidCents + amountCents;
+        const newTotalPaid = fromCents(newTotalPaidCents);
+        const isFullyPaid = newTotalPaidCents >= totalCents;
+        const paymentStatus = isFullyPaid
+          ? PaymentStatus.COMPLETED
+          : PaymentStatus.PARTIAL;
+
+        if (isFullyPaid) {
+          const remainingPendingIds = orderPayments
+            .filter(
+              (p) =>
+                p.status === PaymentStatus.PENDING &&
+                p.id !== settledPayment.id,
+            )
+            .map((p) => p.id);
+
+          if (remainingPendingIds.length > 0) {
+            await tx.payment.updateMany({
+              where: {
+                orderId,
+                id: { in: remainingPendingIds },
+                status: PaymentStatus.PENDING,
+              },
+              data: {
+                status: PaymentStatus.FAILED,
+                notes:
+                  'Sipariş tamamen ödendiği için bekleyen ödeme kaydı geçersiz kılındı',
+              },
+            });
+          }
+        }
+
+        await tx.order.update({
+          where: { id: orderId },
+          data: {
+            paymentStatus,
+            paidAmount: newTotalPaid,
+          },
+        });
+
+        return {
+          payment: settledPayment,
+          orderNumber: order.orderNumber,
+          normalizedAmount,
+        };
+      });
 
     this.logger.log(
-      `Ödeme eklendi: ${order.orderNumber} - ${paymentDto.amount} TL`,
+      `Ödeme eklendi: ${orderNumber} - ${normalizedAmount.toFixed(2)} TL (user=${userId})`,
     );
 
     return payment;
@@ -475,13 +1009,15 @@ export class OrdersService {
   /**
    * Benzersiz sipariş numarası oluştur
    */
-  private async generateUniqueOrderNumber(): Promise<string> {
+  private async generateUniqueOrderNumber(
+    client: Prisma.TransactionClient | PrismaService = this.prisma,
+  ): Promise<string> {
     let orderNumber: string;
     let exists = true;
 
     while (exists) {
       orderNumber = generateOrderNumber();
-      const existing = await this.prisma.order.findUnique({
+      const existing = await client.order.findUnique({
         where: { orderNumber },
       });
       exists = !!existing;
@@ -494,13 +1030,15 @@ export class OrdersService {
    * Benzersiz fiş/barkod değeri oluştur (bkz. helpers.util.ts
    * generateOrderBarcodeValue — orderNumber'dan bağımsız, ayrı bir alan)
    */
-  private async generateUniqueBarcodeValue(): Promise<string> {
+  private async generateUniqueBarcodeValue(
+    client: Prisma.TransactionClient | PrismaService = this.prisma,
+  ): Promise<string> {
     let barcodeValue: string;
     let exists = true;
 
     while (exists) {
       barcodeValue = generateOrderBarcodeValue();
-      const existing = await this.prisma.order.findUnique({
+      const existing = await client.order.findUnique({
         where: { barcodeValue },
       });
       exists = !!existing;

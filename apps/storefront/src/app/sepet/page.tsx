@@ -12,6 +12,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { formatPrice } from "@/lib/utils";
 import { useCart } from "@/lib/CartContext";
+import { useCartCalculation } from "@/lib/cart/useCartCalculation";
 import { storeApi } from "@/lib/api";
 import Swal from "sweetalert2";
 import { toast } from "sonner";
@@ -24,6 +25,7 @@ export default function CartPage() {
   const [couponCode, setCouponCode] = useState(coupon?.code || "");
   const [couponLoading, setCouponLoading] = useState(false);
   const [couponError, setCouponError] = useState<string | null>(null);
+  const { cartSummary, isCalculatingCart, getLinePricing } = useCartCalculation();
 
   // Apply coupon
   const handleRemoveItem = (id: string, name: string) => {
@@ -79,16 +81,10 @@ export default function CartPage() {
     setCouponError(null);
   };
 
-  // Calculate discount
-  const discountAmount = coupon?.valid
-    ? coupon.discountType === 'percentage'
-      ? Math.round(subtotal * (coupon.discount / 100))
-      : coupon.discount
-    : 0;
-
-  // Calculate totals
-  const shipping = subtotal > 1500 ? 0 : 50;
-  const total = subtotal - discountAmount + shipping;
+  const displaySubtotal = cartSummary ? cartSummary.subtotal : subtotal;
+  const displayDiscount = cartSummary ? cartSummary.discount : 0;
+  const displayShipping = cartSummary ? cartSummary.shippingCost : null;
+  const displayTotal = cartSummary ? cartSummary.total : null;
 
   return (
     <div className="min-h-screen bg-stone-50 font-sans text-stone-900 selection:bg-amber-200">
@@ -103,7 +99,9 @@ export default function CartPage() {
             {/* --- SEPET ÜRÜNLER (SOL) --- */}
             <div className="flex-1 space-y-6">
               <AnimatePresence>
-                {items.map((item) => (
+                {items.map((item) => {
+                  const { unitPrice, lineTotal } = getLinePricing(item);
+                  return (
                   <motion.div
                     key={item.id}
                     layout
@@ -146,7 +144,10 @@ export default function CartPage() {
                         </div>
 
                         {/* Fiyat */}
-                        <p className="font-medium text-lg">{formatPrice(item.price * item.quantity)}</p>
+                        <div className="text-right">
+                          <p className="font-medium text-lg">{formatPrice(lineTotal)}</p>
+                          <p className="text-xs text-stone-500">Birim: {formatPrice(unitPrice)}</p>
+                        </div>
                       </div>
                     </div>
 
@@ -158,7 +159,8 @@ export default function CartPage() {
                       <Trash2 className="w-5 h-5" />
                     </button>
                   </motion.div>
-                ))}
+                  );
+                })}
               </AnimatePresence>
             </div>
 
@@ -170,31 +172,37 @@ export default function CartPage() {
                 <div className="space-y-4 mb-6">
                   <div className="flex justify-between text-stone-600">
                     <span>Ara Toplam</span>
-                    <span>{formatPrice(subtotal)}</span>
+                    <span>{formatPrice(displaySubtotal)}</span>
                   </div>
 
                   {/* Discount Row */}
-                  {coupon?.valid && (
+                  {displayDiscount > 0 && (
                     <div className="flex justify-between text-green-600">
                       <span className="flex items-center gap-1">
                         <Tag className="w-4 h-4" />
-                        İndirim ({couponCode})
+                        İndirim ({coupon?.code || cartSummary?.coupon?.code || couponCode})
                       </span>
-                      <span>-{formatPrice(discountAmount)}</span>
+                      <span>-{formatPrice(displayDiscount)}</span>
                     </div>
                   )}
 
                   <div className="flex justify-between text-stone-600">
                     <span>Kargo</span>
-                    {shipping === 0 ? (
+                    {isCalculatingCart || displayShipping === null ? (
+                      <span className="text-stone-400 text-sm">Hesaplanıyor...</span>
+                    ) : displayShipping === 0 ? (
                       <span className="text-green-600 font-medium">Bedava</span>
                     ) : (
-                      <span>{formatPrice(shipping)}</span>
+                      <span>{formatPrice(displayShipping)}</span>
                     )}
                   </div>
                   <div className="pt-4 border-t border-stone-100 flex justify-between items-center">
                     <span className="font-bold text-lg text-stone-900">Toplam</span>
-                    <span className="font-bold text-2xl text-amber-600">{formatPrice(total)}</span>
+                    <span className="font-bold text-2xl text-amber-600">
+                      {isCalculatingCart || displayTotal === null
+                        ? 'Hesaplanıyor...'
+                        : formatPrice(displayTotal)}
+                    </span>
                   </div>
                 </div>
 

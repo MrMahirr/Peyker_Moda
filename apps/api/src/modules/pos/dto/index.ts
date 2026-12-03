@@ -7,6 +7,7 @@ import {
   IsUUID,
   IsEnum,
   IsArray,
+  ArrayMinSize,
   ValidateNested,
 } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
@@ -22,11 +23,6 @@ export class PosItemDto {
   @IsInt()
   @Min(1)
   quantity: number;
-
-  @ApiProperty({ example: 199.99 })
-  @IsNumber()
-  @Min(0)
-  price: number;
 
   @ApiPropertyOptional({ example: 10 })
   @IsNumber()
@@ -54,12 +50,14 @@ export class PosSaleDto {
 
   @ApiProperty({ type: [PosItemDto] })
   @IsArray()
+  @ArrayMinSize(1, { message: 'En az bir ürün kalemi gereklidir' })
   @ValidateNested({ each: true })
   @Type(() => PosItemDto)
   items: PosItemDto[];
 
   @ApiProperty({ type: [PosPaymentDto] })
   @IsArray()
+  @ArrayMinSize(1, { message: 'En az bir ödeme bilgisi gereklidir' })
   @ValidateNested({ each: true })
   @Type(() => PosPaymentDto)
   payments: PosPaymentDto[];
@@ -89,6 +87,7 @@ export class HoldSaleDto {
 
   @ApiProperty({ type: [PosItemDto] })
   @IsArray()
+  @ArrayMinSize(1, { message: 'En az bir ürün kalemi gereklidir' })
   @ValidateNested({ each: true })
   @Type(() => PosItemDto)
   items: PosItemDto[];

@@ -75,7 +75,6 @@ export interface CreateSaleDto {
   items: {
     variantId: string;
     quantity: number;
-    price: number;
     discount?: number;
   }[];
   discountAmount?: number;
@@ -87,15 +86,37 @@ export interface CreateSaleDto {
   notes?: string;
 }
 
+export interface SaleReceiptItem {
+  variantId: string;
+  quantity: number;
+  unitPrice: number | string;
+  discount?: number | string;
+  total: number | string;
+  variant?: {
+    size?: string | null;
+    color?: string | null;
+    product?: {
+      name?: string;
+    };
+  };
+}
+
 export interface SaleResult {
   order?: {
     orderNumber?: string;
     barcodeValue?: string;
+    subtotal?: number | string;
+    discountAmount?: number | string;
+    totalAmount?: number | string;
   };
   change?: number;
   receipt?: {
     orderNumber?: string;
     barcodeValue?: string;
+    items?: SaleReceiptItem[];
+    subtotal?: number;
+    discount?: number;
+    total?: number;
     tendered?: number;
     change?: number;
   };

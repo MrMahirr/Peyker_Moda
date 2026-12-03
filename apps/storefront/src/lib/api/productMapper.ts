@@ -45,9 +45,20 @@ export const mapProduct = (product: unknown): Product => {
     }
   }
 
+  const mappedVariants = Array.isArray(source.variants)
+    ? source.variants.map((variant) => ({
+        ...variant,
+        price: toNumber(variant.price),
+        ...(variant.listPrice !== undefined && variant.listPrice !== null
+          ? { listPrice: toNumber(variant.listPrice) }
+          : {}),
+      }))
+    : source.variants;
+
   return {
     ...source,
     price: finalPrice,
     compareAtPrice: finalPrice < basePrice ? basePrice : undefined,
+    ...(mappedVariants !== undefined ? { variants: mappedVariants } : {}),
   };
 };

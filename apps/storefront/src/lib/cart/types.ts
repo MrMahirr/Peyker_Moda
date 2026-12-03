@@ -26,6 +26,7 @@ export interface CartContextValue {
   addItem: (item: AddCartItemInput) => void;
   removeItem: (id: string) => void;
   updateQuantity: (id: string, quantity: number) => void;
+  syncItemPrices: (priceByVariantId: Record<string, number>) => void;
   clearCart: () => void;
   itemCount: number;
   subtotal: number;

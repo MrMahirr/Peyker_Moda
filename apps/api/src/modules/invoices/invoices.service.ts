@@ -12,6 +12,8 @@ import PDFDocument from 'pdfkit';
 import * as fs from 'fs';
 import * as path from 'path';
 
+const INVOICE_NUMBER_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
+
 @Injectable()
 export class InvoicesService {
   private readonly logger = new Logger(InvoicesService.name);
@@ -33,6 +35,10 @@ export class InvoicesService {
       taxId,
       taxOffice,
     } = createInvoiceDto;
+
+    if (invoiceNumber !== undefined && invoiceNumber !== '') {
+      this.assertValidInvoiceNumber(invoiceNumber);
+    }
 
     if (orderId) {
       // SIPARİŞ ÜZERİNDEN FATURA
@@ -244,8 +250,9 @@ export class InvoicesService {
     if (!invoice) return;
 
     const doc = new PDFDocument({ margin: 50, size: 'A4' });
-    const fileName = `invoice-${invoice.invoiceNo}.pdf`;
-    const uploadDir = path.join(process.cwd(), 'uploads', 'invoices');
+    const safeInvoiceNo = this.sanitizePathSegment(invoice.invoiceNo);
+    const fileName = `invoice-${safeInvoiceNo}.pdf`;
+    const { uploadDir, filePath } = this.resolveSafeInvoicePdfPath(fileName);
     const fontsDir = path.join(process.cwd(), 'fonts');
 
     if (!fs.existsSync(uploadDir)) {
@@ -283,7 +290,6 @@ export class InvoicesService {
       doc.registerFont('Roboto-Bold', 'Helvetica-Bold'); // Fallback
     }
 
-    const filePath = path.join(uploadDir, fileName);
     const stream = fs.createWriteStream(filePath);
 
     doc.pipe(stream);
@@ -552,9 +558,67 @@ export class InvoicesService {
       // Tekrar çek
       const updated = await this.findOne(id);
       if (!updated.pdfUrl) throw new NotFoundException('PDF oluşturulamadı');
-      return path.join(process.cwd(), updated.pdfUrl); // Absolute path for streaming
+      return this.resolveSafeStoredPdfUrl(updated.pdfUrl);
     }
-    return path.join(process.cwd(), invoice.pdfUrl);
+    return this.resolveSafeStoredPdfUrl(invoice.pdfUrl);
+  }
+
+  private assertValidInvoiceNumber(invoiceNumber: string): void {
+    if (!INVOICE_NUMBER_PATTERN.test(invoiceNumber)) {
+      throw new BadRequestException(
+        'Fatura numarası yalnızca harf, rakam, tire (-) ve alt çizgi (_) içerebilir',
+      );
+    }
+  }
+
+  private sanitizePathSegment(value: string): string {
+    const sanitized = value.replace(/[^A-Za-z0-9_-]/g, '');
+    if (!sanitized) {
+      throw new BadRequestException('Geçersiz fatura numarası');
+    }
+    return sanitized;
+  }
+
+  private getInvoicesUploadDir(): string {
+    return path.resolve(process.cwd(), 'uploads', 'invoices');
+  }
+
+  private resolveSafeInvoicePdfPath(fileName: string): {
+    uploadDir: string;
+    filePath: string;
+  } {
+    const uploadDir = this.getInvoicesUploadDir();
+    const filePath = path.resolve(uploadDir, fileName);
+    const relative = path.relative(uploadDir, filePath);
+
+    if (
+      !relative ||
+      relative.startsWith('..') ||
+      path.isAbsolute(relative) ||
+      relative.includes(path.sep)
+    ) {
+      throw new BadRequestException('Geçersiz fatura dosya yolu');
+    }
+
+    return { uploadDir, filePath };
+  }
+
+  private resolveSafeStoredPdfUrl(pdfUrl: string): string {
+    const uploadDir = this.getInvoicesUploadDir();
+    const normalized = pdfUrl.replace(/^[/\\]+/, '');
+    const resolved = path.resolve(process.cwd(), normalized);
+    const relative = path.relative(uploadDir, resolved);
+
+    if (
+      !relative ||
+      relative.startsWith('..') ||
+      path.isAbsolute(relative) ||
+      relative.includes(path.sep)
+    ) {
+      throw new BadRequestException('Geçersiz fatura dosya yolu');
+    }
+
+    return resolved;
   }
 
   async createReturnInvoice(orderNumber: string, reason: string) {
@@ -584,14 +648,14 @@ export class InvoicesService {
 
     // Generate a PDF for the Return Invoice
     const doc = new PDFDocument({ margin: 50 });
-    const fileName = `return-invoice-${orderNumber}-${Date.now()}.pdf`;
-    const uploadDir = path.join(process.cwd(), 'uploads', 'invoices');
+    const safeOrderNumber = this.sanitizePathSegment(orderNumber);
+    const fileName = `return-invoice-${safeOrderNumber}-${Date.now()}.pdf`;
+    const { uploadDir, filePath } = this.resolveSafeInvoicePdfPath(fileName);
 
     if (!fs.existsSync(uploadDir)) {
       fs.mkdirSync(uploadDir, { recursive: true });
     }
 
-    const filePath = path.join(uploadDir, fileName);
     const stream = fs.createWriteStream(filePath);
 
     doc.pipe(stream);

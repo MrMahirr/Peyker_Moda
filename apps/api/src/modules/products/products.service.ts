@@ -18,6 +18,7 @@ import {
   getPaginationParams,
   createPaginatedResult,
   generateBarcode,
+  toCents,
 } from '../../common/utils';
 import { LOW_STOCK_THRESHOLD, NOT_DELETED } from './products.constants';
 
@@ -634,78 +635,117 @@ export class ProductsService {
       }
     }
 
-    const product = await this.prisma.product.update({
-      where: { id },
-      data,
-      include: {
-        category: { select: { id: true, name: true } },
-      },
-    });
+    const oldBasePriceCents = toCents(Number(existingProduct.basePrice));
+    const basePriceChanged =
+      data.basePrice !== undefined &&
+      toCents(Number(data.basePrice)) !== oldBasePriceCents;
 
-    // Varyant güncelleme işlemleri (Upsert / Soft Delete)
-    if (variants) {
-      const currentVariants = await this.prisma.variant.findMany({
-        where: { productId: id },
+    const product = await this.prisma.$transaction(async (tx) => {
+      const updatedProduct = await tx.product.update({
+        where: { id },
+        data,
+        include: {
+          category: { select: { id: true, name: true } },
+        },
       });
-      const incomingSkus = variants.map((v) => v.sku);
 
-      // Gelen listede olmayanları silmeyi dene, hata alırsan (ilişki varsa) pasif yapıp stoğunu sıfırla
-      const variantsToDelete = currentVariants.filter(
-        (v) => !incomingSkus.includes(v.sku),
-      );
-      for (const v of variantsToDelete) {
-        try {
-          await this.prisma.variant.delete({ where: { id: v.id } });
-        } catch (e) {
-          await this.prisma.variant.update({
-            where: { id: v.id },
-            data: { isActive: false, stock: 0 },
-          });
-        }
-      }
+      // Varyant güncelleme işlemleri (Upsert / Soft Delete)
+      if (variants) {
+        const currentVariants = await tx.variant.findMany({
+          where: { productId: id },
+        });
+        const incomingSkus = variants.map((v) => v.sku);
 
-      // Yeni gelenleri ekle veya mevcut olanları güncelle
-      for (const v of variants) {
-        const existing = currentVariants.find((cv) => cv.sku === v.sku);
-        if (existing) {
-          await this.prisma.variant.update({
-            where: { id: existing.id },
-            data: {
-              price: v.price ?? existing.price,
-              stock: v.stock ?? existing.stock,
-              size: v.size,
-              color: v.color,
-              colorCode: v.colorCode,
-              barcode: v.barcode,
-              isActive: true,
-            },
-          });
-        } else {
-          let barcode = v.barcode;
-          if (!barcode) {
-            barcode = generateBarcode();
-            for (let i = 0; i < 5; i++) {
-              const existingBarcode = await this.prisma.variant.findUnique({
-                where: { barcode },
-              });
-              if (!existingBarcode) break;
-              barcode = generateBarcode();
-            }
+        // Gelen listede olmayanları silmeyi dene, hata alırsan (ilişki varsa) pasif yapıp stoğunu sıfırla
+        const variantsToDelete = currentVariants.filter(
+          (v) => !incomingSkus.includes(v.sku),
+        );
+        for (const v of variantsToDelete) {
+          try {
+            await tx.variant.delete({ where: { id: v.id } });
+          } catch (e) {
+            await tx.variant.update({
+              where: { id: v.id },
+              data: { isActive: false, stock: 0 },
+            });
           }
-
-          await this.prisma.variant.create({
-            data: {
-              ...v,
-              barcode,
-              productId: id,
-              price: v.price ?? data.basePrice ?? existingProduct.basePrice,
-              stock: v.stock ?? 0,
-              isActive: true,
-            },
-          });
         }
+
+        // Yeni gelenleri ekle veya mevcut olanları güncelle
+        for (const v of variants) {
+          const existing = currentVariants.find((cv) => cv.sku === v.sku);
+          if (existing) {
+            const existingMatchesOldBase =
+              basePriceChanged &&
+              existing.price !== null &&
+              existing.price !== undefined &&
+              toCents(Number(existing.price)) === oldBasePriceCents;
+            const incomingMatchesOldBase =
+              basePriceChanged &&
+              v.price !== undefined &&
+              toCents(Number(v.price)) === oldBasePriceCents;
+            const resolvedPrice =
+              v.price === undefined
+                ? existingMatchesOldBase
+                  ? data.basePrice
+                  : existing.price
+                : existingMatchesOldBase && incomingMatchesOldBase
+                  ? data.basePrice
+                  : v.price;
+
+            await tx.variant.update({
+              where: { id: existing.id },
+              data: {
+                price: resolvedPrice,
+                stock: v.stock ?? existing.stock,
+                size: v.size,
+                color: v.color,
+                colorCode: v.colorCode,
+                barcode: v.barcode,
+                isActive: true,
+              },
+            });
+          } else {
+            let barcode = v.barcode;
+            if (!barcode) {
+              barcode = generateBarcode();
+              for (let i = 0; i < 5; i++) {
+                const existingBarcode = await tx.variant.findUnique({
+                  where: { barcode },
+                });
+                if (!existingBarcode) break;
+                barcode = generateBarcode();
+              }
+            }
+
+            await tx.variant.create({
+              data: {
+                ...v,
+                barcode,
+                productId: id,
+                price: v.price ?? data.basePrice ?? existingProduct.basePrice,
+                stock: v.stock ?? 0,
+                isActive: true,
+              },
+            });
+          }
+        }
+      } else if (basePriceChanged) {
+        // Ürün baz fiyatı değiştiğinde eski baz fiyata eşit olan varyantları yeni baz fiyata senkronize et
+        // (aksi halde sessizce override'a dönüşürler)
+        await tx.variant.updateMany({
+          where: {
+            productId: id,
+            price: existingProduct.basePrice,
+          },
+          data: {
+            price: data.basePrice,
+          },
+        });
       }
-    }
+
+      return updatedProduct;
+    });
 
     this.logger.log(`Ürün güncellendi: ${product.name}`);
     return product;

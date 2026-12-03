@@ -9,7 +9,6 @@ import {
   PaymentStatus,
   Prisma,
   ReturnStatus,
-  TransactionType,
 } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
@@ -25,8 +24,12 @@ import {
 } from './dto';
 import {
   createPaginatedResult,
+  createRefundExpenseTransaction,
+  fromCents,
   getPaginationParams,
+  lockOrderRow,
   PaginatedResult,
+  toCents,
 } from '../../common/utils';
 
 const productSelect = Prisma.validator<Prisma.ProductSelect>()({
@@ -77,6 +80,7 @@ const orderForReturnInclude = Prisma.validator<Prisma.OrderInclude>()({
       },
     },
   },
+  payments: true,
   returns: {
     where: {
       status: { not: ReturnStatus.REJECTED },
@@ -277,40 +281,82 @@ export class ReturnsService {
     createReturnDto: CreateReturnDto,
     userId?: string,
   ): Promise<HydratedReturn> {
-    const order = await this.getOrderForReturn(createReturnDto.orderId);
-    const lines = this.buildReturnLines(order, createReturnDto.items);
-
-    if (lines.length === 0) {
-      throw new BadRequestException('No returnable items found for this order');
-    }
-
-    const refundAmount = lines.reduce(
-      (sum, item) => sum + item.refundAmount,
-      0,
-    );
-
-    const ret = await this.prisma.return.create({
-      data: {
-        orderId: order.id,
-        reason: createReturnDto.reason,
-        refundAmount,
-        status: ReturnStatus.PENDING,
-        notes: this.appendSystemNote(
-          createReturnDto.notes,
-          `Created by ${userId || 'system'}`,
-        ),
-        items: {
-          create: lines.map((item) => ({
-            variantId: item.variantId,
-            quantity: item.quantity,
-            reason: item.reason,
-          })),
+    const { ret, orderNumber } = await this.prisma.$transaction(async (tx) => {
+      const orderRef = await tx.order.findFirst({
+        where: {
+          OR: [
+            { id: createReturnDto.orderId },
+            { orderNumber: createReturnDto.orderId },
+          ],
         },
-      },
-      include: returnInclude,
+        select: { id: true },
+      });
+
+      if (!orderRef) {
+        throw new NotFoundException('Order not found');
+      }
+
+      await lockOrderRow(tx, orderRef.id);
+
+      const order = await this.getOrderForReturn(orderRef.id, tx);
+      const lines = this.buildReturnLines(order, createReturnDto.items);
+
+      if (lines.length === 0) {
+        throw new BadRequestException('No returnable items found for this order');
+      }
+
+      const rawCandidateCents = lines.reduce(
+        (sum, item) => sum + toCents(item.refundAmount),
+        0,
+      );
+      const coversAllRemaining = this.coversAllRemainingReturnableUnits(
+        order,
+        lines,
+      );
+      const returnedUnits = lines.reduce((sum, item) => sum + item.quantity, 0);
+      const totalOrderedUnits = order.items.reduce(
+        (sum, item) => sum + item.quantity,
+        0,
+      );
+
+      const refundCents = await this.resolveAndAssertRefundWithinPaidCap(
+        order,
+        rawCandidateCents,
+        {
+          client: tx,
+          preloadedReturns: order.returns,
+          coversAllRemaining,
+          returnedUnits,
+          totalOrderedUnits,
+        },
+      );
+      const refundAmount = fromCents(refundCents);
+
+      const created = await tx.return.create({
+        data: {
+          orderId: order.id,
+          reason: createReturnDto.reason,
+          refundAmount,
+          status: ReturnStatus.PENDING,
+          notes: this.appendSystemNote(
+            createReturnDto.notes,
+            `Created by ${userId || 'system'}`,
+          ),
+          items: {
+            create: lines.map((item) => ({
+              variantId: item.variantId,
+              quantity: item.quantity,
+              reason: item.reason,
+            })),
+          },
+        },
+        include: returnInclude,
+      });
+
+      return { ret: created, orderNumber: order.orderNumber };
     });
 
-    this.logger.log(`Return created: ${ret.id} for order ${order.orderNumber}`);
+    this.logger.log(`Return created: ${ret.id} for order ${orderNumber}`);
     return this.hydrateReturn(ret);
   }
 
@@ -371,47 +417,113 @@ export class ReturnsService {
     approveReturnDto: ApproveReturnDto,
     userId: string,
   ): Promise<HydratedReturn> {
-    const ret = await this.getReturnOrThrow(id);
+    await this.prisma.$transaction(async (tx) => {
+      const retRef = await this.getReturnOrThrow(id, tx);
+      await lockOrderRow(tx, retRef.orderId);
 
-    if (ret.status !== ReturnStatus.PENDING) {
-      throw new BadRequestException('Only pending returns can be approved');
-    }
+      const ret = await this.getReturnOrThrow(id, tx);
 
-    const approvedLines = approveReturnDto.approvedItems
-      ? this.buildApprovedReturnLines(ret, approveReturnDto.approvedItems)
-      : null;
-    const refundAmount = approvedLines
-      ? approvedLines.reduce((sum, item) => sum + item.refundAmount, 0)
-      : Number(ret.refundAmount);
-    const restockNote =
-      approveReturnDto.restock === undefined
-        ? ''
-        : ` Restock requested: ${approveReturnDto.restock ? 'yes' : 'no'}.`;
+      if (ret.status !== ReturnStatus.PENDING) {
+        throw new BadRequestException('Only pending returns can be approved');
+      }
 
-    const updated = await this.prisma.return.update({
-      where: { id },
-      data: {
-        status: ReturnStatus.APPROVED,
-        refundAmount,
-        notes: this.appendSystemNote(
-          ret.notes,
-          `Approved by ${userId}.${restockNote}${approveReturnDto.notes ? ` ${approveReturnDto.notes}` : ''}`,
-        ),
-        ...(approvedLines && {
+      const approvedLines = approveReturnDto.approvedItems
+        ? this.buildApprovedReturnLines(ret, approveReturnDto.approvedItems)
+        : null;
+      const rawCandidateCents = approvedLines
+        ? approvedLines.reduce(
+            (sum, item) => sum + toCents(item.refundAmount),
+            0,
+          )
+        : toCents(Number(ret.refundAmount));
+
+      const activeReturns = await tx.return.findMany({
+        where: {
+          orderId: ret.orderId,
+          status: { not: ReturnStatus.REJECTED },
+          id: { not: ret.id },
+        },
+        select: {
+          id: true,
+          status: true,
+          refundAmount: true,
           items: {
-            deleteMany: {},
-            create: approvedLines.map((item) => ({
-              variantId: item.variantId,
-              quantity: item.quantity,
-              reason: item.reason,
-            })),
+            select: {
+              variantId: true,
+              quantity: true,
+            },
           },
-        }),
-      },
-      include: returnInclude,
+        },
+      });
+
+      const effectiveLines = approvedLines ?? ret.items;
+      const coversAllRemaining = this.coversAllRemainingReturnableUnits(
+        { items: ret.order.items, returns: activeReturns },
+        effectiveLines,
+      );
+      const returnedUnits = effectiveLines.reduce(
+        (sum, item) => sum + item.quantity,
+        0,
+      );
+      const totalOrderedUnits = ret.order.items.reduce(
+        (sum, item) => sum + item.quantity,
+        0,
+      );
+
+      const refundCents = await this.resolveAndAssertRefundWithinPaidCap(
+        ret.order,
+        rawCandidateCents,
+        {
+          excludeReturnId: ret.id,
+          client: tx,
+          preloadedReturns: activeReturns,
+          coversAllRemaining,
+          returnedUnits,
+          totalOrderedUnits,
+        },
+      );
+      const refundAmount = fromCents(refundCents);
+
+      const restockNote =
+        approveReturnDto.restock === undefined
+          ? ''
+          : ` Restock requested: ${approveReturnDto.restock ? 'yes' : 'no'}.`;
+
+      const transition = await tx.return.updateMany({
+        where: {
+          id,
+          status: ReturnStatus.PENDING,
+        },
+        data: {
+          status: ReturnStatus.APPROVED,
+          refundAmount,
+          notes: this.appendSystemNote(
+            ret.notes,
+            `Approved by ${userId}.${restockNote}${approveReturnDto.notes ? ` ${approveReturnDto.notes}` : ''}`,
+          ),
+        },
+      });
+
+      if (transition.count !== 1) {
+        throw new BadRequestException(
+          'İade talebi başka bir işlem tarafından güncellendi; onaylanamadı',
+        );
+      }
+
+      if (approvedLines) {
+        await tx.returnItem.deleteMany({ where: { returnId: id } });
+        await tx.returnItem.createMany({
+          data: approvedLines.map((item) => ({
+            returnId: id,
+            variantId: item.variantId,
+            quantity: item.quantity,
+            reason: item.reason,
+          })),
+        });
+      }
     });
 
-    return this.hydrateReturn(updated);
+    return this.findOne(id);
   }
 
   async reject(
@@ -419,25 +531,42 @@ export class ReturnsService {
     rejectReturnDto: RejectReturnDto,
     userId: string,
   ): Promise<HydratedReturn> {
-    const ret = await this.getReturnOrThrow(id);
+    await this.prisma.$transaction(async (tx) => {
+      const retRef = await this.getReturnOrThrow(id, tx);
+      await lockOrderRow(tx, retRef.orderId);
 
-    if (ret.status === ReturnStatus.COMPLETED) {
-      throw new BadRequestException('Completed returns cannot be rejected');
-    }
+      const ret = await this.getReturnOrThrow(id, tx);
 
-    const updated = await this.prisma.return.update({
-      where: { id },
-      data: {
-        status: ReturnStatus.REJECTED,
-        notes: this.appendSystemNote(
-          ret.notes,
-          `Rejected by ${userId}: ${rejectReturnDto.reason}`,
-        ),
-      },
-      include: returnInclude,
+      if (ret.status === ReturnStatus.COMPLETED) {
+        throw new BadRequestException('Tamamlanmış iadeler reddedilemez');
+      }
+
+      if (ret.status === ReturnStatus.REJECTED) {
+        throw new BadRequestException('İade talebi zaten reddedilmiş');
+      }
+
+      const transition = await tx.return.updateMany({
+        where: {
+          id,
+          status: { in: [ReturnStatus.PENDING, ReturnStatus.APPROVED] },
+        },
+        data: {
+          status: ReturnStatus.REJECTED,
+          notes: this.appendSystemNote(
+            ret.notes,
+            `Rejected by ${userId}: ${rejectReturnDto.reason}`,
+          ),
+        },
+      });
+
+      if (transition.count !== 1) {
+        throw new BadRequestException(
+          'İade talebi başka bir işlem tarafından güncellendi; reddedilemedi',
+        );
+      }
     });
 
-    return this.hydrateReturn(updated);
+    return this.findOne(id);
   }
 
   async refund(
@@ -446,6 +575,9 @@ export class ReturnsService {
     userId: string,
   ): Promise<HydratedReturn> {
     const updatedId = await this.prisma.$transaction(async (tx) => {
+      const retRef = await this.getReturnOrThrow(id, tx);
+      await lockOrderRow(tx, retRef.orderId);
+
       const ret = await this.getReturnOrThrow(id, tx);
 
       if (ret.status !== ReturnStatus.APPROVED) {
@@ -454,25 +586,20 @@ export class ReturnsService {
 
       const amount = Number(ret.refundAmount);
       if (amount <= 0) {
-        throw new BadRequestException('Refund amount is invalid');
+        throw new BadRequestException('İade tutarı geçersiz');
       }
 
-      await tx.transaction.create({
-        data: {
-          type: TransactionType.EXPENSE,
-          category: 'RETURN_REFUND',
-          amount,
-          description: refundReturnDto.notes
-            ? `Refund for order ${ret.order.orderNumber}: ${refundReturnDto.notes}`
-            : `Refund for order ${ret.order.orderNumber}`,
-          reference: refundReturnDto.reference || ret.id,
-          paymentMethod: refundReturnDto.method,
-          orderId: ret.orderId,
-          userId,
+      await this.resolveAndAssertRefundWithinPaidCap(
+        ret.order,
+        toCents(amount),
+        {
+          excludeReturnId: ret.id,
+          client: tx,
+          allowRoundingClamp: false,
         },
-      });
+      );
 
-      const updated = await this.completeReturnInTransaction(
+      await this.completeReturnInTransaction(
         ret,
         {
           restock: refundReturnDto.restock ?? true,
@@ -483,7 +610,17 @@ export class ReturnsService {
         { updatePaymentStatus: true },
       );
 
-      return updated.id;
+      await createRefundExpenseTransaction(tx, {
+        orderId: ret.orderId,
+        orderNumber: ret.order.orderNumber,
+        amount,
+        paymentMethod: refundReturnDto.method,
+        reference: refundReturnDto.reference || ret.id,
+        notes: refundReturnDto.notes,
+        userId,
+      });
+
+      return ret.id;
     });
 
     return this.findOne(updatedId);
@@ -495,8 +632,27 @@ export class ReturnsService {
     userId: string,
   ): Promise<HydratedReturn> {
     const updatedId = await this.prisma.$transaction(async (tx) => {
+      const retRef = await this.getReturnOrThrow(id, tx);
+      await lockOrderRow(tx, retRef.orderId);
+
       const ret = await this.getReturnOrThrow(id, tx);
-      const updated = await this.completeReturnInTransaction(
+
+      if (ret.status === ReturnStatus.APPROVED) {
+        const amount = Number(ret.refundAmount);
+        if (amount > 0) {
+          await this.resolveAndAssertRefundWithinPaidCap(
+            ret.order,
+            toCents(amount),
+            {
+              excludeReturnId: ret.id,
+              client: tx,
+              allowRoundingClamp: false,
+            },
+          );
+        }
+      }
+
+      await this.completeReturnInTransaction(
         ret,
         completeReturnDto,
         userId,
@@ -504,7 +660,7 @@ export class ReturnsService {
         { updatePaymentStatus: false },
       );
 
-      return updated.id;
+      return ret.id;
     });
 
     return this.findOne(updatedId);
@@ -516,7 +672,7 @@ export class ReturnsService {
     userId: string,
     tx: Prisma.TransactionClient,
     options: ReturnCompletionOptions,
-  ): Promise<ReturnWithRelations> {
+  ): Promise<void> {
     if (ret.status === ReturnStatus.COMPLETED) {
       throw new BadRequestException('Return is already completed');
     }
@@ -527,6 +683,26 @@ export class ReturnsService {
 
     if (ret.status !== ReturnStatus.APPROVED) {
       throw new BadRequestException('Only approved returns can be completed');
+    }
+
+    const transition = await tx.return.updateMany({
+      where: {
+        id: ret.id,
+        status: ReturnStatus.APPROVED,
+      },
+      data: {
+        status: ReturnStatus.COMPLETED,
+        notes: this.appendSystemNote(
+          ret.notes,
+          `Completed by ${userId}${completeReturnDto.notes ? `: ${completeReturnDto.notes}` : ''}`,
+        ),
+      },
+    });
+
+    if (transition.count !== 1) {
+      throw new BadRequestException(
+        'İade talebi başka bir işlem tarafından zaten tamamlandı veya güncellendi',
+      );
     }
 
     const restock = completeReturnDto.restock ?? true;
@@ -540,21 +716,7 @@ export class ReturnsService {
       }
     }
 
-    const updated = await tx.return.update({
-      where: { id: ret.id },
-      data: {
-        status: ReturnStatus.COMPLETED,
-        notes: this.appendSystemNote(
-          ret.notes,
-          `Completed by ${userId}${completeReturnDto.notes ? `: ${completeReturnDto.notes}` : ''}`,
-        ),
-      },
-      include: returnInclude,
-    });
-
     await this.updateOrderAfterCompletedReturn(ret.orderId, tx, options);
-
-    return updated;
   }
 
   private async getReturnOrThrow(
@@ -573,8 +735,11 @@ export class ReturnsService {
     return ret;
   }
 
-  private async getOrderForReturn(orderId: string): Promise<OrderForReturn> {
-    const order = await this.prisma.order.findFirst({
+  private async getOrderForReturn(
+    orderId: string,
+    client: DbClient = this.prisma,
+  ): Promise<OrderForReturn> {
+    const order = await client.order.findFirst({
       where: {
         OR: [{ id: orderId }, { orderNumber: orderId }],
       },
@@ -664,9 +829,10 @@ export class ReturnsService {
           alreadyRequested + requested.quantity,
         );
 
-        const unitRefund = this.getUnitRefundForVariant(
-          order.items,
+        const lineRefundCents = this.calculateLineRefundCents(
+          order,
           orderItem.variantId,
+          requested.quantity,
           requested.orderItemId,
         );
 
@@ -674,7 +840,7 @@ export class ReturnsService {
           variantId: orderItem.variantId,
           quantity: requested.quantity,
           reason: requested.reason,
-          refundAmount: Number((unitRefund * requested.quantity).toFixed(2)),
+          refundAmount: fromCents(lineRefundCents),
         };
       })
       .filter((line): line is ReturnLine => line !== null);
@@ -729,9 +895,10 @@ export class ReturnsService {
         alreadyApproved + approved.quantity,
       );
 
-      const unitRefund = this.getUnitRefundForVariant(
-        ret.order.items,
+      const lineRefundCents = this.calculateLineRefundCents(
+        ret.order,
         approved.variantId,
+        approved.quantity,
         approved.orderItemId,
       );
 
@@ -739,7 +906,7 @@ export class ReturnsService {
         variantId: approved.variantId,
         quantity: approved.quantity,
         reason: approved.reason,
-        refundAmount: Number((unitRefund * approved.quantity).toFixed(2)),
+        refundAmount: fromCents(lineRefundCents),
       };
     });
   }
@@ -768,8 +935,11 @@ export class ReturnsService {
       const requestedQuantity = requestedByVariant.get(item.variantId) || 0;
       const completedQuantity = completedByVariant.get(item.variantId) || 0;
       const returnableQuantity = Math.max(0, item.quantity - requestedQuantity);
-      const unitRefundAmount =
-        item.quantity > 0 ? Number(item.total) / item.quantity : 0;
+      const unitRefundAmount = this.getUnitRefundForVariant(
+        order,
+        item.variantId,
+        item.id,
+      );
 
       return {
         orderItemId: item.id,
@@ -778,13 +948,40 @@ export class ReturnsService {
         requestedQuantity,
         completedQuantity,
         returnableQuantity,
-        unitRefundAmount: Number(unitRefundAmount.toFixed(2)),
+        unitRefundAmount,
       };
     });
 
     const latestReturn = [...order.returns].sort(
       (a, b) => b.createdAt.getTime() - a.createdAt.getTime(),
     )[0];
+
+    const effectivePaidCents = this.getEffectivePaidAmountCents(order);
+    const committedRefundsCents = order.returns
+      .filter(
+        (ret) =>
+          ret.status === ReturnStatus.APPROVED ||
+          ret.status === ReturnStatus.COMPLETED,
+      )
+      .reduce((sum, ret) => sum + toCents(Number(ret.refundAmount ?? 0)), 0);
+    const rawReturnableCents = returnableItems.reduce(
+      (sum, item) =>
+        sum +
+        this.calculateLineRefundCents(
+          order,
+          item.variantId,
+          item.returnableQuantity,
+          item.orderItemId,
+        ),
+      0,
+    );
+    const remainingCapCents = Math.max(
+      0,
+      effectivePaidCents - committedRefundsCents,
+    );
+    const returnableAmount = fromCents(
+      Math.min(rawReturnableCents, remainingCapCents),
+    );
 
     return {
       hasReturn: order.returns.length > 0,
@@ -802,15 +999,7 @@ export class ReturnsService {
         (sum, item) => sum + item.completedQuantity,
         0,
       ),
-      returnableAmount: Number(
-        returnableItems
-          .reduce(
-            (sum, item) =>
-              sum + item.returnableQuantity * item.unitRefundAmount,
-            0,
-          )
-          .toFixed(2),
-      ),
+      returnableAmount,
       returnableItems,
       returns: order.returns
         .slice()
@@ -845,31 +1034,264 @@ export class ReturnsService {
     };
   }
 
+  private getProrationRatio(order: {
+    subtotal?: Prisma.Decimal | number | string | null;
+    totalAmount?: Prisma.Decimal | number | string | null;
+    shippingCost?: Prisma.Decimal | number | string | null;
+  }): number {
+    const subtotal = Number(order.subtotal ?? 0);
+    if (!Number.isFinite(subtotal) || subtotal <= 0) {
+      return 0;
+    }
+
+    const totalAmount = Number(order.totalAmount ?? 0);
+    const shippingCost = Number(order.shippingCost ?? 0);
+    const netOrderMerchandise = Math.max(0, totalAmount - shippingCost);
+    return netOrderMerchandise / subtotal;
+  }
+
+  private getEffectivePaidAmountCents(order: {
+    status?: OrderStatus;
+    totalAmount?: Prisma.Decimal | number | string | null;
+    paidAmount?: Prisma.Decimal | number | string | null;
+    payments?: Array<{
+      status: PaymentStatus;
+      amount: Prisma.Decimal | number | string;
+    }>;
+  }): number {
+    const orderPaidCents = toCents(Number(order.paidAmount ?? 0));
+    if (orderPaidCents > 0) {
+      return orderPaidCents;
+    }
+
+    const payments = order.payments ?? [];
+    const completedPaymentsCents = payments
+      .filter((payment) => payment.status === PaymentStatus.COMPLETED)
+      .reduce((sum, payment) => sum + toCents(Number(payment.amount ?? 0)), 0);
+    if (completedPaymentsCents > 0) {
+      return completedPaymentsCents;
+    }
+
+    if (
+      payments.length === 0 &&
+      (order.status === OrderStatus.DELIVERED ||
+        order.status === OrderStatus.COMPLETED)
+    ) {
+      return Math.max(0, toCents(Number(order.totalAmount ?? 0)));
+    }
+
+    return 0;
+  }
+
+  private coversAllRemainingReturnableUnits(
+    order: {
+      items: Array<{ variantId: string; quantity: number }>;
+      returns: Array<{
+        items: Array<{ variantId: string; quantity: number }>;
+      }>;
+    },
+    requestedLines: Array<{ variantId: string; quantity: number }>,
+  ): boolean {
+    if (order.items.length === 0) {
+      return false;
+    }
+
+    const orderedByVariant = new Map<string, number>();
+    for (const item of order.items) {
+      orderedByVariant.set(
+        item.variantId,
+        (orderedByVariant.get(item.variantId) || 0) + item.quantity,
+      );
+    }
+
+    const returnedByVariant = new Map<string, number>();
+    for (const existingReturn of order.returns) {
+      for (const item of existingReturn.items) {
+        returnedByVariant.set(
+          item.variantId,
+          (returnedByVariant.get(item.variantId) || 0) + item.quantity,
+        );
+      }
+    }
+
+    const requestedByVariant = new Map<string, number>();
+    for (const line of requestedLines) {
+      requestedByVariant.set(
+        line.variantId,
+        (requestedByVariant.get(line.variantId) || 0) + line.quantity,
+      );
+    }
+
+    return Array.from(orderedByVariant.entries()).every(
+      ([variantId, orderedQty]) => {
+        const alreadyReturned = returnedByVariant.get(variantId) || 0;
+        const requestedQty = requestedByVariant.get(variantId) || 0;
+        return alreadyReturned + requestedQty >= orderedQty;
+      },
+    );
+  }
+
+  private async resolveAndAssertRefundWithinPaidCap(
+    order: {
+      id: string;
+      status?: OrderStatus;
+      totalAmount?: Prisma.Decimal | number | string | null;
+      paidAmount?: Prisma.Decimal | number | string | null;
+      payments?: Array<{
+        status: PaymentStatus;
+        amount: Prisma.Decimal | number | string;
+      }>;
+    },
+    candidateCents: number,
+    options: {
+      excludeReturnId?: string;
+      client?: DbClient;
+      preloadedReturns?: Array<{
+        id: string;
+        status: ReturnStatus;
+        refundAmount: Prisma.Decimal | number | string;
+      }>;
+      coversAllRemaining?: boolean;
+      returnedUnits?: number;
+      totalOrderedUnits?: number;
+      allowRoundingClamp?: boolean;
+    } = {},
+  ): Promise<number> {
+    const client = options.client ?? this.prisma;
+    const effectivePaidCents = this.getEffectivePaidAmountCents(order);
+
+    if (effectivePaidCents <= 0) {
+      throw new BadRequestException(
+        'Bu sipariş için kayıtlı ödeme yok; önce ödemeyi kaydedin',
+      );
+    }
+
+    const committedReturns = options.preloadedReturns
+      ? options.preloadedReturns.filter(
+          (ret) =>
+            (ret.status === ReturnStatus.APPROVED ||
+              ret.status === ReturnStatus.COMPLETED) &&
+            ret.id !== options.excludeReturnId,
+        )
+      : await client.return.findMany({
+          where: {
+            orderId: order.id,
+            status: { in: [ReturnStatus.APPROVED, ReturnStatus.COMPLETED] },
+            ...(options.excludeReturnId
+              ? { id: { not: options.excludeReturnId } }
+              : {}),
+          },
+          select: {
+            id: true,
+            status: true,
+            refundAmount: true,
+          },
+        });
+
+    const existingRefundsCents = committedReturns.reduce(
+      (sum, ret) => sum + toCents(Number(ret.refundAmount ?? 0)),
+      0,
+    );
+    const remainingCapCents = effectivePaidCents - existingRefundsCents;
+
+    let resolvedCents = candidateCents;
+    if (
+      options.allowRoundingClamp !== false &&
+      resolvedCents > remainingCapCents &&
+      remainingCapCents > 0
+    ) {
+      const overageCents = resolvedCents - remainingCapCents;
+      const returnedUnits = Math.max(0, options.returnedUnits ?? 0);
+      const totalOrderedUnits = Math.max(
+        returnedUnits,
+        options.totalOrderedUnits ?? returnedUnits,
+      );
+      const withinUnitRounding = overageCents <= returnedUnits;
+      const withinFullOrderRounding =
+        Boolean(options.coversAllRemaining) &&
+        overageCents <= totalOrderedUnits;
+
+      if (withinUnitRounding || withinFullOrderRounding) {
+        resolvedCents = Math.min(resolvedCents, remainingCapCents);
+      }
+    }
+
+    if (existingRefundsCents + resolvedCents > effectivePaidCents) {
+      throw new BadRequestException(
+        `İade tutarı siparişin ödenen tutarını aşamaz (Ödenen: ${fromCents(effectivePaidCents).toFixed(2)} TL, Mevcut iadeler: ${fromCents(existingRefundsCents).toFixed(2)} TL, Talep edilen: ${fromCents(resolvedCents).toFixed(2)} TL)`,
+      );
+    }
+
+    return resolvedCents;
+  }
+
+  private calculateLineRefundCents(
+    order: {
+      subtotal?: Prisma.Decimal | number | string | null;
+      totalAmount?: Prisma.Decimal | number | string | null;
+      shippingCost?: Prisma.Decimal | number | string | null;
+      items: Array<{
+        id: string;
+        variantId: string;
+        quantity: number;
+        total: Prisma.Decimal | number | string;
+      }>;
+    },
+    variantId: string,
+    returnQty: number,
+    orderItemId?: string,
+  ): number {
+    const ratio = this.getProrationRatio(order);
+    if (ratio <= 0 || returnQty <= 0) {
+      return 0;
+    }
+
+    let lineTotalCents = 0;
+    let lineQty = 0;
+    if (orderItemId) {
+      const orderItem = order.items.find((item) => item.id === orderItemId);
+      if (orderItem && orderItem.quantity > 0) {
+        lineTotalCents = toCents(Number(orderItem.total));
+        lineQty = orderItem.quantity;
+      }
+    } else {
+      const matchingItems = order.items.filter(
+        (item) => item.variantId === variantId,
+      );
+      lineQty = matchingItems.reduce((sum, item) => sum + item.quantity, 0);
+      lineTotalCents = matchingItems.reduce(
+        (sum, item) => sum + toCents(Number(item.total)),
+        0,
+      );
+    }
+
+    if (lineQty <= 0 || lineTotalCents <= 0) {
+      return 0;
+    }
+
+    return Math.round(
+      Number(((lineTotalCents * ratio * returnQty) / lineQty).toFixed(6)),
+    );
+  }
+
   private getUnitRefundForVariant(
-    orderItems: ReturnWithRelations['order']['items'],
+    order: {
+      subtotal?: Prisma.Decimal | number | string | null;
+      totalAmount?: Prisma.Decimal | number | string | null;
+      shippingCost?: Prisma.Decimal | number | string | null;
+      items: Array<{
+        id: string;
+        variantId: string;
+        quantity: number;
+        total: Prisma.Decimal | number | string;
+      }>;
+    },
     variantId: string,
     orderItemId?: string,
   ): number {
-    if (orderItemId) {
-      const orderItem = orderItems.find((item) => item.id === orderItemId);
-      return orderItem && orderItem.quantity > 0
-        ? Number(orderItem.total) / orderItem.quantity
-        : 0;
-    }
-
-    const matchingItems = orderItems.filter(
-      (item) => item.variantId === variantId,
+    return fromCents(
+      this.calculateLineRefundCents(order, variantId, 1, orderItemId),
     );
-    const quantity = matchingItems.reduce(
-      (sum, item) => sum + item.quantity,
-      0,
-    );
-    const total = matchingItems.reduce(
-      (sum, item) => sum + Number(item.total),
-      0,
-    );
-
-    return quantity > 0 ? total / quantity : 0;
   }
 
   private mapCustomerReturnItems(

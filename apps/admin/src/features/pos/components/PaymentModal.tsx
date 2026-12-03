@@ -123,12 +123,11 @@ const PaymentModalContent = ({
       const submittedAmount =
         paymentMethod === "cash" ? Number(receivedAmount) || total : total;
 
-      // Map cart items to API format
+      // Map cart items to API format (unit prices are resolved authoritatively on the server)
       const saleData = {
         items: saleItems.map((item) => ({
           variantId: item.variantId,
           quantity: item.quantity,
-          price: item.price,
         })),
         payments: [
           {
@@ -146,21 +145,57 @@ const PaymentModalContent = ({
         result.receipt?.orderNumber ||
         result.order?.orderNumber ||
         `TR-${Math.floor(Math.random() * 100000)}`;
+      const serverTotal =
+        typeof result.receipt?.total === "number"
+          ? result.receipt.total
+          : result.order?.totalAmount !== undefined
+            ? Number(result.order.totalAmount)
+            : total;
+      const serverReceiptItems = result.receipt?.items;
+      const resolvedReceiptCart: CartItem[] =
+        Array.isArray(serverReceiptItems) && serverReceiptItems.length > 0
+          ? serverReceiptItems.map((serverItem, index) => {
+              const matchedCartItem = saleItems.find(
+                (cartItem) => cartItem.variantId === serverItem.variantId,
+              );
+              const variantOptions = [
+                serverItem.variant?.size,
+                serverItem.variant?.color,
+              ]
+                .filter(Boolean)
+                .join(" / ");
+              const fallbackName = serverItem.variant?.product?.name
+                ? `${serverItem.variant.product.name}${variantOptions ? ` (${variantOptions})` : ""}`
+                : "Ürün";
+              return {
+                id: matchedCartItem?.id ?? `${serverItem.variantId}-${index}`,
+                variantId: serverItem.variantId,
+                name: matchedCartItem?.name ?? fallbackName,
+                price: Number(serverItem.unitPrice),
+                quantity: serverItem.quantity,
+                lineType: matchedCartItem?.lineType ?? "SALE",
+                stock: matchedCartItem?.stock,
+                image: matchedCartItem?.image,
+                category: matchedCartItem?.category,
+              };
+            })
+          : saleItems;
+
       setReceiptNo(orderNo);
       setReceiptBarcodeValue(
         result.receipt?.barcodeValue || result.order?.barcodeValue || "",
       );
-      setReceiptCart(saleItems);
-      setReceiptTotal(total);
+      setReceiptCart(resolvedReceiptCart);
+      setReceiptTotal(serverTotal);
       const resolvedTendered = result.receipt?.tendered ?? submittedAmount;
       const resolvedChange =
         result.receipt?.change ??
         result.change ??
-        Math.max(0, Number((resolvedTendered - total).toFixed(2)));
+        Math.max(0, Number((resolvedTendered - serverTotal).toFixed(2)));
       setReceiptTendered(resolvedTendered);
       setReceiptChange(resolvedChange);
 
-      toast.success(`Ödeme Başarılı: ${formatCurrency(total)}`, {
+      toast.success(`Ödeme Başarılı: ${formatCurrency(serverTotal)}`, {
         className: "font-medium py-3 px-4 shadow-xl",
       });
       clearCart();

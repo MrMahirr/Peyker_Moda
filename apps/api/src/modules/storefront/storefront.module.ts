@@ -12,6 +12,7 @@ import { PageHeaderStorageService } from '../banners/page-header.storage.service
 import { BannerStorageService } from '../banners/banner.storage.service';
 import { PriceListsModule } from '../price-lists/price-lists.module';
 import { CollectionsModule } from '../collections/collections.module';
+import { PaymentModule } from '../payment/payment.module';
 
 type JwtExpiresIn = NonNullable<
   NonNullable<JwtModuleOptions['signOptions']>['expiresIn']
@@ -24,6 +25,7 @@ type JwtExpiresIn = NonNullable<
     ReturnsModule,
     PriceListsModule,
     CollectionsModule,
+    PaymentModule,
     JwtModule.registerAsync({
       imports: [ConfigModule],
       inject: [ConfigService],

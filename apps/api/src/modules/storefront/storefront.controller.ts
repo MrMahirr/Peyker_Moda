@@ -132,26 +132,35 @@ export class StorefrontController {
   }
 
   @Get('collections/:slug')
+  @UseGuards(OptionalCustomerJwtAuthGuard)
   @PublicStoreReadThrottle
   @ApiOperation({ summary: 'Koleksiyon/Kampanya detayı' })
-  async getCollectionBySlug(@Param('slug') slug: string) {
-    return this.storefrontService.getCollectionBySlug(slug);
+  async getCollectionBySlug(@Req() req: any, @Param('slug') slug: string) {
+    return this.storefrontService.getCollectionBySlug(
+      slug,
+      req.user?.groupId ?? null,
+    );
   }
 
   // ========== PRODUCTS ==========
 
   @Get('products')
+  @UseGuards(OptionalCustomerJwtAuthGuard)
   @PublicStoreReadThrottle
   @ApiOperation({ summary: 'Ürün listesi (filtreleme, sayfalama)' })
-  async getProducts(@Query() query: StoreProductQueryDto) {
-    return this.storefrontService.getProducts(query);
+  async getProducts(@Req() req: any, @Query() query: StoreProductQueryDto) {
+    return this.storefrontService.getProducts(query, req.user?.groupId ?? null);
   }
 
   @Get('products/:slug')
+  @UseGuards(OptionalCustomerJwtAuthGuard)
   @PublicStoreReadThrottle
   @ApiOperation({ summary: 'Ürün detayı' })
-  async getProductBySlug(@Param('slug') slug: string) {
-    return this.storefrontService.getProductBySlug(slug);
+  async getProductBySlug(@Req() req: any, @Param('slug') slug: string) {
+    return this.storefrontService.getProductBySlug(
+      slug,
+      req.user?.groupId ?? null,
+    );
   }
 
   // ========== FAVORITES ==========
@@ -161,7 +170,10 @@ export class StorefrontController {
   @ApiBearerAuth('JWT-customer')
   @ApiOperation({ summary: 'Müşterinin Favorileri' })
   async getFavorites(@Req() req: any) {
-    return this.storefrontService.getFavorites(req.user.id);
+    return this.storefrontService.getFavorites(
+      req.user.id,
+      req.user.groupId ?? null,
+    );
   }
 
   @Post('favorites/:productId')
@@ -228,13 +240,26 @@ export class StorefrontController {
 
   // ========== CART ==========
 
+  @Get('shipping-info')
+  @PublicStoreReadThrottle
+  @ApiOperation({ summary: 'Kargo ücreti ve ücretsiz kargo eşik bilgisi' })
+  getShippingInfo() {
+    return this.storefrontService.getShippingInfo();
+  }
+
   @Post('cart/calculate')
+  @UseGuards(OptionalCustomerJwtAuthGuard)
   @ApiOperation({ summary: 'Sepet hesapla' })
   async calculateCart(
+    @Req() req: any,
     @Body() cartDto: UpdateCartDto,
     @Query('coupon') couponCode?: string,
   ) {
-    return this.storefrontService.calculateCart(cartDto.items, couponCode);
+    return this.storefrontService.calculateCart(
+      cartDto.items,
+      couponCode ?? cartDto.couponCode,
+      req.user?.groupId ?? null,
+    );
   }
 
   // ========== CHECKOUT ==========
@@ -244,7 +269,11 @@ export class StorefrontController {
   @ApiOperation({ summary: 'Sipariş oluştur' })
   @ApiResponse({ status: 201, description: 'Sipariş oluşturuldu' })
   async checkout(@Req() req: any, @Body() checkoutDto: CheckoutDto) {
-    return this.storefrontService.checkout(checkoutDto, req.user?.id);
+    return this.storefrontService.checkout(
+      checkoutDto,
+      req.user?.id,
+      req.user?.groupId ?? null,
+    );
   }
 
   // ========== ORDER TRACKING ==========

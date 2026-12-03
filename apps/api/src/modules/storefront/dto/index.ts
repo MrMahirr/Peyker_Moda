@@ -34,6 +34,11 @@ export class UpdateCartDto {
   @ValidateNested({ each: true })
   @Type(() => CartItemDto)
   items: CartItemDto[];
+
+  @ApiPropertyOptional({ example: 'SUMMER20' })
+  @IsString()
+  @IsOptional()
+  couponCode?: string;
 }
 
 // ========== CHECKOUT ==========

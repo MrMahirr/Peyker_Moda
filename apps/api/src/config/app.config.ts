@@ -6,10 +6,18 @@ import {
 } from './env.validation';
 
 export default registerAs('app', () => {
+  const port = parseInt(process.env.PORT || '3000', 10);
+
   return {
     nodeEnv: process.env.NODE_ENV || 'development',
-    port: parseInt(process.env.PORT || '3000', 10),
+    port,
     apiPrefix: process.env.API_PREFIX || 'api',
+    apiPublicUrl: (
+      process.env.API_PUBLIC_URL?.trim() || `http://localhost:${port}`
+    ).replace(/\/+$/, ''),
+    storefrontUrl: (
+      process.env.STOREFRONT_URL?.trim() || 'http://localhost:3500'
+    ).replace(/\/+$/, ''),
 
     // CORS
     corsOrigin: process.env.CORS_ORIGIN || 'http://localhost:5173',

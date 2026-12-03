@@ -14,6 +14,10 @@ import {
 import {
   generateOrderNumber,
   generateOrderBarcodeValue,
+  resolveCatalogUnitPrice,
+  assertDiscountPermission,
+  calculateValidatedOrderLine,
+  calculateValidatedOrderTotal,
 } from '../../common/utils';
 import {
   OrderStatus,
@@ -104,7 +108,7 @@ export class PosService {
         name: `${v.product.name}${optionsStr}`,
         sku: v.sku,
         barcode: v.barcode,
-        price: Number(v.price ?? v.product.basePrice ?? 0),
+        price: resolveCatalogUnitPrice(v),
         stock: v.stock,
         image: imageUrl,
         categoryName: v.product.category?.name || 'Diğer',
@@ -152,7 +156,7 @@ export class PosService {
       name: `${variant.product.name}${optionsStr}`,
       sku: variant.sku,
       barcode: variant.barcode,
-      price: Number(variant.price ?? variant.product.basePrice ?? 0),
+      price: resolveCatalogUnitPrice(variant),
       stock: variant.stock,
       image: imageUrl,
       categoryName: variant.product.category?.name || 'Diğer',
@@ -162,12 +166,22 @@ export class PosService {
   /**
    * POS Satış işlemi
    */
-  async processSale(saleDto: PosSaleDto, userId: string) {
+  async processSale(saleDto: PosSaleDto, userId: string, userRole?: string) {
+    if (!saleDto.items || saleDto.items.length === 0) {
+      throw new BadRequestException('En az bir ürün kalemi gereklidir');
+    }
+
+    assertDiscountPermission(
+      userRole,
+      saleDto.items.map((item) => item.discount ?? 0),
+      saleDto.discountAmount ?? 0,
+    );
+
     const variantQuantities = this.getVariantQuantities(saleDto.items);
 
     const result = await this.prisma.$transaction(async (tx) => {
-      // Stok kontrolü ve toplam hesaplama
-      let subtotal = 0;
+      // Stok kontrolü ve sunucu taraflı toplam hesaplama
+      let subtotalCents = 0;
       const orderItems: Prisma.OrderItemUncheckedCreateWithoutOrderInput[] = [];
 
       for (const item of saleDto.items) {
@@ -187,21 +201,26 @@ export class PosService {
           );
         }
 
-        const itemTotal = item.price * item.quantity - (item.discount || 0);
-        subtotal += itemTotal;
+        const catalogUnitPrice = resolveCatalogUnitPrice(variant);
+        const line = calculateValidatedOrderLine(
+          catalogUnitPrice,
+          item.quantity,
+          item.discount ?? 0,
+        );
+        subtotalCents += line.totalCents;
 
         orderItems.push({
           variantId: item.variantId,
           quantity: item.quantity,
-          unitPrice: item.price,
-          discount: item.discount || 0,
-          total: itemTotal,
+          unitPrice: line.unitPrice,
+          discount: line.discount,
+          total: line.total,
         });
       }
 
-      // İndirim ve toplam
-      const discountAmount = saleDto.discountAmount || 0;
-      const totalAmount = Number((subtotal - discountAmount).toFixed(2));
+      // İndirim ve toplam doğrulaması
+      const { subtotal, discountAmount, totalAmount } =
+        calculateValidatedOrderTotal(subtotalCents, saleDto.discountAmount ?? 0);
 
       // Ödeme kontrolü ve para üstü mahsuplaşması
       const { settled, change, tendered } = settlePayments(
@@ -300,13 +319,61 @@ export class PosService {
   /**
    * Satışı beklet
    */
-  async holdSale(holdDto: HoldSaleDto, userId: string) {
+  async holdSale(holdDto: HoldSaleDto, userId: string, userRole?: string) {
+    if (!holdDto.items || holdDto.items.length === 0) {
+      throw new BadRequestException('En az bir ürün kalemi gereklidir');
+    }
+
+    assertDiscountPermission(
+      userRole,
+      holdDto.items.map((item) => item.discount ?? 0),
+      0,
+    );
+
+    let subtotalCents = 0;
+    const sanitizedItems: Array<{
+      variantId: string;
+      quantity: number;
+      unitPrice: number;
+      discount: number;
+      total: number;
+    }> = [];
+
+    for (const item of holdDto.items) {
+      const variant = await this.prisma.variant.findFirst({
+        where: { id: item.variantId, product: NOT_DELETED },
+        include: { product: true },
+      });
+
+      if (!variant) {
+        throw new BadRequestException(`Ürün bulunamadı: ${item.variantId}`);
+      }
+
+      const catalogUnitPrice = resolveCatalogUnitPrice(variant);
+      const line = calculateValidatedOrderLine(
+        catalogUnitPrice,
+        item.quantity,
+        item.discount ?? 0,
+      );
+      subtotalCents += line.totalCents;
+
+      sanitizedItems.push({
+        variantId: item.variantId,
+        quantity: item.quantity,
+        unitPrice: line.unitPrice,
+        discount: line.discount,
+        total: line.total,
+      });
+    }
+
+    calculateValidatedOrderTotal(subtotalCents, 0);
+
     const hold = await this.prisma.heldSale.create({
       data: {
         userId,
         customerId: holdDto.customerId,
         notes: holdDto.notes,
-        items: holdDto.items as any, // JSON olarak sakla
+        items: sanitizedItems as unknown as Prisma.InputJsonValue,
       },
     });
 

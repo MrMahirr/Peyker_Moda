@@ -8,6 +8,7 @@ import {
   IsUUID,
   IsEnum,
   IsArray,
+  ArrayMinSize,
   ValidateNested,
   IsBoolean,
 } from 'class-validator';
@@ -30,11 +31,6 @@ export class OrderItemDto {
   @Min(1)
   quantity: number;
 
-  @ApiProperty({ example: 199.99, description: 'Birim fiyat' })
-  @IsNumber()
-  @Min(0)
-  unitPrice: number;
-
   @ApiPropertyOptional({ example: 10, description: 'İndirim tutarı' })
   @IsNumber()
   @Min(0)
@@ -53,6 +49,7 @@ export class CreateOrderDto {
 
   @ApiProperty({ type: [OrderItemDto], description: 'Sipariş kalemleri' })
   @IsArray()
+  @ArrayMinSize(1, { message: 'En az bir sipariş kalemi gereklidir' })
   @ValidateNested({ each: true })
   @Type(() => OrderItemDto)
   items: OrderItemDto[];
@@ -166,7 +163,7 @@ export class AddPaymentDto {
 
   @ApiProperty({ example: 500, description: 'Ödeme tutarı' })
   @IsNumber()
-  @Min(0)
+  @Min(0.01, { message: 'Ödeme tutarı 0 TL’den büyük olmalıdır' })
   amount: number;
 
   @ApiPropertyOptional({ example: 'Nakit ödendi', description: 'Ödeme notu' })

@@ -17,6 +17,9 @@ function isValidTimeZone(tz: string): boolean {
   }
 }
 
+const emptyStringToUndefined = (val: unknown) =>
+  typeof val === 'string' && val.trim() === '' ? undefined : val;
+
 export const envSchema = z.object({
   NODE_ENV: z
     .enum(['development', 'production', 'test'])
@@ -64,6 +67,16 @@ export const envSchema = z.object({
 
   // CORS
   CORS_ORIGIN: z.string().default('http://localhost:5173'),
+
+  // Public URLs (payment callbacks & storefront redirects)
+  API_PUBLIC_URL: z.preprocess(
+    emptyStringToUndefined,
+    z.string().url().optional(),
+  ),
+  STOREFRONT_URL: z.preprocess(
+    emptyStringToUndefined,
+    z.string().url().optional(),
+  ),
 
   // Business / Localization
   BUSINESS_TIMEZONE: z

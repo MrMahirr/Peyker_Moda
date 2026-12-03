@@ -12,6 +12,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useCart } from "@/lib/CartContext";
+import { useCartCalculation } from "@/lib/cart/useCartCalculation";
 import { storeApi } from "@/lib/api";
 import { formatPrice } from "@/lib/utils";
 import { toast } from "sonner";
@@ -31,6 +32,13 @@ export default function CheckoutPage() {
     const [saveNewAddress, setSaveNewAddress] = useState(false);
     const [newAddressTitle, setNewAddressTitle] = useState('Ev');
     const [isPageLoading, setIsPageLoading] = useState(true);
+    const [cardPaymentEnabled, setCardPaymentEnabled] = useState(false);
+    const [pendingCardOrder, setPendingCardOrder] = useState<{
+        id: string;
+        orderNumber: string;
+    } | null>(null);
+    const [retryingPayment, setRetryingPayment] = useState(false);
+    const { cartSummary, isCalculatingCart, getLinePricing } = useCartCalculation();
 
     const [form, setForm] = useState({
         firstName: '',
@@ -45,22 +53,10 @@ export default function CheckoutPage() {
         notes: ''
     });
 
-    const [cardInfo, setCardInfo] = useState({
-        cardHolderName: '',
-        cardNumber: '',
-        expireMonth: '',
-        expireYear: '',
-        cvc: ''
-    });
-
-    const discountAmount = coupon?.valid
-        ? coupon.discountType === 'percentage'
-            ? Math.round(subtotal * (coupon.discount / 100))
-            : coupon.discount
-        : 0;
-
-    const shipping = subtotal > 1500 ? 0 : 50;
-    const total = subtotal - discountAmount + shipping;
+    const displaySubtotal = cartSummary ? cartSummary.subtotal : subtotal;
+    const displayDiscount = cartSummary ? cartSummary.discount : 0;
+    const displayShipping = cartSummary ? cartSummary.shippingCost : null;
+    const displayTotal = cartSummary ? cartSummary.total : null;
 
     useEffect(() => {
         const checkAuthAndLoadData = async () => {
@@ -85,8 +81,12 @@ export default function CheckoutPage() {
                     }));
                 }
 
-                // Load Addresses
-                const addresses = await storeApi.getAddresses();
+                // Load Addresses & Payment Config
+                const [addresses, paymentConfig] = await Promise.all([
+                    storeApi.getAddresses(),
+                    storeApi.getPaymentConfig(),
+                ]);
+                setCardPaymentEnabled(paymentConfig.cardPaymentEnabled);
                 setSavedAddresses(addresses);
                 if (addresses.length > 0) {
                     setSelectedAddressId(addresses[0].id);
@@ -140,14 +140,28 @@ export default function CheckoutPage() {
         }
     };
 
-    const handleCardChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-        let value = e.target.value;
-        if (e.target.name === 'cardNumber') {
-            value = value.replace(/\D/g, '').replace(/(.{4})/g, '$1 ').trim();
-        } else if (e.target.name === 'expireMonth' || e.target.name === 'expireYear' || e.target.name === 'cvc') {
-            value = value.replace(/\D/g, '');
+    const handleRetryCardPayment = async () => {
+        if (!pendingCardOrder) return;
+        setRetryingPayment(true);
+        setError(null);
+        try {
+            const paymentInit = await storeApi.initializePayment({
+                orderId: pendingCardOrder.id,
+            });
+            if (!paymentInit.paymentPageUrl) {
+                throw new Error('Ödeme sayfası adresi alınamadı.');
+            }
+            window.location.assign(paymentInit.paymentPageUrl);
+        } catch (err: unknown) {
+            const message =
+                err instanceof Error && err.message
+                    ? err.message
+                    : 'Ödeme sayfası başlatılamadı. Lütfen daha sonra tekrar deneyiniz.';
+            setError(message);
+            toast.error(message);
+        } finally {
+            setRetryingPayment(false);
         }
-        setCardInfo({ ...cardInfo, [e.target.name]: value });
     };
 
     const handleSubmit = async (e: React.FormEvent) => {
@@ -193,6 +207,12 @@ export default function CheckoutPage() {
                 });
             }
 
+            if (form.paymentMethod === 'CREDIT_CARD' && !cardPaymentEnabled) {
+                setError('Online kredi kartı ödemesi şu anda aktif değildir. Lütfen başka bir ödeme yöntemi seçiniz.');
+                toast.error('Online kredi kartı ödemesi şu anda aktif değildir.');
+                return;
+            }
+
             // 2. Create Order (Pending Payment)
             const orderResult = await storeApi.createOrder({
                 items: items.map(item => ({
@@ -213,18 +233,39 @@ export default function CheckoutPage() {
                 couponCode: coupon?.valid ? coupon.code : undefined
             });
 
-            if (form.paymentMethod === 'CASH') {
-                // If cash, finish immediately
-                setOrderNumber(orderResult.orderNumber);
-                clearCart();
-                toast.success('Siparişiniz başarıyla oluşturuldu!');
-                setStep('success');
-            } else {
-                setOrderNumber(orderResult.orderNumber);
-                clearCart();
-                toast.success('Siparişiniz başarıyla oluşturuldu!');
-                setStep('success');
+            if (form.paymentMethod === 'CREDIT_CARD') {
+                try {
+                    const paymentInit = await storeApi.initializePayment({
+                        orderId: orderResult.id,
+                    });
+                    if (!paymentInit.paymentPageUrl) {
+                        throw new Error('Ödeme sayfası adresi alınamadı.');
+                    }
+                    clearCart();
+                    window.location.assign(paymentInit.paymentPageUrl);
+                    return;
+                } catch (paymentError: unknown) {
+                    const paymentErrorMessage =
+                        paymentError instanceof Error && paymentError.message
+                            ? paymentError.message
+                            : 'Kart ödemesi başlatılamadı.';
+                    setPendingCardOrder({
+                        id: orderResult.id,
+                        orderNumber: orderResult.orderNumber,
+                    });
+                    setError(
+                        `Siparişiniz oluşturuldu ancak kart ödemesi başlatılamadı: ${paymentErrorMessage}`,
+                    );
+                    clearCart();
+                    toast.error('Siparişiniz oluşturuldu ancak ödeme başlatılamadı.');
+                    return;
+                }
             }
+
+            setOrderNumber(orderResult.orderNumber);
+            clearCart();
+            toast.success('Siparişiniz başarıyla oluşturuldu!');
+            setStep('success');
 
         } catch (error: unknown) {
             setError(error instanceof Error ? error.message : "Sipariş oluşturulurken bir hata oluştu. Lütfen tekrar deneyiniz.");
@@ -239,6 +280,73 @@ export default function CheckoutPage() {
             <div className="min-h-screen bg-stone-50 font-sans text-stone-900 flex flex-col items-center justify-center">
                 <Loader2 className="w-10 h-10 text-amber-600 animate-spin mb-4" />
                 <p className="text-stone-500">Bilgileriniz yükleniyor...</p>
+            </div>
+        );
+    }
+
+    if (pendingCardOrder) {
+        return (
+            <div className="min-h-screen bg-stone-50 font-sans text-stone-900">
+                <Header />
+                <main className="container mx-auto px-4 py-32">
+                    <motion.div
+                        initial={{ opacity: 0, scale: 0.95 }}
+                        animate={{ opacity: 1, scale: 1 }}
+                        className="max-w-lg mx-auto bg-white rounded-2xl shadow-lg p-8 text-center"
+                    >
+                        <div className="w-20 h-20 bg-amber-100 rounded-full flex items-center justify-center mx-auto mb-6">
+                            <ShieldCheck className="w-10 h-10 text-amber-600" />
+                        </div>
+                        <h1 className="text-2xl font-serif font-bold mb-2">
+                            Siparişiniz Oluşturuldu, Ödeme Başlatılamadı
+                        </h1>
+                        <p className="text-stone-600 mb-4">
+                            {error ||
+                                'Kart ödemesi başlatılırken bir hata oluştu. Siparişiniz kaydedildi ve beklemede tutulmaktadır.'}
+                        </p>
+                        {pendingCardOrder.orderNumber && (
+                            <div className="bg-stone-100 rounded-lg p-4 mb-6">
+                                <p className="text-sm text-stone-600">Sipariş Numaranız</p>
+                                <p className="text-2xl font-mono font-bold text-amber-600">
+                                    {pendingCardOrder.orderNumber}
+                                </p>
+                            </div>
+                        )}
+                        <p className="text-sm text-stone-500 mb-8">
+                            Ödemeyi yeniden başlatabilir veya sipariş takip sayfasından siparişinizin durumunu kontrol edebilirsiniz.
+                        </p>
+                        <div className="flex flex-col gap-3">
+                            <Button
+                                type="button"
+                                disabled={retryingPayment}
+                                onClick={handleRetryCardPayment}
+                                className="w-full bg-stone-900 hover:bg-amber-600 text-white"
+                            >
+                                {retryingPayment ? (
+                                    <>
+                                        <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                                        Yönlendiriliyor...
+                                    </>
+                                ) : (
+                                    'Kart Ödemesini Tekrar Başlat'
+                                )}
+                            </Button>
+                            <div className="flex flex-col sm:flex-row gap-3">
+                                <Link href="/siparis-takip" className="flex-1">
+                                    <Button variant="outline" className="w-full">
+                                        Siparişi Takip Et
+                                    </Button>
+                                </Link>
+                                <Link href="/" className="flex-1">
+                                    <Button variant="outline" className="w-full">
+                                        Ana Sayfa
+                                    </Button>
+                                </Link>
+                            </div>
+                        </div>
+                    </motion.div>
+                </main>
+                <Footer />
             </div>
         );
     }
@@ -446,9 +554,18 @@ export default function CheckoutPage() {
                                 <CreditCard className="w-5 h-5 text-amber-600" />
                                 Ödeme Yöntemi
                             </h2>
-                            <div className="grid grid-cols-1 gap-4 mb-6">
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-6">
                                 {[
                                     { value: 'CASH', label: 'Kapıda Ödeme', icon: Truck },
+                                    ...(cardPaymentEnabled
+                                        ? [
+                                              {
+                                                  value: 'CREDIT_CARD',
+                                                  label: 'Kredi / Banka Kartı',
+                                                  icon: CreditCard,
+                                              },
+                                          ]
+                                        : []),
                                 ].map(method => (
                                     <label
                                         key={method.value}
@@ -476,6 +593,11 @@ export default function CheckoutPage() {
                                     Ödemeyi siparişiniz teslim edildiğinde nakit veya kredi kartı ile kuryeye yapabilirsiniz.
                                 </p>
                             )}
+                            {form.paymentMethod === 'CREDIT_CARD' && (
+                                <p className="text-sm text-stone-500 bg-stone-50 p-4 rounded-lg">
+                                    Siparişi tamamla butonuna tıkladığınızda güvenli İyzico ödeme sayfasına yönlendirileceksiniz.
+                                </p>
+                            )}
                         </div>
 
                         <div className="bg-white p-6 rounded-xl shadow-sm border border-stone-100">
@@ -500,8 +622,10 @@ export default function CheckoutPage() {
                                     <Loader2 className="w-5 h-5 mr-2 animate-spin" />
                                     İşleniyor...
                                 </>
+                            ) : displayTotal !== null ? (
+                                `Siparişi Tamamla - ${formatPrice(displayTotal)}`
                             ) : (
-                                `Siparişi Tamamla - ${formatPrice(total)}`
+                                'Siparişi Tamamla'
                             )}
                         </Button>
                     </form>
@@ -512,7 +636,9 @@ export default function CheckoutPage() {
                             <h2 className="text-lg font-semibold mb-4">Sipariş Özeti</h2>
 
                             <div className="space-y-4 max-h-64 overflow-y-auto mb-4">
-                                {items.map(item => (
+                                {items.map(item => {
+                                    const { unitPrice, lineTotal } = getLinePricing(item);
+                                    return (
                                     <div key={item.id} className="flex gap-3">
                                         <div className="relative w-16 h-16 bg-stone-100 rounded-md overflow-hidden flex-shrink-0">
                                             <Image src={item.image} alt={item.name} fill className="object-cover" />
@@ -522,36 +648,46 @@ export default function CheckoutPage() {
                                         </div>
                                         <div className="flex-1 min-w-0">
                                             <p className="font-medium text-sm truncate">{item.name}</p>
-                                            <p className="text-stone-500 text-sm">{formatPrice(item.price)}</p>
+                                            <div className="flex items-center justify-between gap-2 text-sm">
+                                                <span className="text-stone-500">{formatPrice(unitPrice)} x {item.quantity}</span>
+                                                <span className="font-medium text-stone-800">{formatPrice(lineTotal)}</span>
+                                            </div>
                                         </div>
                                     </div>
-                                ))}
+                                    );
+                                })}
                             </div>
 
                             <div className="border-t border-stone-100 pt-4 space-y-2">
                                 <div className="flex justify-between text-stone-600">
                                     <span>Ara Toplam</span>
-                                    <span>{formatPrice(subtotal)}</span>
+                                    <span>{formatPrice(displaySubtotal)}</span>
                                 </div>
-                                {coupon?.valid && (
+                                {displayDiscount > 0 && (
                                     <div className="flex justify-between text-green-600">
                                         <span className="flex items-center gap-1">
-                                            İndirim ({coupon.code})
+                                            İndirim ({coupon?.code || cartSummary?.coupon?.code})
                                         </span>
-                                        <span>-{formatPrice(discountAmount)}</span>
+                                        <span>-{formatPrice(displayDiscount)}</span>
                                     </div>
                                 )}
                                 <div className="flex justify-between text-stone-600">
                                     <span>Kargo</span>
-                                    {shipping === 0 ? (
+                                    {isCalculatingCart || displayShipping === null ? (
+                                        <span className="text-stone-400 text-sm">Hesaplanıyor...</span>
+                                    ) : displayShipping === 0 ? (
                                         <span className="text-green-600 font-medium">Bedava</span>
                                     ) : (
-                                        <span>{formatPrice(shipping)}</span>
+                                        <span>{formatPrice(displayShipping)}</span>
                                     )}
                                 </div>
                                 <div className="pt-2 border-t border-stone-100 flex justify-between">
                                     <span className="font-bold">Toplam</span>
-                                    <span className="font-bold text-xl text-amber-600">{formatPrice(total)}</span>
+                                    <span className="font-bold text-xl text-amber-600">
+                                        {isCalculatingCart || displayTotal === null
+                                            ? 'Hesaplanıyor...'
+                                            : formatPrice(displayTotal)}
+                                    </span>
                                 </div>
                             </div>
                         </div>

@@ -8,6 +8,7 @@ import { Select } from '@/components/ui/Select';
 import { Button } from '@/components/ui/Button';
 import { Textarea } from '@/components/ui/Textarea';
 import { transactionsService } from '../services/transactions.service';
+import { formatLocalDate } from '@/utils/date';
 import {
     EXPENSE_CATEGORY_OPTIONS,
     INCOME_CATEGORY_OPTIONS,
@@ -62,7 +63,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
         resolver: zodResolver(transactionSchema),
         defaultValues: {
             type: 'INCOME',
-            transactionDate: new Date().toISOString().split('T')[0],
+            transactionDate: formatLocalDate(),
             paymentMethod: 'CASH',
         },
     });

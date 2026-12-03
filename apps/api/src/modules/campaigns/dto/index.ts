@@ -4,15 +4,40 @@ import {
   IsNumber,
   IsInt,
   Min,
-  Max,
   IsEnum,
   IsDateString,
   IsBoolean,
   IsArray,
   IsUUID,
+  Validate,
+  ValidationArguments,
+  ValidatorConstraint,
+  ValidatorConstraintInterface,
 } from 'class-validator';
-import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional, PartialType } from '@nestjs/swagger';
 import { DiscountType } from '@prisma/client';
+
+@ValidatorConstraint({ name: 'isEndDateAfterOrEqualStartDate', async: false })
+class IsEndDateAfterOrEqualStartDateConstraint
+  implements ValidatorConstraintInterface
+{
+  validate(endDate: unknown, args: ValidationArguments): boolean {
+    const { startDate } = args.object as { startDate?: unknown };
+    if (typeof startDate !== 'string' || typeof endDate !== 'string') {
+      return true;
+    }
+    const start = new Date(startDate);
+    const end = new Date(endDate);
+    if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) {
+      return true;
+    }
+    return end.getTime() >= start.getTime();
+  }
+
+  defaultMessage(): string {
+    return 'Bitiş tarihi başlangıç tarihinden önce olamaz';
+  }
+}
 
 // ========== CAMPAIGNS ==========
 
@@ -68,6 +93,7 @@ export class CreateCampaignDto {
 
   @ApiProperty({ example: '2026-08-31', description: 'Bitiş tarihi' })
   @IsDateString()
+  @Validate(IsEndDateAfterOrEqualStartDateConstraint)
   endDate: string;
 
   @ApiPropertyOptional({
@@ -94,60 +120,7 @@ export class CreateCampaignDto {
   isActive?: boolean;
 }
 
-export class UpdateCampaignDto {
-  @ApiPropertyOptional({ example: 'Yaz İndirimi' })
-  @IsString()
-  @IsOptional()
-  name?: string;
-
-  @ApiPropertyOptional({ example: 'Açıklama' })
-  @IsString()
-  @IsOptional()
-  description?: string;
-
-  @ApiPropertyOptional({ example: 'YAZ20' })
-  @IsString()
-  @IsOptional()
-  code?: string;
-
-  @ApiPropertyOptional({ enum: DiscountType })
-  @IsEnum(DiscountType)
-  @IsOptional()
-  discountType?: DiscountType;
-
-  @ApiPropertyOptional({ example: 20 })
-  @IsNumber()
-  @Min(0)
-  @IsOptional()
-  discountValue?: number;
-
-  @ApiPropertyOptional({ example: 100 })
-  @IsNumber()
-  @Min(0)
-  @IsOptional()
-  minPurchase?: number;
-
-  @ApiPropertyOptional({ example: 500 })
-  @IsNumber()
-  @Min(0)
-  @IsOptional()
-  maxDiscount?: number;
-
-  @ApiPropertyOptional({ example: '2026-06-01' })
-  @IsDateString()
-  @IsOptional()
-  startDate?: string;
-
-  @ApiPropertyOptional({ example: '2026-08-31' })
-  @IsDateString()
-  @IsOptional()
-  endDate?: string;
-
-  @ApiPropertyOptional({ example: true })
-  @IsBoolean()
-  @IsOptional()
-  isActive?: boolean;
-}
+export class UpdateCampaignDto extends PartialType(CreateCampaignDto) {}
 
 // ========== COUPONS ==========
 

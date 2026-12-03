@@ -1,4 +1,5 @@
 import { Injectable, NotFoundException, Logger } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
   CreateTransactionDto,
@@ -6,25 +7,28 @@ import {
   TransactionQueryDto,
   ReportQueryDto,
 } from './dto';
-import { getPaginationParams, createPaginatedResult } from '../../common/utils';
+import {
+  getPaginationParams,
+  createPaginatedResult,
+  toBusinessDayRange,
+  DEFAULT_BUSINESS_TIMEZONE,
+} from '../../common/utils';
 import { TransactionType, OrderStatus, PaymentStatus } from '@prisma/client';
 
 @Injectable()
 export class TransactionsService {
   private readonly logger = new Logger(TransactionsService.name);
 
-  constructor(private prisma: PrismaService) {}
+  constructor(
+    private prisma: PrismaService,
+    private configService: ConfigService,
+  ) {}
 
-  /**
-   * Bir tarih string'ini (plain "YYYY-MM-DD" ya da tam ISO datetime) o günün
-   * sonuna (23:59:59.999 UTC) ayarlanmış bir Date'e çevirir. String concat
-   * yerine Date manipülasyonu kullanır, çünkü tam ISO string üzerine
-   * 'T23:59:59.999Z' eklemek geçersiz bir tarih üretir.
-   */
-  private endOfDay(dateStr: string): Date {
-    const date = new Date(dateStr);
-    date.setUTCHours(23, 59, 59, 999);
-    return date;
+  private get businessTimezone(): string {
+    return this.configService.get<string>(
+      'app.businessTimezone',
+      DEFAULT_BUSINESS_TIMEZONE,
+    );
   }
 
   /**
@@ -44,13 +48,11 @@ export class TransactionsService {
     }
 
     if (query.startDate || query.endDate) {
-      where.transactionDate = {};
-      if (query.startDate) {
-        where.transactionDate.gte = new Date(query.startDate);
-      }
-      if (query.endDate) {
-        where.transactionDate.lte = this.endOfDay(query.endDate);
-      }
+      where.transactionDate = toBusinessDayRange(
+        query.startDate,
+        query.endDate,
+        this.businessTimezone,
+      );
     }
 
     const [transactions, total] = await Promise.all([
@@ -152,10 +154,11 @@ export class TransactionsService {
    * Özet rapor
    */
   async getSummary(query: ReportQueryDto) {
-    const dateFilter = {
-      gte: new Date(query.startDate),
-      lte: this.endOfDay(query.endDate),
-    };
+    const dateFilter = toBusinessDayRange(
+      query.startDate,
+      query.endDate,
+      this.businessTimezone,
+    );
 
     // Gelir/Gider toplamları
     const [income, expense, salesFromOrders] = await Promise.all([
@@ -277,10 +280,11 @@ export class TransactionsService {
    * Satış raporu
    */
   async getSalesReport(query: ReportQueryDto) {
-    const dateFilter = {
-      gte: new Date(query.startDate),
-      lte: this.endOfDay(query.endDate),
-    };
+    const dateFilter = toBusinessDayRange(
+      query.startDate,
+      query.endDate,
+      this.businessTimezone,
+    );
 
     // Siparişler
     const orders = await this.prisma.order.findMany({
@@ -341,10 +345,11 @@ export class TransactionsService {
    * Ürün raporu
    */
   async getProductsReport(query: ReportQueryDto) {
-    const dateFilter = {
-      gte: new Date(query.startDate),
-      lte: this.endOfDay(query.endDate),
-    };
+    const dateFilter = toBusinessDayRange(
+      query.startDate,
+      query.endDate,
+      this.businessTimezone,
+    );
 
     // En çok satanlar
     const topProducts = await this.prisma.orderItem.groupBy({
@@ -431,14 +436,13 @@ export class TransactionsService {
    * Z Raporu (günlük kasa kapanış)
    */
   async getZReport(date: string) {
-    const startOfDay = new Date(date);
-    const endOfDay = this.endOfDay(date);
+    const dateFilter = toBusinessDayRange(date, date, this.businessTimezone);
 
     const [orders, payments, transactions] = await Promise.all([
       // Siparişler
       this.prisma.order.findMany({
         where: {
-          createdAt: { gte: startOfDay, lte: endOfDay },
+          createdAt: dateFilter,
         },
         select: {
           id: true,
@@ -452,7 +456,7 @@ export class TransactionsService {
       this.prisma.payment.groupBy({
         by: ['method'],
         where: {
-          createdAt: { gte: startOfDay, lte: endOfDay },
+          createdAt: dateFilter,
           status: PaymentStatus.COMPLETED,
         },
         _sum: { amount: true },
@@ -461,7 +465,7 @@ export class TransactionsService {
       // Manuel işlemler
       this.prisma.transaction.findMany({
         where: {
-          transactionDate: { gte: startOfDay, lte: endOfDay },
+          transactionDate: dateFilter,
         },
         select: {
           type: true,
@@ -520,11 +524,12 @@ export class TransactionsService {
     const { startDate, endDate } = query;
     const where: any = {};
 
-    if (startDate && endDate) {
-      where.transactionDate = {
-        gte: new Date(startDate),
-        lte: this.endOfDay(endDate),
-      };
+    if (startDate || endDate) {
+      where.transactionDate = toBusinessDayRange(
+        startDate,
+        endDate,
+        this.businessTimezone,
+      );
     }
 
     // Calculate totals using aggregation

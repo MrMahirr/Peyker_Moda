@@ -8,6 +8,7 @@ import { showDeleteConfirm } from '@/utils/swal';
 import {
     AlertCircle,
     Loader2,
+    Pencil,
     Plus,
     RefreshCw,
     ToggleLeft,
@@ -29,6 +30,7 @@ export const CampaignList = () => {
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
     const [isModalOpen, setIsModalOpen] = useState(false);
+    const [editingCampaign, setEditingCampaign] = useState<Campaign | null>(null);
 
     const fetchCampaigns = useCallback(async () => {
         try {
@@ -72,6 +74,21 @@ export const CampaignList = () => {
             cancelled = true;
         };
     }, []);
+
+    const handleOpenCreate = () => {
+        setEditingCampaign(null);
+        setIsModalOpen(true);
+    };
+
+    const handleOpenEdit = (campaign: Campaign) => {
+        setEditingCampaign(campaign);
+        setIsModalOpen(true);
+    };
+
+    const handleCloseModal = () => {
+        setIsModalOpen(false);
+        setEditingCampaign(null);
+    };
 
     const handleRetry = () => {
         setLoading(true);
@@ -189,6 +206,16 @@ export const CampaignList = () => {
                     <Button
                         variant="ghost"
                         size="icon"
+                        className="h-11 w-11 text-zinc-500 hover:text-indigo-600 hover:bg-indigo-50"
+                        onClick={() => handleOpenEdit(row.original)}
+                        aria-label={`${row.original.name} kampanyasını düzenle`}
+                        title="Düzenle"
+                    >
+                        <Pencil className="h-4 w-4" />
+                    </Button>
+                    <Button
+                        variant="ghost"
+                        size="icon"
                         className={`h-11 w-11 ${
                             row.original.isActive
                                 ? 'text-emerald-600 hover:bg-emerald-50 hover:text-emerald-700'
@@ -262,7 +289,7 @@ export const CampaignList = () => {
                 subtitle="İndirimleri, fırsatları ve kupon kodlarını yönetin."
                 actions={
                     <Button
-                        onClick={() => setIsModalOpen(true)}
+                        onClick={handleOpenCreate}
                         variant="primary"
                         icon={<Plus className="w-4 h-4" />}
                     >
@@ -279,6 +306,7 @@ export const CampaignList = () => {
                     renderMobileCard={(campaign) => (
                         <CampaignMobileCard
                             campaign={campaign}
+                            onEdit={handleOpenEdit}
                             onToggleStatus={(item) => void handleToggleStatus(item)}
                             onDelete={(id) => void handleDelete(id)}
                         />
@@ -288,7 +316,8 @@ export const CampaignList = () => {
 
             <CampaignModal
                 isOpen={isModalOpen}
-                onClose={() => setIsModalOpen(false)}
+                campaign={editingCampaign}
+                onClose={handleCloseModal}
                 onSuccess={() => void fetchCampaigns()}
             />
         </div>

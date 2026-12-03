@@ -1,6 +1,9 @@
 import { useState, useEffect, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import { Button } from '@/components/ui/Button';
 import { Select } from '@/components/ui/Select';
+import { TabStrip, type TabStripItem } from '@/components/ui/TabStrip';
+import { usePersistentState } from '@/hooks/usePersistentState';
 import {
     Printer,
     Calendar,
@@ -16,8 +19,19 @@ import { toast } from 'sonner';
 import { swal } from '@/utils/swal';
 import { formatCurrency } from '@/utils/formatters';
 import { ZReportCashFlow } from './ZReportCashFlow';
+import { ZReportPrintable, type ZReportPrintFormat } from './ZReportPrintable';
 
 type ReportPeriod = 'daily' | 'weekly' | 'monthly';
+
+const Z_REPORT_PRINT_FORMAT_STORAGE_KEY = 'z-report:print-format';
+
+const isZReportPrintFormat = (value: string): value is ZReportPrintFormat =>
+    value === 'receipt' || value === 'a4';
+
+const PRINT_FORMAT_TABS: readonly TabStripItem<ZReportPrintFormat>[] = [
+    { id: 'receipt', label: 'Fiş (58 mm)' },
+    { id: 'a4', label: 'A4' },
+];
 
 const PERIOD_OPTIONS: { value: ReportPeriod; label: string }[] = [
     { value: 'daily', label: 'Günlük (Z-Raporu)' },
@@ -27,6 +41,11 @@ const PERIOD_OPTIONS: { value: ReportPeriod; label: string }[] = [
 
 export const ZReport = () => {
     const [period, setPeriod] = useState<ReportPeriod>('daily');
+    const [printFormat, setPrintFormat] = usePersistentState<ZReportPrintFormat>(
+        Z_REPORT_PRINT_FORMAT_STORAGE_KEY,
+        'receipt',
+        { isValid: isZReportPrintFormat },
+    );
     const [reportData, setReportData] = useState<ZReportData | null>(null);
     const [loading, setLoading] = useState(true);
     const [hasError, setHasError] = useState(false);
@@ -132,6 +151,10 @@ export const ZReport = () => {
         }
     };
 
+    const handlePrint = () => {
+        window.print();
+    };
+
     const reportTitle =
         period === 'daily'
             ? 'Gün Sonu Z-Raporu'
@@ -140,8 +163,9 @@ export const ZReport = () => {
               : 'Aylık Satış Raporu';
 
     return (
+        <>
         <div className="p-4 sm:p-6 space-y-6 pb-8">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-zinc-200/80 pb-5">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-zinc-200/80 pb-5">
                 <div className="min-w-0">
                     <h2 className="text-lg sm:text-xl font-black tracking-tight text-zinc-900 flex items-center gap-2.5">
                         <span className="w-8 h-8 bg-zinc-900 rounded-lg inline-flex items-center justify-center text-white shrink-0 shadow-sm">
@@ -158,7 +182,7 @@ export const ZReport = () => {
                     </div>
                 </div>
 
-                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 w-full sm:w-auto">
+                <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2.5 w-full lg:w-auto">
                     <div className="w-full sm:w-48">
                         <Select
                             aria-label="Rapor dönemi"
@@ -167,10 +191,18 @@ export const ZReport = () => {
                             options={PERIOD_OPTIONS}
                         />
                     </div>
+                    <TabStrip
+                        tabs={PRINT_FORMAT_TABS}
+                        value={printFormat}
+                        onChange={setPrintFormat}
+                        ariaLabel="Yazdırma formatı"
+                        className="shrink-0"
+                    />
                     <Button
                         type="button"
                         variant="secondary"
                         className="w-full sm:w-auto shrink-0"
+                        onClick={handlePrint}
                         icon={<Printer className="w-4 h-4" />}
                     >
                         Yazdır
@@ -284,5 +316,14 @@ export const ZReport = () => {
                 )}
             </div>
         </div>
+        {createPortal(
+            <ZReportPrintable
+                title={reportTitle}
+                reportData={reportData}
+                format={printFormat}
+            />,
+            document.getElementById('print-root') ?? document.body,
+        )}
+        </>
     );
 };

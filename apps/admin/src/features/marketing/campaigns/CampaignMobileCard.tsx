@@ -1,6 +1,6 @@
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
-import { Calendar, ToggleLeft, ToggleRight, Trash, Users } from 'lucide-react';
+import { Calendar, Pencil, ToggleLeft, ToggleRight, Trash, Users } from 'lucide-react';
 import type { Campaign } from '../services/campaigns.service';
 import {
     formatCampaignDate,
@@ -10,12 +10,14 @@ import {
 
 interface CampaignMobileCardProps {
     campaign: Campaign;
+    onEdit: (campaign: Campaign) => void;
     onToggleStatus: (campaign: Campaign) => void;
     onDelete: (id: string) => void;
 }
 
 export const CampaignMobileCard = ({
     campaign,
+    onEdit,
     onToggleStatus,
     onDelete,
 }: CampaignMobileCardProps) => {
@@ -64,7 +66,17 @@ export const CampaignMobileCard = ({
                 </span>
             </div>
 
-            <div className="flex items-center justify-end gap-2 pt-2 border-t border-zinc-100">
+            <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-zinc-100">
+                <Button
+                    variant="secondary"
+                    size="sm"
+                    className="min-h-11 px-3 text-xs"
+                    onClick={() => onEdit(campaign)}
+                    aria-label={`${campaign.name} kampanyasını düzenle`}
+                >
+                    <Pencil className="h-3.5 w-3.5 text-zinc-600" />
+                    Düzenle
+                </Button>
                 <Button
                     variant="secondary"
                     size="sm"

@@ -10,6 +10,7 @@ import {
 } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { CarrierCode, ShipmentStatus } from '@prisma/client';
+import { ToBoolean } from '../../../common/decorators';
 
 export class CarrierQueryDto {
   @ApiPropertyOptional({ enum: CarrierCode })
@@ -18,6 +19,7 @@ export class CarrierQueryDto {
   code?: CarrierCode;
 
   @ApiPropertyOptional({ example: true })
+  @ToBoolean()
   @IsBoolean()
   @IsOptional()
   isActive?: boolean;
@@ -148,6 +150,7 @@ export class ShippingRateQueryDto {
   carrierId?: string;
 
   @ApiPropertyOptional({ example: true })
+  @ToBoolean()
   @IsBoolean()
   @IsOptional()
   isActive?: boolean;
@@ -176,6 +179,41 @@ export class CreateShippingRateDto {
   @IsNumber()
   @Min(0)
   price: number;
+
+  @ApiPropertyOptional({ example: true })
+  @IsBoolean()
+  @IsOptional()
+  isActive?: boolean;
+}
+
+export class UpdateShippingRateDto {
+  @ApiPropertyOptional({ example: 'carrier-id' })
+  @IsUUID()
+  @IsOptional()
+  carrierId?: string;
+
+  @ApiPropertyOptional({ example: 0 })
+  @IsNumber()
+  @Min(0)
+  @IsOptional()
+  minWeight?: number;
+
+  @ApiPropertyOptional({ example: 5 })
+  @IsNumber()
+  @Min(0)
+  @IsOptional()
+  maxWeight?: number;
+
+  @ApiPropertyOptional({ example: 'ISTANBUL_ICI' })
+  @IsString()
+  @IsOptional()
+  zone?: string;
+
+  @ApiPropertyOptional({ example: 89.9 })
+  @IsNumber()
+  @Min(0)
+  @IsOptional()
+  price?: number;
 
   @ApiPropertyOptional({ example: true })
   @IsBoolean()

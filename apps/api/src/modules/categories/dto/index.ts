@@ -1,5 +1,6 @@
 import { IsString, IsOptional, IsBoolean, IsInt, Min } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { ToBoolean } from '../../../common/decorators';
 
 export class CreateCategoryDto {
   @ApiProperty({ example: 'Kadın Giyim', description: 'Kategori adı' })
@@ -75,6 +76,7 @@ export class CategoryQueryDto {
     example: true,
     description: 'Sadece aktif kategoriler',
   })
+  @ToBoolean()
   @IsBoolean()
   @IsOptional()
   isActive?: boolean;
@@ -83,6 +85,7 @@ export class CategoryQueryDto {
     example: true,
     description: 'Alt kategorileri dahil et',
   })
+  @ToBoolean()
   @IsBoolean()
   @IsOptional()
   includeChildren?: boolean;

@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { AreaChart, Area, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from 'recharts';
 import { dashboardService } from '../services/dashboard.service';
 import { toast } from 'sonner';
@@ -61,10 +61,33 @@ export const SalesChart = ({ dateRange }: { dateRange?: { startDate: string; end
     const [error, setError] = useState(false);
     const [showGelir, setShowGelir] = useState(true);
     const [showGider, setShowGider] = useState(true);
+    const chartContainerRef = useRef<HTMLDivElement>(null);
+    const [chartSize, setChartSize] = useState<{ width: number; height: number }>({ width: 0, height: 0 });
     const isMobile = useMediaQuery('(max-width: 639px)');
 
     const rangeKey = `${dateRange?.startDate ?? ''}|${dateRange?.endDate ?? ''}`;
     const loading = loadedKey !== rangeKey;
+
+    useEffect(() => {
+        const element = chartContainerRef.current;
+        if (!element) return;
+
+        const measure = () => {
+            const rect = element.getBoundingClientRect();
+            const width = Math.floor(rect.width);
+            const height = Math.floor(rect.height);
+            setChartSize((prev) =>
+                prev.width === width && prev.height === height ? prev : { width, height },
+            );
+        };
+
+        measure();
+
+        if (typeof ResizeObserver === 'undefined') return;
+        const observer = new ResizeObserver(measure);
+        observer.observe(element);
+        return () => observer.disconnect();
+    }, []);
 
     useEffect(() => {
         let isMounted = true;
@@ -143,26 +166,37 @@ export const SalesChart = ({ dateRange }: { dateRange?: { startDate: string; end
                 </div>
             </div>
 
-            <div className="p-4 sm:p-5 pt-3 h-64 sm:h-72 min-h-[256px] w-full min-w-0 relative">
-                {loading ? (
-                    <div className="h-full flex flex-col items-center justify-center gap-2 text-zinc-500">
-                        <Loader2 className="w-6 h-6 animate-spin text-zinc-400" />
-                        <span className="text-xs font-medium">Grafik yükleniyor...</span>
-                    </div>
-                ) : error ? (
-                    <div className="h-full flex flex-col items-center justify-center gap-2 text-center px-4">
-                        <AlertCircle className="w-7 h-7 text-red-500" />
-                        <p className="text-sm font-medium text-zinc-700">Grafik verileri alınamadı</p>
-                        <p className="text-xs text-zinc-500">Lütfen tarih aralığını kontrol edip tekrar deneyin.</p>
-                    </div>
-                ) : data.length === 0 ? (
-                    <div className="h-full flex flex-col items-center justify-center gap-2 text-center px-4">
-                        <BarChart3 className="w-8 h-8 text-zinc-300" />
-                        <p className="text-sm font-medium text-zinc-600">Seçili dönem için satış verisi yok</p>
-                    </div>
-                ) : (
-                    <ResponsiveContainer width="100%" height={chartHeight} minWidth={0}>
-                        <AreaChart data={data} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
+            <div className="p-4 sm:p-5 pt-3 w-full min-w-0">
+                <div
+                    ref={chartContainerRef}
+                    style={{ height: chartHeight }}
+                    className="w-full min-w-0 relative"
+                >
+                    {loading ? (
+                        <div className="h-full flex flex-col items-center justify-center gap-2 text-zinc-500">
+                            <Loader2 className="w-6 h-6 animate-spin text-zinc-400" />
+                            <span className="text-xs font-medium">Grafik yükleniyor...</span>
+                        </div>
+                    ) : error ? (
+                        <div className="h-full flex flex-col items-center justify-center gap-2 text-center px-4">
+                            <AlertCircle className="w-7 h-7 text-red-500" />
+                            <p className="text-sm font-medium text-zinc-700">Grafik verileri alınamadı</p>
+                            <p className="text-xs text-zinc-500">Lütfen tarih aralığını kontrol edip tekrar deneyin.</p>
+                        </div>
+                    ) : data.length === 0 ? (
+                        <div className="h-full flex flex-col items-center justify-center gap-2 text-center px-4">
+                            <BarChart3 className="w-8 h-8 text-zinc-300" />
+                            <p className="text-sm font-medium text-zinc-600">Seçili dönem için satış verisi yok</p>
+                        </div>
+                    ) : chartSize.width > 0 && chartSize.height > 0 ? (
+                        <ResponsiveContainer
+                            width="100%"
+                            height="100%"
+                            minWidth={0}
+                            minHeight={0}
+                            initialDimension={chartSize}
+                        >
+                            <AreaChart data={data} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
                             <defs>
                                 <linearGradient id="colorGelir" x1="0" y1="0" x2="0" y2="1">
                                     <stop offset="5%" stopColor="var(--color-violet-600)" stopOpacity={0.2} />
@@ -229,9 +263,10 @@ export const SalesChart = ({ dateRange }: { dateRange?: { startDate: string; end
                                     }}
                                 />
                             )}
-                        </AreaChart>
-                    </ResponsiveContainer>
-                )}
+                            </AreaChart>
+                        </ResponsiveContainer>
+                    ) : null}
+                </div>
             </div>
         </div>
     );

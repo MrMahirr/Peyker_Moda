@@ -8,8 +8,89 @@ import {
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import * as bcrypt from 'bcryptjs';
+import { randomUUID } from 'crypto';
 import { PrismaService } from '../../prisma/prisma.service';
+import {
+  DEFAULT_JWT_EXPIRES_IN,
+  DEFAULT_JWT_REFRESH_EXPIRES_IN,
+} from '../../config/env.validation';
 import { RegisterDto } from './dto';
+import {
+  TOKEN_TYPE,
+  isLegacyUntypedRefreshTokenPayload,
+  isRefreshTokenPayload,
+} from './auth.constants';
+
+export const DEFAULT_JWT_EXPIRES_IN_SECONDS = 900; // 15m
+export const DEFAULT_JWT_REFRESH_EXPIRES_IN_SECONDS = 7 * 24 * 60 * 60; // 7d
+
+export function parseDurationToSeconds(
+  duration: string | number | undefined,
+  fallbackSeconds: number,
+): number {
+  if (typeof duration === 'number') {
+    return Number.isFinite(duration) && duration > 0
+      ? Math.floor(duration)
+      : fallbackSeconds;
+  }
+
+  if (typeof duration !== 'string') {
+    return fallbackSeconds;
+  }
+
+  const trimmed = duration.trim();
+  if (!trimmed) {
+    return fallbackSeconds;
+  }
+
+  if (/^\d+(\.\d+)?$/.test(trimmed)) {
+    const parsed = Number(trimmed);
+    return Number.isFinite(parsed) && parsed > 0
+      ? Math.floor(parsed)
+      : fallbackSeconds;
+  }
+
+  const match = trimmed.match(
+    /^(\d+(?:\.\d+)?)\s*(ms|msecs?|milliseconds?|s|secs?|seconds?|m|mins?|minutes?|h|hrs?|hours?|d|days?|w|weeks?|y|yrs?|years?)$/i,
+  );
+
+  if (!match) {
+    return fallbackSeconds;
+  }
+
+  const value = Number(match[1]);
+  const unit = match[2].toLowerCase();
+
+  if (!Number.isFinite(value) || value <= 0) {
+    return fallbackSeconds;
+  }
+
+  let seconds: number;
+  if (
+    unit === 'ms' ||
+    unit.startsWith('msec') ||
+    unit.startsWith('millisecond')
+  ) {
+    seconds = value / 1000;
+  } else if (unit === 's' || unit.startsWith('sec')) {
+    seconds = value;
+  } else if (unit === 'm' || unit.startsWith('min')) {
+    seconds = value * 60;
+  } else if (unit === 'h' || unit.startsWith('hr') || unit.startsWith('hour')) {
+    seconds = value * 3600;
+  } else if (unit === 'd' || unit.startsWith('day')) {
+    seconds = value * 86400;
+  } else if (unit === 'w' || unit.startsWith('week')) {
+    seconds = value * 604800;
+  } else if (unit === 'y' || unit.startsWith('yr') || unit.startsWith('year')) {
+    seconds = value * 31557600;
+  } else {
+    return fallbackSeconds;
+  }
+
+  const floored = Math.floor(seconds);
+  return floored > 0 ? floored : fallbackSeconds;
+}
 
 export interface TokenPayload {
   accessToken: string;
@@ -22,6 +103,7 @@ export interface AuthenticatedUser {
   email: string;
   firstName: string;
   lastName: string;
+  avatar: string | null;
   roleId: string;
   roleName: string;
 }
@@ -104,6 +186,7 @@ export class AuthService {
       email: user.email,
       firstName: user.firstName,
       lastName: user.lastName,
+      avatar: user.avatar ?? null,
       roleId: user.roleId,
       roleName: user.role.name,
     };
@@ -118,10 +201,19 @@ export class AuthService {
       email: user.email,
       roleId: user.roleId,
       roleName: user.roleName,
+      type: TOKEN_TYPE.ACCESS,
     };
 
     const accessToken = this.jwtService.sign(payload);
     const refreshToken = await this.generateRefreshToken(user.id);
+    const accessExpiresIn = this.configService.get<string | number>(
+      'app.jwtExpiresIn',
+      DEFAULT_JWT_EXPIRES_IN,
+    );
+    const expiresIn = parseDurationToSeconds(
+      accessExpiresIn,
+      DEFAULT_JWT_EXPIRES_IN_SECONDS,
+    );
 
     this.logger.log('Kullanıcı giriş yaptı', {
       email: user.email,
@@ -131,7 +223,7 @@ export class AuthService {
     return {
       accessToken,
       refreshToken,
-      expiresIn: 86400, // 24 saat (saniye cinsinden)
+      expiresIn,
     };
   }
 
@@ -177,6 +269,7 @@ export class AuthService {
       email: user.email,
       firstName: user.firstName,
       lastName: user.lastName,
+      avatar: user.avatar ?? null,
       roleId: user.roleId,
       roleName: user.role.name,
     };
@@ -191,6 +284,33 @@ export class AuthService {
     });
 
     if (!storedToken || storedToken.expiresAt < new Date()) {
+      if (storedToken) {
+        await this.prisma.refreshToken.deleteMany({
+          where: { id: storedToken.id },
+        });
+      }
+      throw new UnauthorizedException(
+        'Geçersiz veya süresi dolmuş refresh token',
+      );
+    }
+
+    try {
+      const payload = this.jwtService.verify<{ sub?: string; type?: string }>(
+        refreshToken,
+        {
+          secret: this.configService.get<string>('app.jwtSecret'),
+        },
+      );
+      if (
+        payload?.sub !== storedToken.userId ||
+        (!isRefreshTokenPayload(payload) &&
+          !isLegacyUntypedRefreshTokenPayload(payload))
+      ) {
+        throw new UnauthorizedException(
+          'Geçersiz veya süresi dolmuş refresh token',
+        );
+      }
+    } catch {
       throw new UnauthorizedException(
         'Geçersiz veya süresi dolmuş refresh token',
       );
@@ -207,54 +327,79 @@ export class AuthService {
       );
     }
 
-    // Eski refresh token'ı sil
-    await this.prisma.refreshToken.delete({
+    // Eski refresh token'ı atomik olarak sil
+    const deleted = await this.prisma.refreshToken.deleteMany({
       where: { id: storedToken.id },
     });
+    if (deleted.count === 0) {
+      throw new UnauthorizedException(
+        'Geçersiz veya süresi dolmuş refresh token',
+      );
+    }
 
     return this.login({
       id: user.id,
       email: user.email,
       firstName: user.firstName,
       lastName: user.lastName,
+      avatar: user.avatar ?? null,
       roleId: user.roleId,
       roleName: user.role.name,
     });
   }
 
   /**
-   * Çıkış yap - Refresh token'ı sil
+   * Çıkış yap - Verilen refresh token'ı sil
    */
-  async logout(userId: string): Promise<void> {
+  async logout(refreshToken: string): Promise<void> {
+    const deleted = await this.prisma.refreshToken.deleteMany({
+      where: { token: refreshToken },
+    });
+
+    if (deleted.count > 0) {
+      this.logger.log('Kullanıcı oturumu kapatıldı');
+    }
+  }
+
+  /**
+   * Tüm oturumlardan çıkış yap - Kullanıcının tüm refresh token'larını sil
+   */
+  async logoutAll(userId: string): Promise<void> {
     await this.prisma.refreshToken.deleteMany({
       where: { userId },
     });
 
-    this.logger.log(`Kullanıcı çıkış yaptı: ${userId}`);
+    this.logger.log(`Kullanıcının tüm oturumları kapatıldı: ${userId}`);
   }
 
   /**
    * Refresh token oluştur ve kaydet
    */
   private async generateRefreshToken(userId: string): Promise<string> {
-    const refreshExpiresIn = this.configService.get(
+    const refreshExpiresIn = this.configService.get<string | number>(
       'app.jwtRefreshExpiresIn',
-      '7d',
+      DEFAULT_JWT_REFRESH_EXPIRES_IN,
     );
     const token = this.jwtService.sign(
-      { sub: userId },
+      { sub: userId, jti: randomUUID(), type: TOKEN_TYPE.REFRESH },
       {
         secret: this.configService.get<string>('app.jwtSecret'),
-        expiresIn: refreshExpiresIn,
+        expiresIn: refreshExpiresIn as any,
       },
     );
 
     await this.prisma.refreshToken.deleteMany({
-      where: { userId },
+      where: {
+        userId,
+        expiresAt: { lt: new Date() },
+      },
     });
 
-    const expiresAt = new Date();
-    expiresAt.setDate(expiresAt.getDate() + 7);
+    const refreshExpiresInSeconds = parseDurationToSeconds(
+      refreshExpiresIn,
+      DEFAULT_JWT_REFRESH_EXPIRES_IN_SECONDS,
+    );
+    const expiresAt = new Date(Date.now() + refreshExpiresInSeconds * 1000);
 
     await this.prisma.refreshToken.create({
       data: { token, userId, expiresAt },
@@ -281,6 +426,7 @@ export class AuthService {
       email: user.email,
       firstName: user.firstName,
       lastName: user.lastName,
+      avatar: user.avatar ?? null,
       roleId: user.roleId,
       roleName: user.role.name,
     };
@@ -317,6 +463,7 @@ export class AuthService {
       email: user.email,
       firstName: user.firstName,
       lastName: user.lastName,
+      avatar: user.avatar ?? null,
       roleId: user.roleId,
       roleName: user.role.name,
     };

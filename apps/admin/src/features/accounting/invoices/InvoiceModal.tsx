@@ -1,4 +1,4 @@
-import React, { useId } from 'react';
+import React, { useEffect, useId } from 'react';
 import { useForm, useFieldArray, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { Modal } from '@/components/ui/Modal';
@@ -6,6 +6,7 @@ import { Input } from '@/components/ui/Input';
 import { Select } from '@/components/ui/Select';
 import { Button } from '@/components/ui/Button';
 import { Textarea } from '@/components/ui/Textarea';
+import { useTaxRate } from '@/hooks/useTaxRate';
 import { invoicesService } from '../services/invoices.service';
 import { toast } from 'sonner';
 import { Save, User, Hash, Info } from 'lucide-react';
@@ -27,6 +28,7 @@ interface InvoiceModalProps {
 
 export const InvoiceModal: React.FC<InvoiceModalProps> = ({ isOpen, onClose, onSuccess }) => {
     const formId = useId();
+    const { taxRate } = useTaxRate();
 
     const {
         register,
@@ -35,15 +37,28 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ isOpen, onClose, onS
         getValues,
         setValue,
         reset,
-        formState: { errors, isSubmitting },
+        formState: { errors, isSubmitting, isDirty },
     } = useForm<InvoiceFormValues>({
         resolver: zodResolver(invoiceSchema),
         defaultValues: {
             type: 'SALES',
             status: 'ISSUED',
-            items: [{ productName: '', quantity: 1, unitPrice: 0, taxRate: 10 }],
+            items: [{ productName: '', quantity: 1, unitPrice: 0, taxRate }],
         },
     });
+
+    useEffect(() => {
+        if (isOpen && !isDirty) {
+            reset({
+                type: 'SALES',
+                status: 'ISSUED',
+                customerName: '',
+                invoiceNumber: '',
+                notes: '',
+                items: [{ productName: '', quantity: 1, unitPrice: 0, taxRate }],
+            });
+        }
+    }, [isOpen, isDirty, taxRate, reset]);
 
     const { fields, append, remove } = useFieldArray({
         control,
@@ -68,7 +83,14 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ isOpen, onClose, onS
                 total: submitTotals.total,
             });
             toast.success('Fatura başarıyla oluşturuldu');
-            reset();
+            reset({
+                type: 'SALES',
+                status: 'ISSUED',
+                customerName: '',
+                invoiceNumber: '',
+                notes: '',
+                items: [{ productName: '', quantity: 1, unitPrice: 0, taxRate }],
+            });
             onSuccess();
             onClose();
         } catch (error) {
@@ -183,7 +205,7 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ isOpen, onClose, onS
                     errors={errors}
                     watchItems={watchItems}
                     onAppend={() =>
-                        append({ productName: '', quantity: 1, unitPrice: 0, taxRate: 10 })
+                        append({ productName: '', quantity: 1, unitPrice: 0, taxRate })
                     }
                     onRemove={remove}
                 />

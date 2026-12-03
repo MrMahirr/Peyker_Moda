@@ -7,6 +7,7 @@ import { CartSummary } from "./CartSummary";
 
 interface CartPanelProps {
   cart: CartItem[];
+  taxRate: number;
   totals: { subtotal: number; tax: number; total: number };
   saleTotals: { subtotal: number; tax: number; total: number };
   hasReturnItems: boolean;
@@ -28,6 +29,7 @@ interface CartPanelProps {
 
 export const CartPanel = ({
   cart,
+  taxRate,
   totals,
   saleTotals,
   hasReturnItems,
@@ -83,6 +85,7 @@ export const CartPanel = ({
       <CartSummary
         subtotal={totals.subtotal}
         tax={totals.tax}
+        taxRate={taxRate}
         total={totals.total}
         hasReturnItems={hasReturnItems}
         saleTotal={saleTotals.total}

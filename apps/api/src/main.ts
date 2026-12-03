@@ -1,6 +1,6 @@
 import { NestFactory } from '@nestjs/core';
 import { NestExpressApplication } from '@nestjs/platform-express';
-import { ValidationPipe, Logger } from '@nestjs/common';
+import { ValidationPipe } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
 import helmet from 'helmet';
@@ -12,6 +12,7 @@ import {
   TransformInterceptor,
   LoggingInterceptor,
 } from './common';
+import { buildCorsOptions } from './config/cors.options';
 
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
@@ -50,12 +51,7 @@ async function bootstrap() {
     'app.corsOrigin',
     'http://localhost:5173',
   );
-  app.enableCors({
-    origin: corsOrigin.split(',').map((o) => o.trim()),
-    methods: 'GET,HEAD,PUT,PATCH,POST,DELETE,OPTIONS',
-    credentials: true,
-    allowedHeaders: 'Content-Type,Accept,Authorization,X-Requested-With',
-  });
+  app.enableCors(buildCorsOptions(corsOrigin));
 
   // Global pipes
   app.useGlobalPipes(
@@ -126,4 +122,4 @@ async function bootstrap() {
   }
 }
 
-bootstrap();
+void bootstrap();

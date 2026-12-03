@@ -4,7 +4,7 @@ export const invoiceItemSchema = z.object({
     productName: z.string().min(1, 'Ürün adı zorunludur'),
     quantity: z.number().min(1, 'En az 1 olmalı'),
     unitPrice: z.number().min(0, 'Geçersiz fiyat'),
-    taxRate: z.number().min(0, 'Geçersiz KDV'),
+    taxRate: z.number().min(0, 'Geçersiz KDV').max(100, 'KDV en fazla %100 olabilir'),
 });
 
 export const invoiceSchema = z.object({

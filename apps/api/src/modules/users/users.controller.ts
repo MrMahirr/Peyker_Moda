@@ -8,17 +8,26 @@ import {
   Param,
   Query,
   UseGuards,
+  UseInterceptors,
+  UploadedFile,
 } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
 import {
   ApiTags,
   ApiOperation,
   ApiResponse,
   ApiBearerAuth,
+  ApiConsumes,
+  ApiBody,
 } from '@nestjs/swagger';
 import { UsersService } from './users.service';
 import { CreateUserDto, UpdateUserDto, UserQueryDto } from './dto';
 import { JwtAuthGuard, RolesGuard } from '../../common/guards';
-import { Roles } from '../../common/decorators';
+import { CurrentUser, Roles } from '../../common/decorators';
+import { FileValidationPipe } from '../../common/pipes/file-validation.pipe';
+import { createDiskMulterOptions } from '../upload/multer.config';
+
+const avatarMulterOptions = createDiskMulterOptions(2 * 1024 * 1024); // 2MB
 
 @ApiTags('Users')
 @Controller('users')
@@ -33,6 +42,49 @@ export class UsersController {
   @ApiResponse({ status: 200, description: 'Kullanıcı listesi döner' })
   async findAll(@Query() query: UserQueryDto) {
     return this.usersService.findAll(query);
+  }
+
+  @Get('me')
+  @ApiOperation({ summary: 'Giris yapmis kullanici profili' })
+  @ApiResponse({ status: 200, description: 'Kullanici profili doner' })
+  async getMe(@CurrentUser('id') userId: string) {
+    return this.usersService.findOne(userId);
+  }
+
+  @Post('me/avatar')
+  @UseInterceptors(FileInterceptor('file', avatarMulterOptions))
+  @ApiOperation({
+    summary:
+      'Giris yapmis kullanici avatarini yukle ve guncelle (JPG/PNG/WEBP, maks 2MB)',
+  })
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({
+    schema: {
+      type: 'object',
+      properties: {
+        file: { type: 'string', format: 'binary' },
+      },
+    },
+  })
+  @ApiResponse({ status: 201, description: 'Avatar yuklendi ve guncellendi' })
+  async uploadMyAvatar(
+    @CurrentUser('id') userId: string,
+    @UploadedFile(
+      new FileValidationPipe({
+        maxSizeMB: 2,
+        allowedMimeTypes: ['image/jpeg', 'image/png', 'image/webp'],
+      }),
+    )
+    file: Express.Multer.File,
+  ) {
+    return this.usersService.updateAvatar(userId, file);
+  }
+
+  @Delete('me/avatar')
+  @ApiOperation({ summary: 'Giris yapmis kullanici avatarini kaldir' })
+  @ApiResponse({ status: 200, description: 'Avatar kaldirildi' })
+  async removeMyAvatar(@CurrentUser('id') userId: string) {
+    return this.usersService.removeAvatar(userId);
   }
 
   @Get(':id')

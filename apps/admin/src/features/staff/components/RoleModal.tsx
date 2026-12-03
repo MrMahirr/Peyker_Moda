@@ -32,13 +32,20 @@ const normalizeRoleKey = (value: string) =>
 const buildInitialSelectedPermissions = (initialRole: Role | undefined, permissions: Permission[]): string[] => {
     if (!initialRole) return [];
     const permById = new Map<string, Permission>();
-    permissions.forEach((p) => permById.set(p.id, p));
+    permissions.forEach((p) => {
+        permById.set(p.id, p);
+        if (p.name) {
+            permById.set(p.name, p);
+        }
+    });
 
     const uniqueNames = new Set<string>();
     initialRole.permissions.forEach((pid) => {
         const matched = permById.get(pid);
         if (matched?.name) {
             uniqueNames.add(matched.name);
+        } else if (pid.includes(':')) {
+            uniqueNames.add(pid);
         }
     });
     return Array.from(uniqueNames);

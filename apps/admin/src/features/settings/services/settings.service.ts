@@ -1,5 +1,11 @@
 import api from '@/lib/axios';
 
+export const DEFAULT_TAX_RATE = 20;
+
+export interface TaxRateResponse {
+    taxRate: number;
+}
+
 export interface StoreSettings {
     id: string;
     storeName: string;
@@ -27,19 +33,27 @@ export interface UpdateSettingsDto {
     storePhone?: string;
     storeEmail?: string;
     currency?: string;
-    taxRate?: number;
     lowStockThreshold?: number;
     receiptHeader?: string;
     receiptFooter?: string;
     receiptAddress?: string;
     receiptPhone?: string;
-    receiptTaxRate?: number;
     receiptShowLogo?: boolean;
     storeLogo?: string;
     storeCoverPhoto?: string;
 }
 
 export const settingsService = {
+    async getTaxRate(): Promise<TaxRateResponse> {
+        const response = await api.get('/settings/tax');
+        return (response.data?.data ?? response.data) as TaxRateResponse;
+    },
+
+    async updateTaxRate(taxRate: number): Promise<TaxRateResponse> {
+        const response = await api.patch('/settings/tax', { taxRate });
+        return (response.data?.data ?? response.data) as TaxRateResponse;
+    },
+
     async getSettings(): Promise<StoreSettings> {
         try {
             const response = await api.get('/settings');
@@ -54,13 +68,13 @@ export const settingsService = {
                 storePhone: '+90 555 123 4567',
                 storeEmail: 'info@peykermoda.com',
                 currency: 'TRY',
-                taxRate: 18,
+                taxRate: DEFAULT_TAX_RATE,
                 lowStockThreshold: 10,
                 receiptHeader: 'Peyker Moda',
                 receiptFooter: 'Tesekkur ederiz, yine bekleriz.',
                 receiptAddress: 'Istanbul, Turkiye',
                 receiptPhone: '+90 555 123 4567',
-                receiptTaxRate: 18,
+                receiptTaxRate: DEFAULT_TAX_RATE,
                 receiptShowLogo: true,
                 storeLogo: '',
                 storeCoverPhoto: '',
@@ -76,13 +90,35 @@ export const settingsService = {
     },
 
     // Profile settings
-    async getProfile(): Promise<any> {
+    async getProfile(): Promise<{ id: string; firstName: string; lastName: string; email: string; avatar?: string | null }> {
         const response = await api.get('/auth/profile');
         return response.data.data;
     },
 
-    async updateProfile(data: { firstName?: string; lastName?: string; email?: string }): Promise<any> {
+    async getMyProfile(): Promise<{ id: string; firstName: string; lastName: string; email: string; avatar?: string | null }> {
+        const response = await api.get('/users/me');
+        return response.data.data;
+    },
+
+    async updateProfile(data: { firstName?: string; lastName?: string; email?: string }): Promise<{ id: string; firstName: string; lastName: string; email: string }> {
         const response = await api.patch('/auth/profile', data);
+        return response.data.data;
+    },
+
+    async uploadAvatar(file: File): Promise<{ id: string; avatar?: string | null }> {
+        const formData = new FormData();
+        formData.append('file', file);
+
+        const response = await api.post('/users/me/avatar', formData, {
+            headers: {
+                'Content-Type': 'multipart/form-data',
+            },
+        });
+        return response.data.data;
+    },
+
+    async removeAvatar(): Promise<{ id: string; avatar?: string | null }> {
+        const response = await api.delete('/users/me/avatar');
         return response.data.data;
     },
 

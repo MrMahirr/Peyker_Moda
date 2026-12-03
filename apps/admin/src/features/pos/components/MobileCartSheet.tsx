@@ -9,6 +9,7 @@ interface MobileCartSheetProps {
   isOpen: boolean;
   onClose: () => void;
   cart: CartItem[];
+  taxRate: number;
   totals: { subtotal: number; tax: number; total: number };
   saleTotals: { subtotal: number; tax: number; total: number };
   hasReturnItems: boolean;
@@ -32,6 +33,7 @@ type MobileCartSheetPanelProps = Omit<MobileCartSheetProps, "isOpen">;
 const MobileCartSheetPanel = ({
   onClose,
   cart,
+  taxRate,
   totals,
   saleTotals,
   hasReturnItems,
@@ -111,6 +113,7 @@ const MobileCartSheetPanel = ({
 
         <CartPanel
           cart={cart}
+          taxRate={taxRate}
           totals={totals}
           saleTotals={saleTotals}
           hasReturnItems={hasReturnItems}

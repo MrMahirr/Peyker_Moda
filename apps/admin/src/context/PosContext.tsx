@@ -6,6 +6,7 @@ import React, {
   ReactNode,
   useMemo,
 } from "react";
+import { DEFAULT_TAX_RATE, useTaxRate } from "@/hooks/useTaxRate";
 
 // Types
 export interface Product {
@@ -49,14 +50,18 @@ const initialState: PosState = {
   cart: [],
 };
 
-// Helper: Calculate totals
-export const calculateTotals = (cart: CartItem[]) => {
+// Helper: Calculate totals (prices are KDV-inclusive; taxRatePercent is integer 0..100)
+export const calculateTotals = (
+  cart: CartItem[],
+  taxRatePercent: number = DEFAULT_TAX_RATE,
+) => {
   const total = cart.reduce((sum, item) => {
     const multiplier = item.lineType === "RETURN" ? -1 : 1;
     return sum + item.price * item.quantity * multiplier;
   }, 0);
-  const taxRate = 0.1; // 10% KDV example
-  const subtotal = total / (1 + taxRate);
+  const rate =
+    Number.isFinite(taxRatePercent) && taxRatePercent > 0 ? taxRatePercent : 0;
+  const subtotal = rate > 0 ? total / (1 + rate / 100) : total;
   const tax = total - subtotal;
   return { subtotal, tax, total };
 };
@@ -168,6 +173,7 @@ const posReducer = (state: PosState, action: PosAction): PosState => {
 
 interface PosContextType {
   cart: CartItem[];
+  taxRate: number;
   totals: { subtotal: number; tax: number; total: number };
   addToCart: (product: Product) => void;
   addReturnItem: (product: Product) => void;
@@ -180,9 +186,13 @@ const PosContext = createContext<PosContextType | undefined>(undefined);
 
 export const PosProvider = ({ children }: { children: ReactNode }) => {
   const [state, dispatch] = useReducer(posReducer, initialState);
+  const { taxRate } = useTaxRate();
 
   // Derived state for totals
-  const totals = useMemo(() => calculateTotals(state.cart), [state.cart]);
+  const totals = useMemo(
+    () => calculateTotals(state.cart, taxRate),
+    [state.cart, taxRate],
+  );
 
   // Actions wrappers
   const addToCart = (product: Product) => {
@@ -207,6 +217,7 @@ export const PosProvider = ({ children }: { children: ReactNode }) => {
 
   const value = {
     cart: state.cart,
+    taxRate,
     totals,
     addToCart,
     addReturnItem,

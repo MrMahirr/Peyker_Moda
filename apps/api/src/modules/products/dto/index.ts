@@ -8,9 +8,17 @@ import {
   IsUUID,
   IsArray,
   ValidateNested,
+  IsEnum,
 } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
+import { ToBoolean } from '../../../common/decorators';
+
+export enum ProductStockStatus {
+  IN_STOCK = 'IN_STOCK',
+  LOW_STOCK = 'LOW_STOCK',
+  OUT_OF_STOCK = 'OUT_OF_STOCK',
+}
 
 export class CreateProductVariantDto {
   @ApiProperty({ example: 'SKU-VAR-1', description: 'Varyant SKU' })
@@ -254,16 +262,28 @@ export class ProductQueryDto {
   maxPrice?: number;
 
   @ApiPropertyOptional({ example: true, description: 'Stokta var mı' })
+  @ToBoolean()
   @IsBoolean()
   @IsOptional()
   inStock?: boolean;
 
+  @ApiPropertyOptional({
+    enum: ProductStockStatus,
+    example: ProductStockStatus.LOW_STOCK,
+    description: 'Stok durumu filtresi: IN_STOCK, LOW_STOCK, OUT_OF_STOCK',
+  })
+  @IsEnum(ProductStockStatus)
+  @IsOptional()
+  stockStatus?: ProductStockStatus;
+
   @ApiPropertyOptional({ example: true, description: 'Öne çıkan' })
+  @ToBoolean()
   @IsBoolean()
   @IsOptional()
   isFeatured?: boolean;
 
   @ApiPropertyOptional({ example: true })
+  @ToBoolean()
   @IsBoolean()
   @IsOptional()
   isActive?: boolean;
@@ -283,6 +303,17 @@ export class ProductQueryDto {
   @IsString()
   @IsOptional()
   sortOrder?: 'asc' | 'desc';
+}
+
+export class InventoryStatsQueryDto {
+  @ApiPropertyOptional({
+    example: 5,
+    description: 'Kritik stok eşik değeri (varsayılan: 5)',
+  })
+  @IsInt()
+  @Min(1)
+  @IsOptional()
+  threshold?: number;
 }
 
 export class UpdateStockDto {

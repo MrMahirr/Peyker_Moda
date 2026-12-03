@@ -11,7 +11,11 @@ import { TransactionModal } from './TransactionModal';
 import { TransactionFilters } from './TransactionFilters';
 import { TransactionTable } from './TransactionTable';
 
-export const TransactionList = () => {
+interface TransactionListProps {
+    onTransactionChange?: () => void;
+}
+
+export const TransactionList = ({ onTransactionChange }: TransactionListProps) => {
     const navigate = useNavigate();
     const [searchTerm, setSearchTerm] = useState('');
     const [transactions, setTransactions] = useState<Transaction[]>([]);
@@ -43,6 +47,11 @@ export const TransactionList = () => {
         void loadTransactions();
     }, [loadTransactions]);
 
+    const handleTransactionMutated = useCallback(() => {
+        refreshTransactions();
+        onTransactionChange?.();
+    }, [refreshTransactions, onTransactionChange]);
+
     const handleDelete = useCallback(
         async (e: React.MouseEvent, id: string) => {
             e.stopPropagation();
@@ -54,14 +63,14 @@ export const TransactionList = () => {
                 try {
                     await transactionsService.delete(id);
                     toast.success('İşlem başarıyla silindi.');
-                    refreshTransactions();
+                    handleTransactionMutated();
                 } catch (err) {
                     console.error('Silme işlemi başarısız:', err);
                     toast.error('İşlem silinirken bir hata oluştu.');
                 }
             }
         },
-        [refreshTransactions],
+        [handleTransactionMutated],
     );
 
     const handleView = useCallback(
@@ -185,7 +194,7 @@ export const TransactionList = () => {
             <TransactionModal
                 isOpen={isModalOpen}
                 onClose={() => setIsModalOpen(false)}
-                onSuccess={refreshTransactions}
+                onSuccess={handleTransactionMutated}
             />
         </div>
     );

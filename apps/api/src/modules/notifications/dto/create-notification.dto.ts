@@ -1,5 +1,6 @@
 import { IsString, IsOptional, IsBoolean, IsUUID } from 'class-validator';
 import { ApiProperty } from '@nestjs/swagger';
+import { ToBoolean } from '../../../common/decorators';
 
 export class CreateNotificationDto {
   @ApiProperty()
@@ -22,6 +23,7 @@ export class CreateNotificationDto {
 
 export class NotificationQueryDto {
   @IsOptional()
+  @ToBoolean()
   @IsBoolean()
   isRead?: boolean;
 }

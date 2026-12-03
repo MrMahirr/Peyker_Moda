@@ -1,5 +1,13 @@
-import { IsString, IsOptional, IsBoolean, IsInt, Min, IsArray } from 'class-validator';
+import {
+  IsString,
+  IsOptional,
+  IsBoolean,
+  IsInt,
+  Min,
+  IsArray,
+} from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { ToBoolean } from '../../../common/decorators';
 
 export class CreateCollectionDto {
   @ApiProperty({ example: 'Yaz 2026', description: 'Koleksiyon adı' })
@@ -63,7 +71,11 @@ export class UpdateCollectionDto {
 }
 
 export class CollectionQueryDto {
-  @ApiPropertyOptional({ example: true, description: 'Sadece aktif koleksiyonlar' })
+  @ApiPropertyOptional({
+    example: true,
+    description: 'Sadece aktif koleksiyonlar',
+  })
+  @ToBoolean()
   @IsBoolean()
   @IsOptional()
   isActive?: boolean;
@@ -72,7 +84,8 @@ export class CollectionQueryDto {
 export class SetCollectionProductsDto {
   @ApiProperty({
     example: ['uuid-1', 'uuid-2'],
-    description: 'Koleksiyona dahil edilecek ürün ID listesi (tam liste, mevcut seçimin yerine geçer)',
+    description:
+      'Koleksiyona dahil edilecek ürün ID listesi (tam liste, mevcut seçimin yerine geçer)',
   })
   @IsArray()
   @IsString({ each: true })

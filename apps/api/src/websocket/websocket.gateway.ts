@@ -12,6 +12,7 @@ import { Server, Socket } from 'socket.io';
 import { Logger, UseGuards } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
+import { isAccessTokenPayload } from '../modules/auth/auth.constants';
 
 interface AuthenticatedSocket extends Socket {
   user?: {
@@ -63,21 +64,37 @@ export class WebsocketGateway
         client.handshake.headers?.authorization?.replace('Bearer ', '');
 
       if (token) {
-        const payload = this.jwtService.verify(token, {
-          secret: this.configService.get<string>('JWT_SECRET'),
+        const payload = this.jwtService.verify<{
+          sub: string;
+          email: string;
+          roleName?: string;
+          role?: string;
+          type?: string;
+        }>(token, {
+          secret:
+            this.configService.get<string>('app.jwtSecret') ??
+            this.configService.get<string>('JWT_SECRET'),
         });
+
+        if (!isAccessTokenPayload(payload)) {
+          throw new Error('Geçersiz erişim tokenı');
+        }
+
+        const role = payload.roleName || payload.role || '';
 
         client.user = {
           id: payload.sub,
           email: payload.email,
-          role: payload.role,
+          role,
         };
 
         // Kullanıcıya özel oda
-        client.join(`user:${payload.sub}`);
+        await client.join(`user:${payload.sub}`);
 
         // Role bazlı oda
-        client.join(`role:${payload.role}`);
+        if (role) {
+          await client.join(`role:${role.toUpperCase()}`);
+        }
 
         this.connectedClients.set(client.id, client);
         this.logger.log(`Bağlandı: ${client.user.email} (${client.id})`);

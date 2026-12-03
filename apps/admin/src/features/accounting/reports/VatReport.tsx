@@ -5,6 +5,7 @@ import { cashService } from '../services/cash.service';
 import { formatCurrency } from '@/utils/formatters';
 import { Select } from '@/components/ui/Select';
 import { Button } from '@/components/ui/Button';
+import { useTaxRate } from '@/hooks/useTaxRate';
 
 interface VatLine {
     period: string;
@@ -19,6 +20,7 @@ const YEAR_OPTIONS = [2024, 2025, 2026].map((y) => ({
 }));
 
 export const VatReport = () => {
+    const { taxRate } = useTaxRate();
     const [year, setYear] = useState(new Date().getFullYear());
     const [lines, setLines] = useState<VatLine[]>([]);
     const [loading, setLoading] = useState(true);
@@ -75,7 +77,9 @@ export const VatReport = () => {
                     </div>
                     <div className="min-w-0">
                         <h2 className="text-lg sm:text-xl font-bold text-zinc-900">KDV Raporu</h2>
-                        <p className="text-xs sm:text-sm text-zinc-500">Dönemsel KDV hesaplaması.</p>
+                        <p className="text-xs sm:text-sm text-zinc-500">
+                            Dönemsel KDV hesaplaması (Geçerli KDV oranı: %{taxRate}).
+                        </p>
                     </div>
                 </div>
                 <div className="w-full sm:w-36">

@@ -1,44 +1,84 @@
 import { Injectable } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../../prisma/prisma.service';
 import { ReportPeriod } from './dto/reports.dto';
+import {
+  DEFAULT_BUSINESS_TIMEZONE,
+  daysInCalendarMonth,
+  endOfBusinessDay,
+  formatBusinessDate,
+  getBusinessDateParts,
+  startOfBusinessDay,
+  startOfBusinessMonth,
+  startOfBusinessYear,
+} from '../../common/utils';
 
 @Injectable()
 export class ReportsService {
-  constructor(private prisma: PrismaService) {}
+  constructor(
+    private prisma: PrismaService,
+    private configService: ConfigService,
+  ) {}
 
-  private getDateRange(period?: ReportPeriod): {
+  private get businessTimezone(): string {
+    return this.configService.get<string>(
+      'app.businessTimezone',
+      DEFAULT_BUSINESS_TIMEZONE,
+    );
+  }
+
+  private getDateRange(
+    period?: ReportPeriod,
+    referenceDate: Date = new Date(),
+  ): {
     startDate: Date;
     endDate: Date;
   } {
-    const endDate = new Date();
-    const startDate = new Date();
+    const tz = this.businessTimezone;
+    const endDate = new Date(referenceDate.getTime());
 
     switch (period) {
-      case ReportPeriod.THIS_MONTH:
-        startDate.setDate(1);
-        startDate.setHours(0, 0, 0, 0);
-        break;
-      case ReportPeriod.LAST_MONTH:
-        startDate.setMonth(startDate.getMonth() - 1);
-        startDate.setDate(1);
-        startDate.setHours(0, 0, 0, 0);
-        endDate.setDate(0); // Last day of previous month
-        endDate.setHours(23, 59, 59, 999);
-        break;
-      case ReportPeriod.LAST_3_MONTHS:
-        startDate.setMonth(startDate.getMonth() - 3);
-        startDate.setHours(0, 0, 0, 0);
-        break;
+      case ReportPeriod.LAST_MONTH: {
+        const { year, month } = getBusinessDateParts(referenceDate, tz);
+        const prevYear = month === 1 ? year - 1 : year;
+        const prevMonth = month === 1 ? 12 : month - 1;
+        const monthPrefix = `${String(prevYear).padStart(4, '0')}-${String(prevMonth).padStart(2, '0')}`;
+        const lastDay = daysInCalendarMonth(prevYear, prevMonth);
+        return {
+          startDate: startOfBusinessDay(`${monthPrefix}-01`, tz),
+          endDate: endOfBusinessDay(
+            `${monthPrefix}-${String(lastDay).padStart(2, '0')}`,
+            tz,
+          ),
+        };
+      }
+      case ReportPeriod.LAST_3_MONTHS: {
+        const { year, month, day } = getBusinessDateParts(referenceDate, tz);
+        const totalMonths = year * 12 + (month - 1) - 3;
+        const targetYear = Math.floor(totalMonths / 12);
+        const targetMonth = (totalMonths % 12) + 1;
+        const targetDay = Math.min(
+          day,
+          daysInCalendarMonth(targetYear, targetMonth),
+        );
+        const targetDateStr = `${String(targetYear).padStart(4, '0')}-${String(targetMonth).padStart(2, '0')}-${String(targetDay).padStart(2, '0')}`;
+        return {
+          startDate: startOfBusinessDay(targetDateStr, tz),
+          endDate,
+        };
+      }
       case ReportPeriod.THIS_YEAR:
-        startDate.setMonth(0, 1);
-        startDate.setHours(0, 0, 0, 0);
-        break;
+        return {
+          startDate: startOfBusinessYear(referenceDate, tz),
+          endDate,
+        };
+      case ReportPeriod.THIS_MONTH:
       default:
-        startDate.setDate(1);
-        startDate.setHours(0, 0, 0, 0);
+        return {
+          startDate: startOfBusinessMonth(referenceDate, tz),
+          endDate,
+        };
     }
-
-    return { startDate, endDate };
   }
 
   async getSalesStats(period?: ReportPeriod) {
@@ -76,7 +116,10 @@ export class ReportsService {
     const dailyStats: Record<string, { revenue: number; cost: number }> = {};
 
     for (const order of orders) {
-      const dateStr = order.createdAt.toISOString().split('T')[0];
+      const dateStr = formatBusinessDate(
+        order.createdAt,
+        this.businessTimezone,
+      );
       if (!dailyStats[dateStr]) dailyStats[dateStr] = { revenue: 0, cost: 0 };
       // Sadece ödemesi tamamlanmış olanları ciroya katabiliriz, ama basitlik adına
       // CANCELLED olmayan her şey ciro olarak sayılabilir. (TotalAmount kullanarak)

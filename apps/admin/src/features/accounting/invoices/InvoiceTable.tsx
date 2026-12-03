@@ -12,6 +12,7 @@ import { InvoiceMobileCard } from './InvoiceMobileCard';
 interface InvoiceTableProps {
     data: Invoice[];
     downloadingId: string | null;
+    onView: (invoice: Invoice) => void;
     onDownload: (invoice: Invoice) => void;
     onMarkPaid: (id: string) => void;
     onDelete: (id: string) => void;
@@ -20,6 +21,7 @@ interface InvoiceTableProps {
 export const InvoiceTable = ({
     data,
     downloadingId,
+    onView,
     onDownload,
     onMarkPaid,
     onDelete,
@@ -106,7 +108,7 @@ export const InvoiceTable = ({
                                 variant="ghost"
                                 size="icon"
                                 className="text-zinc-500 hover:text-blue-600 hover:bg-blue-50"
-                                onClick={() => onDownload(invoice)}
+                                onClick={() => onView(invoice)}
                                 title="Detay Görüntüle"
                                 aria-label="Fatura detayını görüntüle"
                             >
@@ -162,7 +164,7 @@ export const InvoiceTable = ({
                 },
             },
         ],
-        [downloadingId, onDelete, onDownload, onMarkPaid],
+        [downloadingId, onDelete, onDownload, onMarkPaid, onView],
     );
 
     return (
@@ -173,6 +175,7 @@ export const InvoiceTable = ({
                 <InvoiceMobileCard
                     invoice={invoice}
                     isDownloading={downloadingId === invoice.id}
+                    onView={onView}
                     onDownload={onDownload}
                     onMarkPaid={onMarkPaid}
                     onDelete={onDelete}

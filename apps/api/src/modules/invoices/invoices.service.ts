@@ -5,6 +5,7 @@ import {
   Logger,
 } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
+import { TaxSettingsService } from '../settings/tax-settings.service';
 import { CreateInvoiceDto } from './dto';
 import { InvoiceStatus } from '@prisma/client';
 import PDFDocument from 'pdfkit';
@@ -15,7 +16,10 @@ import * as path from 'path';
 export class InvoicesService {
   private readonly logger = new Logger(InvoicesService.name);
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly taxSettingsService: TaxSettingsService,
+  ) {}
 
   async create(createInvoiceDto: CreateInvoiceDto) {
     const {
@@ -54,7 +58,7 @@ export class InvoicesService {
 
       const invoiceNo = invoiceNumber || `INV-${Date.now()}`;
       const totalAmount = Number(order.totalAmount);
-      const taxRate = 20;
+      const taxRate = await this.taxSettingsService.getTaxRate();
       const taxBase = totalAmount / (1 + taxRate / 100);
       const taxAmount = totalAmount - taxBase;
 
@@ -88,6 +92,8 @@ export class InvoicesService {
       }
 
       const invoiceNo = invoiceNumber || `INV-${Date.now()}`;
+      const taxRate =
+        items[0]?.taxRate ?? (await this.taxSettingsService.getTaxRate());
       const invoice = await this.prisma.invoice.create({
         data: {
           invoiceNo,
@@ -95,7 +101,7 @@ export class InvoicesService {
           taxId,
           taxOffice,
           amount: total || 0,
-          taxRate: items[0]?.taxRate || 20,
+          taxRate,
           taxAmount: tax || 0,
           status: (status as InvoiceStatus) || 'DRAFT',
           items: items as any,
@@ -180,7 +186,32 @@ export class InvoicesService {
   async findOne(id: string) {
     const invoice = await this.prisma.invoice.findUnique({
       where: { id },
-      include: { order: true },
+      include: {
+        order: {
+          include: {
+            customer: {
+              select: {
+                id: true,
+                firstName: true,
+                lastName: true,
+                phone: true,
+                email: true,
+              },
+            },
+            items: {
+              include: {
+                variant: {
+                  include: {
+                    product: {
+                      select: { id: true, name: true, sku: true },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
     });
     if (!invoice) throw new NotFoundException('Fatura bulunamadı');
     return invoice;

@@ -1,4 +1,9 @@
 import { registerAs } from '@nestjs/config';
+import {
+  DEFAULT_JWT_EXPIRES_IN,
+  DEFAULT_JWT_REFRESH_EXPIRES_IN,
+  DEFAULT_BUSINESS_TIMEZONE,
+} from './env.validation';
 
 export default registerAs('app', () => {
   return {
@@ -11,8 +16,9 @@ export default registerAs('app', () => {
 
     // JWT
     jwtSecret: process.env.JWT_SECRET,
-    jwtExpiresIn: process.env.JWT_EXPIRES_IN || '24h',
-    jwtRefreshExpiresIn: process.env.JWT_REFRESH_EXPIRES_IN || '7d',
+    jwtExpiresIn: process.env.JWT_EXPIRES_IN || DEFAULT_JWT_EXPIRES_IN,
+    jwtRefreshExpiresIn:
+      process.env.JWT_REFRESH_EXPIRES_IN || DEFAULT_JWT_REFRESH_EXPIRES_IN,
 
     // File uploads
     uploadPath: process.env.UPLOAD_PATH || './uploads',
@@ -43,5 +49,9 @@ export default registerAs('app', () => {
     // Google OAuth
     googleClientId: process.env.GOOGLE_CLIENT_ID || '',
     googleClientSecret: process.env.GOOGLE_CLIENT_SECRET || '',
+
+    // Business / Localization
+    businessTimezone:
+      process.env.BUSINESS_TIMEZONE || DEFAULT_BUSINESS_TIMEZONE,
   };
 });

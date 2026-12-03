@@ -12,6 +12,7 @@ import {
   ValidateIf,
 } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { ToBoolean } from '../../../common/decorators';
 import { Gender } from '@prisma/client';
 import { CustomerNoteType } from '../customer-notes.types';
 import { Transform } from 'class-transformer';
@@ -220,6 +221,7 @@ export class CustomerQueryDto {
   gender?: Gender;
 
   @ApiPropertyOptional({ example: true })
+  @ToBoolean()
   @IsBoolean()
   @IsOptional()
   isActive?: boolean;

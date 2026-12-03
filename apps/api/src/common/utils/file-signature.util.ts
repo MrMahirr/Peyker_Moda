@@ -9,6 +9,11 @@ export const SNIFFABLE_IMAGE_MIME_TYPES = new Set([
   'image/gif',
 ]);
 
+export const SNIFFABLE_MIME_TYPES = new Set([
+  ...SNIFFABLE_IMAGE_MIME_TYPES,
+  'application/pdf',
+]);
+
 /**
  * Detects an image MIME type from its leading magic bytes.
  * Supports JPEG, PNG, WEBP, and GIF.
@@ -61,6 +66,22 @@ export function detectImageMimeType(header: Buffer): string | null {
   }
 
   return null;
+}
+
+/**
+ * Detects a supported file MIME type (images + PDF) from its leading magic bytes.
+ */
+export function detectFileMimeType(header: Buffer): string | null {
+  if (!header || header.length === 0) {
+    return null;
+  }
+
+  // PDF: '%PDF-' (25 50 44 46 2D)
+  if (header.length >= 5 && header.toString('ascii', 0, 5) === '%PDF-') {
+    return 'application/pdf';
+  }
+
+  return detectImageMimeType(header);
 }
 
 /**

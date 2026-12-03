@@ -3,11 +3,12 @@ import {
   ConflictException,
   NotFoundException,
 } from '@nestjs/common';
-import { ShipmentStatus } from '@prisma/client';
+import { Prisma, ShipmentStatus } from '@prisma/client';
 import { ShippingService } from './shipping.service';
 
 describe('ShippingService', () => {
   const prismaMock = {
+    $transaction: jest.fn(),
     carrier: {
       findUnique: jest.fn(),
     },
@@ -36,6 +37,10 @@ describe('ShippingService', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    prismaMock.$transaction.mockImplementation(
+      async <T>(cb: (tx: typeof prismaMock) => Promise<T>): Promise<T> =>
+        cb(prismaMock),
+    );
     configServiceMock.get.mockImplementation(
       (_key: string, defaultValue?: string) => defaultValue,
     );
@@ -44,6 +49,77 @@ describe('ShippingService', () => {
       cargoServiceMock as never,
       configServiceMock as never,
     );
+  });
+
+  describe('createRate', () => {
+    const createDto = {
+      carrierId: 'carrier-1',
+      zone: 'Istanbul',
+      minWeight: 0,
+      maxWeight: 5,
+      price: 89.9,
+    };
+
+    it('runs overlap check and create inside a Serializable transaction', async () => {
+      prismaMock.carrier.findUnique.mockResolvedValue({ id: 'carrier-1' });
+      prismaMock.shippingRate.findFirst.mockResolvedValue(null);
+      prismaMock.shippingRate.create.mockResolvedValue({
+        id: 'rate-1',
+        ...createDto,
+        isActive: true,
+        carrier: { name: 'Yurtici Kargo' },
+      });
+
+      const result = await service.createRate(createDto);
+
+      expect(prismaMock.$transaction).toHaveBeenCalledWith(
+        expect.any(Function),
+        { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+      );
+      expect(result.id).toBe('rate-1');
+    });
+
+    it('retries once on P2034 serialization failure and succeeds', async () => {
+      const p2034 = new Prisma.PrismaClientKnownRequestError(
+        'Transaction failed due to a write conflict or a deadlock',
+        { code: 'P2034', clientVersion: '6.0.0' },
+      );
+
+      prismaMock.carrier.findUnique.mockResolvedValue({ id: 'carrier-1' });
+      prismaMock.shippingRate.findFirst.mockResolvedValue(null);
+      prismaMock.shippingRate.create.mockResolvedValue({
+        id: 'rate-1',
+        ...createDto,
+        isActive: true,
+        carrier: { name: 'Yurtici Kargo' },
+      });
+
+      prismaMock.$transaction
+        .mockRejectedValueOnce(p2034)
+        .mockImplementationOnce(
+          async <T>(cb: (tx: typeof prismaMock) => Promise<T>): Promise<T> =>
+            cb(prismaMock),
+        );
+
+      const result = await service.createRate(createDto);
+
+      expect(prismaMock.$transaction).toHaveBeenCalledTimes(2);
+      expect(result.id).toBe('rate-1');
+    });
+
+    it('maps repeated P2034 serialization failures to ConflictException (409)', async () => {
+      const p2034 = new Prisma.PrismaClientKnownRequestError(
+        'Transaction failed due to a write conflict or a deadlock',
+        { code: 'P2034', clientVersion: '6.0.0' },
+      );
+
+      prismaMock.$transaction.mockRejectedValue(p2034);
+
+      await expect(service.createRate(createDto)).rejects.toThrow(
+        ConflictException,
+      );
+      expect(prismaMock.$transaction).toHaveBeenCalledTimes(2);
+    });
   });
 
   describe('updateRate', () => {
@@ -125,6 +201,24 @@ describe('ShippingService', () => {
         price: 75,
         isActive: true,
       });
+      expect(prismaMock.$transaction).toHaveBeenCalledWith(
+        expect.any(Function),
+        { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+      );
+    });
+
+    it('retries once on P2034 during updateRate and maps persistent P2034 to ConflictException', async () => {
+      const p2034 = new Prisma.PrismaClientKnownRequestError(
+        'Transaction failed due to a write conflict or a deadlock',
+        { code: 'P2034', clientVersion: '6.0.0' },
+      );
+
+      prismaMock.$transaction.mockRejectedValue(p2034);
+
+      await expect(
+        service.updateRate('rate-1', { maxWeight: 3 }),
+      ).rejects.toThrow(ConflictException);
+      expect(prismaMock.$transaction).toHaveBeenCalledTimes(2);
     });
   });
 

@@ -158,7 +158,6 @@ export const InventoryPage = () => {
         onPageChange={setPage}
         onResetFilters={handleResetFilters}
         onTotalChange={setFilteredTotal}
-        onStockChange={loadInventoryStats}
       />
     </div>
   );

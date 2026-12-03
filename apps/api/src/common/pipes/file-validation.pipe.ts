@@ -6,10 +6,10 @@ import {
 } from '@nestjs/common';
 import * as path from 'path';
 import {
-  detectImageMimeType,
+  detectFileMimeType,
   readFileHeader,
   removeTempFile,
-  SNIFFABLE_IMAGE_MIME_TYPES,
+  SNIFFABLE_MIME_TYPES,
 } from '../utils/file-signature.util';
 
 export interface FileValidationOptions {
@@ -100,13 +100,13 @@ export class FileValidationPipe implements PipeTransform {
     // 4. Magic-Byte (Dosya İmzası) Doğrulama
     if (
       this.options.verifyMagicBytes &&
-      SNIFFABLE_IMAGE_MIME_TYPES.has(file.mimetype)
+      SNIFFABLE_MIME_TYPES.has(file.mimetype)
     ) {
       const header = readFileHeader(file);
-      const detectedMime = header ? detectImageMimeType(header) : null;
+      const detectedMime = header ? detectFileMimeType(header) : null;
       if (!detectedMime || detectedMime !== file.mimetype) {
         throw new BadRequestException(
-          `Dosya içeriği bildirilen görsel formatı ile uyuşmuyor: ${file.originalname}`,
+          `Dosya içeriği bildirilen dosya formatı ile uyuşmuyor: ${file.originalname}`,
         );
       }
     }

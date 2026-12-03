@@ -26,7 +26,6 @@ interface InventoryTableProps {
   onPageChange: (page: number) => void;
   onResetFilters: () => void;
   onTotalChange?: (total: number) => void;
-  onStockChange?: () => void;
 }
 
 const PAGE_SIZE = 10;
@@ -62,7 +61,6 @@ export const InventoryTable = ({
   onPageChange,
   onResetFilters,
   onTotalChange,
-  onStockChange,
 }: InventoryTableProps) => {
   const navigate = useNavigate();
   const [products, setProducts] = useState<Product[]>([]);
@@ -121,7 +119,6 @@ export const InventoryTable = ({
     setCompletedKey(null);
     setError(null);
     setReloadKey((prev) => prev + 1);
-    onStockChange?.();
   };
 
   if (initialLoading) {

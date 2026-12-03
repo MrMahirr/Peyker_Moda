@@ -148,6 +148,25 @@ describe('ProductsService', () => {
       );
     });
 
+    it('should filter by basePrice when minPrice and maxPrice are provided without stockStatus', async () => {
+      mockPrismaService.product.findMany.mockResolvedValue([]);
+      mockPrismaService.product.count.mockResolvedValue(0);
+
+      await service.findAll({ minPrice: 100, maxPrice: 500 });
+
+      const findManyArg = mockPrismaService.product.findMany.mock.calls[0][0];
+      expect(findManyArg.where).toEqual(
+        expect.objectContaining({
+          deletedAt: null,
+          basePrice: { gte: 100, lte: 500 },
+        }),
+      );
+      expect(findManyArg.where).not.toHaveProperty('price');
+      expect(mockPrismaService.product.count).toHaveBeenCalledWith({
+        where: findManyArg.where,
+      });
+    });
+
     it('should filter by OUT_OF_STOCK status via shared stock CTE', async () => {
       mockPrismaService.$queryRaw
         .mockResolvedValueOnce([{ id: 'product-out-1' }])

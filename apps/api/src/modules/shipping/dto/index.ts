@@ -10,6 +10,7 @@ import {
 } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { CarrierCode, ShipmentStatus } from '@prisma/client';
+import { ToBoolean } from '../../../common/decorators';
 
 export class CarrierQueryDto {
   @ApiPropertyOptional({ enum: CarrierCode })
@@ -18,6 +19,7 @@ export class CarrierQueryDto {
   code?: CarrierCode;
 
   @ApiPropertyOptional({ example: true })
+  @ToBoolean()
   @IsBoolean()
   @IsOptional()
   isActive?: boolean;
@@ -148,6 +150,7 @@ export class ShippingRateQueryDto {
   carrierId?: string;
 
   @ApiPropertyOptional({ example: true })
+  @ToBoolean()
   @IsBoolean()
   @IsOptional()
   isActive?: boolean;

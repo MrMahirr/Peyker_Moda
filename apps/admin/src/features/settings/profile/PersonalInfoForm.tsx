@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ChangeEvent, type FC } from 'react';
+import { useRef, useState, type ChangeEvent, type FC } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import * as z from 'zod';
@@ -45,15 +45,11 @@ const getApiErrorMessage = (error: unknown, fallback: string): string => {
 
 export const PersonalInfoForm: FC<PersonalInfoFormProps> = ({ initialData, onAvatarUpdated }) => {
     const fileInputRef = useRef<HTMLInputElement>(null);
-    const [avatarUrl, setAvatarUrl] = useState<string | null>(initialData.avatar ?? null);
-    const [avatarLoadError, setAvatarLoadError] = useState(false);
+    const avatarUrl = initialData.avatar ?? null;
+    const [failedAvatarUrl, setFailedAvatarUrl] = useState<string | null>(null);
     const [uploadingAvatar, setUploadingAvatar] = useState(false);
     const [removingAvatar, setRemovingAvatar] = useState(false);
-
-    useEffect(() => {
-        setAvatarUrl(initialData.avatar ?? null);
-        setAvatarLoadError(false);
-    }, [initialData.avatar]);
+    const avatarLoadError = avatarUrl !== null && failedAvatarUrl === avatarUrl;
 
     const {
         register,
@@ -90,8 +86,7 @@ export const PersonalInfoForm: FC<PersonalInfoFormProps> = ({ initialData, onAva
                 throw new Error('Yüklenen fotoğraf URL bilgisi alınamadı');
             }
 
-            setAvatarUrl(updatedUser.avatar);
-            setAvatarLoadError(false);
+            setFailedAvatarUrl(null);
             onAvatarUpdated?.(updatedUser.avatar);
             toast.success('Profil fotoğrafı güncellendi');
         } catch (error: unknown) {
@@ -105,8 +100,7 @@ export const PersonalInfoForm: FC<PersonalInfoFormProps> = ({ initialData, onAva
         setRemovingAvatar(true);
         try {
             await settingsService.removeAvatar();
-            setAvatarUrl(null);
-            setAvatarLoadError(false);
+            setFailedAvatarUrl(null);
             onAvatarUpdated?.(null);
             toast.success('Profil fotoğrafı kaldırıldı');
         } catch (error: unknown) {
@@ -149,7 +143,7 @@ export const PersonalInfoForm: FC<PersonalInfoFormProps> = ({ initialData, onAva
                                 src={avatarUrl}
                                 alt={`${initialData.firstName} ${initialData.lastName} profil fotoğrafı`}
                                 className="h-full w-full object-cover"
-                                onError={() => setAvatarLoadError(true)}
+                                onError={() => setFailedAvatarUrl(avatarUrl)}
                             />
                         ) : (
                             initials

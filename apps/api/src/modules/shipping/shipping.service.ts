@@ -6,7 +6,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { CarrierCode, ShipmentStatus } from '@prisma/client';
+import { CarrierCode, Prisma, ShipmentStatus } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { CargoService } from '../cargo/cargo.service';
 import {
@@ -314,104 +314,109 @@ export class ShippingService {
   }
 
   async createRate(dto: CreateShippingRateDto) {
-    await this.ensureCarrierExists(dto.carrierId);
     this.validateRateRange(dto.minWeight, dto.maxWeight);
 
-    const overlappingRate = await this.prisma.shippingRate.findFirst({
-      where: {
-        carrierId: dto.carrierId,
-        zone: dto.zone,
-        OR: [
-          {
-            minWeight: { lte: dto.minWeight },
-            maxWeight: { gte: dto.minWeight },
-          },
-          {
-            minWeight: { lte: dto.maxWeight },
-            maxWeight: { gte: dto.maxWeight },
-          },
-          {
-            minWeight: { gte: dto.minWeight },
-            maxWeight: { lte: dto.maxWeight },
-          },
-        ],
-      },
-    });
+    return this.runSerializableRateTransaction(async (tx) => {
+      await this.ensureCarrierExists(dto.carrierId, tx);
 
-    if (overlappingRate) {
-      throw new ConflictException(
-        'Bu firma ve bolge icin agirlik araligi cakisan bir tarife zaten mevcut',
-      );
-    }
-
-    const rate = await this.prisma.shippingRate.create({
-      data: {
-        ...dto,
-        isActive: dto.isActive ?? true,
-      },
-      include: {
-        carrier: {
-          select: { name: true },
+      const overlappingRate = await tx.shippingRate.findFirst({
+        where: {
+          carrierId: dto.carrierId,
+          zone: dto.zone,
+          OR: [
+            {
+              minWeight: { lte: dto.minWeight },
+              maxWeight: { gte: dto.minWeight },
+            },
+            {
+              minWeight: { lte: dto.maxWeight },
+              maxWeight: { gte: dto.maxWeight },
+            },
+            {
+              minWeight: { gte: dto.minWeight },
+              maxWeight: { lte: dto.maxWeight },
+            },
+          ],
         },
-      },
-    });
+      });
 
-    return toShippingRateResponse(rate);
+      if (overlappingRate) {
+        throw new ConflictException(
+          'Bu firma ve bolge icin agirlik araligi cakisan bir tarife zaten mevcut',
+        );
+      }
+
+      const rate = await tx.shippingRate.create({
+        data: {
+          ...dto,
+          isActive: dto.isActive ?? true,
+        },
+        include: {
+          carrier: {
+            select: { name: true },
+          },
+        },
+      });
+
+      return toShippingRateResponse(rate);
+    });
   }
 
   async updateRate(id: string, dto: UpdateShippingRateDto) {
-    const existingRate = await this.ensureRateExists(id);
+    return this.runSerializableRateTransaction(async (tx) => {
+      const existingRate = await this.ensureRateExists(id, tx);
 
-    const carrierId = dto.carrierId ?? existingRate.carrierId;
-    if (dto.carrierId && dto.carrierId !== existingRate.carrierId) {
-      await this.ensureCarrierExists(dto.carrierId);
-    }
+      const carrierId = dto.carrierId ?? existingRate.carrierId;
+      if (dto.carrierId && dto.carrierId !== existingRate.carrierId) {
+        await this.ensureCarrierExists(dto.carrierId, tx);
+      }
 
-    const zone = dto.zone ?? existingRate.zone;
-    const minWeight = dto.minWeight ?? Number(existingRate.minWeight);
-    const maxWeight = dto.maxWeight ?? Number(existingRate.maxWeight);
+      const zone = dto.zone ?? existingRate.zone;
+      const minWeight = dto.minWeight ?? Number(existingRate.minWeight);
+      const maxWeight = dto.maxWeight ?? Number(existingRate.maxWeight);
 
-    this.validateRateRange(minWeight, maxWeight);
+      this.validateRateRange(minWeight, maxWeight);
 
-    const overlappingRate = await this.prisma.shippingRate.findFirst({
-      where: {
-        carrierId,
-        zone,
-        NOT: { id },
-        OR: [
-          {
-            minWeight: { lte: minWeight },
-            maxWeight: { gte: minWeight },
-          },
-          {
-            minWeight: { lte: maxWeight },
-            maxWeight: { gte: maxWeight },
-          },
-          {
-            minWeight: { gte: minWeight },
-            maxWeight: { lte: maxWeight },
-          },
-        ],
-      },
-    });
-
-    if (overlappingRate) {
-      throw new ConflictException(
-        'Bu firma ve bolge icin agirlik araligi cakisan bir tarife zaten mevcut',
-      );
-    }
-
-    const rate = await this.prisma.shippingRate.update({
-      where: { id },
-      data: dto,
-      include: {
-        carrier: {
-          select: { name: true },
+      const overlappingRate = await tx.shippingRate.findFirst({
+        where: {
+          carrierId,
+          zone,
+          NOT: { id },
+          OR: [
+            {
+              minWeight: { lte: minWeight },
+              maxWeight: { gte: minWeight },
+            },
+            {
+              minWeight: { lte: maxWeight },
+              maxWeight: { gte: maxWeight },
+            },
+            {
+              minWeight: { gte: minWeight },
+              maxWeight: { lte: maxWeight },
+            },
+          ],
         },
-      },
-    });
+      });
 
-    return toShippingRateResponse(rate);
+      if (overlappingRate) {
+        throw new ConflictException(
+          'Bu firma ve bolge icin agirlik araligi cakisan bir tarife zaten mevcut',
+        );
+      }
+
+      const rate = await tx.shippingRate.update({
+        where: { id },
+        data: dto,
+        include: {
+          carrier: {
+            select: { name: true },
+          },
+        },
+      });
+
+      return toShippingRateResponse(rate);
+    });
   }
 
   async deleteRate(id: string) {
@@ -481,8 +486,11 @@ export class ShippingService {
     };
   }
 
-  private async ensureCarrierExists(id: string) {
-    const carrier = await this.prisma.carrier.findUnique({
+  private async ensureCarrierExists(
+    id: string,
+    client: Prisma.TransactionClient | PrismaService = this.prisma,
+  ) {
+    const carrier = await client.carrier.findUnique({
       where: { id },
     });
 
@@ -505,8 +513,11 @@ export class ShippingService {
     return shipment;
   }
 
-  private async ensureRateExists(id: string) {
-    const rate = await this.prisma.shippingRate.findUnique({
+  private async ensureRateExists(
+    id: string,
+    client: Prisma.TransactionClient | PrismaService = this.prisma,
+  ) {
+    const rate = await client.shippingRate.findUnique({
       where: { id },
     });
 
@@ -515,6 +526,48 @@ export class ShippingService {
     }
 
     return rate;
+  }
+
+  private isSerializationFailure(error: unknown): boolean {
+    if (error instanceof Prisma.PrismaClientKnownRequestError) {
+      return error.code === 'P2034';
+    }
+    return (
+      typeof error === 'object' &&
+      error !== null &&
+      'code' in error &&
+      (error as { code?: unknown }).code === 'P2034'
+    );
+  }
+
+  private async runSerializableRateTransaction<T>(
+    operation: (tx: Prisma.TransactionClient) => Promise<T>,
+  ): Promise<T> {
+    const maxAttempts = 2;
+    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+      try {
+        return await this.prisma.$transaction(operation, {
+          isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+        });
+      } catch (error) {
+        if (this.isSerializationFailure(error)) {
+          if (attempt < maxAttempts) {
+            this.logger.warn(
+              'Serializable transaction conflict (P2034) on shipping rate write; retrying once',
+            );
+            continue;
+          }
+          throw new ConflictException(
+            'Bu firma ve bolge icin agirlik araligi cakisan bir tarife zaten mevcut',
+          );
+        }
+        throw error;
+      }
+    }
+
+    throw new ConflictException(
+      'Bu firma ve bolge icin agirlik araligi cakisan bir tarife zaten mevcut',
+    );
   }
 
   private validateRateRange(minWeight: number, maxWeight: number) {

@@ -1,6 +1,7 @@
 import {
   Injectable,
   Logger,
+  BadRequestException,
   InternalServerErrorException,
   NotFoundException,
   OnModuleInit,
@@ -17,6 +18,7 @@ import {
 } from '@aws-sdk/client-s3';
 import { PrismaService } from '../../prisma/prisma.service';
 import { removeTempFile } from '../../common/utils/file-signature.util';
+import { UploadFolder, validateUploadFolder } from './upload.constants';
 import * as path from 'path';
 import * as fs from 'fs';
 
@@ -144,14 +146,25 @@ export class UploadService implements OnModuleInit {
   /**
    * S3 (RustFS) sunucusuna dosya yükler ve DB'ye Media kaydı açar
    */
-  async uploadFile(file: Express.Multer.File, folder: string = 'general') {
+  async uploadFile(
+    file: Express.Multer.File,
+    folder: string = UploadFolder.GENERAL,
+  ) {
+    let safeFolder: UploadFolder;
+    try {
+      safeFolder = validateUploadFolder(folder, UploadFolder.GENERAL);
+    } catch (error) {
+      removeTempFile(file?.path);
+      throw error;
+    }
+
     const ext = path.extname(file.originalname);
     const timestamp = Date.now();
     const randomStr = Math.random().toString(36).substring(2, 8);
     const uniqueFilename = `${timestamp}-${randomStr}${ext}`;
 
     // Klasör içi yol: "products/123123-abc.jpg"
-    const key = `${folder}/${uniqueFilename}`;
+    const key = `${safeFolder}/${uniqueFilename}`;
 
     try {
       const fileStream = fs.createReadStream(file.path);
@@ -178,13 +191,16 @@ export class UploadService implements OnModuleInit {
           url: fileUrl,
           mimetype: file.mimetype,
           size: file.size,
-          folder: folder,
+          folder: safeFolder,
         },
       });
 
       this.logger.log(`File uploaded to S3: ${key}`);
       return mediaRecord;
     } catch (error) {
+      if (error instanceof BadRequestException) {
+        throw error;
+      }
       this.logger.error(`S3 Upload Error: ${error.message}`);
       throw new InternalServerErrorException(
         'Dosya yüklenirken bir hata oluştu: ' + error.message,
@@ -200,9 +216,21 @@ export class UploadService implements OnModuleInit {
    */
   async uploadMultiple(
     files: Express.Multer.File[],
-    folder: string = 'general',
+    folder: string = UploadFolder.GENERAL,
   ) {
-    const uploadPromises = files.map((file) => this.uploadFile(file, folder));
+    let safeFolder: UploadFolder;
+    try {
+      safeFolder = validateUploadFolder(folder, UploadFolder.GENERAL);
+    } catch (error) {
+      for (const file of files) {
+        removeTempFile(file?.path);
+      }
+      throw error;
+    }
+
+    const uploadPromises = files.map((file) =>
+      this.uploadFile(file, safeFolder),
+    );
     return Promise.all(uploadPromises);
   }
 
@@ -293,7 +321,10 @@ export class UploadService implements OnModuleInit {
     const limit = query.limit || 50;
     const skip = (page - 1) * limit;
 
-    const where = query.folder ? { folder: query.folder } : {};
+    const safeFolder = query.folder
+      ? validateUploadFolder(query.folder)
+      : undefined;
+    const where = safeFolder ? { folder: safeFolder } : {};
 
     const [data, total] = await Promise.all([
       this.prisma.media.findMany({

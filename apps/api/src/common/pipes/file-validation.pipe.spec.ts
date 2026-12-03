@@ -111,7 +111,7 @@ describe('FileValidationPipe', () => {
     expect(fs.existsSync(webp.path)).toBe(true);
   });
 
-  it('continues to allow PDF uploads when permitted by default allowlist', () => {
+  it('continues to allow valid PDF uploads with %PDF- magic bytes', () => {
     const pipe = new FileValidationPipe();
     const pdf = createMemoryFile(Buffer.from('%PDF-1.7\n'), {
       originalname: 'invoice.pdf',
@@ -119,6 +119,29 @@ describe('FileValidationPipe', () => {
     });
 
     expect(pipe.transform(pdf)).toBe(pdf);
+  });
+
+  it('rejects non-PDF payload spoofed as application/pdf and removes disk temp file', () => {
+    const pipe = new FileValidationPipe();
+    const spoofedPdf = trackTempFile(
+      createTempDiskFile(TEXT_BYTES, {
+        originalname: 'invoice.pdf',
+        mimetype: 'application/pdf',
+      }),
+    );
+
+    expect(() => pipe.transform(spoofedPdf)).toThrow(BadRequestException);
+    expect(fs.existsSync(spoofedPdf.path)).toBe(false);
+  });
+
+  it('rejects PNG payload spoofed as application/pdf', () => {
+    const pipe = new FileValidationPipe();
+    const pngAsPdf = createMemoryFile(PNG_BYTES, {
+      originalname: 'fake.pdf',
+      mimetype: 'application/pdf',
+    });
+
+    expect(() => pipe.transform(pngAsPdf)).toThrow(BadRequestException);
   });
 
   it('rejects non-image payload spoofed as PNG and removes disk temp file', () => {

@@ -2,6 +2,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import {
+  detectFileMimeType,
   detectImageMimeType,
   readFileHeader,
   removeTempFile,
@@ -55,6 +56,31 @@ describe('file-signature.util', () => {
       expect(detectImageMimeType(WEBP_BYTES.subarray(0, 11))).toBeNull();
       expect(detectImageMimeType(Buffer.from('<svg></svg>'))).toBeNull();
       expect(detectImageMimeType(Buffer.from('hello world'))).toBeNull();
+    });
+  });
+
+  describe('detectFileMimeType', () => {
+    it('detects PDF signature (%PDF-)', () => {
+      expect(detectFileMimeType(Buffer.from('%PDF-1.7\n', 'ascii'))).toBe(
+        'application/pdf',
+      );
+      expect(detectFileMimeType(Buffer.from('%PDF-1.4\r\n', 'ascii'))).toBe(
+        'application/pdf',
+      );
+    });
+
+    it('detects supported image signatures via detectFileMimeType', () => {
+      expect(detectFileMimeType(JPEG_BYTES)).toBe('image/jpeg');
+      expect(detectFileMimeType(PNG_BYTES)).toBe('image/png');
+      expect(detectFileMimeType(WEBP_BYTES)).toBe('image/webp');
+      expect(detectFileMimeType(GIF89A_BYTES)).toBe('image/gif');
+    });
+
+    it('returns null for truncated or spoofed PDF headers', () => {
+      expect(detectFileMimeType(Buffer.from('%PDF', 'ascii'))).toBeNull();
+      expect(detectFileMimeType(Buffer.from(' %PDF-1.7', 'ascii'))).toBeNull();
+      expect(detectFileMimeType(Buffer.from('<html></html>'))).toBeNull();
+      expect(detectFileMimeType(Buffer.alloc(0))).toBeNull();
     });
   });
 

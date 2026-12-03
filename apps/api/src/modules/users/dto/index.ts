@@ -7,6 +7,7 @@ import {
   IsUUID,
 } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { ToBoolean } from '../../../common/decorators';
 
 export class CreateUserDto {
   @ApiProperty({ example: 'user@peykermoda.com' })
@@ -98,6 +99,7 @@ export class UserQueryDto {
   role?: string;
 
   @ApiPropertyOptional({ example: true })
+  @ToBoolean()
   @IsBoolean()
   @IsOptional()
   isActive?: boolean;

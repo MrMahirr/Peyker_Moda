@@ -12,6 +12,7 @@ import {
 } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
+import { ToBoolean } from '../../../common/decorators';
 
 export enum ProductStockStatus {
   IN_STOCK = 'IN_STOCK',
@@ -261,6 +262,7 @@ export class ProductQueryDto {
   maxPrice?: number;
 
   @ApiPropertyOptional({ example: true, description: 'Stokta var mı' })
+  @ToBoolean()
   @IsBoolean()
   @IsOptional()
   inStock?: boolean;
@@ -275,11 +277,13 @@ export class ProductQueryDto {
   stockStatus?: ProductStockStatus;
 
   @ApiPropertyOptional({ example: true, description: 'Öne çıkan' })
+  @ToBoolean()
   @IsBoolean()
   @IsOptional()
   isFeatured?: boolean;
 
   @ApiPropertyOptional({ example: true })
+  @ToBoolean()
   @IsBoolean()
   @IsOptional()
   isActive?: boolean;

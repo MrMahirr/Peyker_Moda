@@ -40,6 +40,7 @@ const emptyForm = {
 export const BulkMessageSender = () => {
     const [channelStatuses, setChannelStatuses] = useState<MessagingChannelStatus[]>([]);
     const [channelStatusUnavailable, setChannelStatusUnavailable] = useState(false);
+    const [retryingStatuses, setRetryingStatuses] = useState(false);
     const [jobs, setJobs] = useState<BulkMessageJob[]>([]);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
@@ -118,6 +119,34 @@ export const BulkMessageSender = () => {
         applyMessagingResults(results);
     };
 
+    const handleRetryChannelStatuses = async () => {
+        setRetryingStatuses(true);
+        try {
+            const statuses = (await messagingService.getChannelStatuses()) ?? [];
+            setChannelStatuses(statuses);
+            setChannelStatusUnavailable(false);
+
+            const firstAvailable = statuses.find((item) => item.available);
+            if (firstAvailable) {
+                setFormData((current) => {
+                    const currentStatus = statuses.find(
+                        (item) => item.channel === current.channel,
+                    );
+                    if (currentStatus && !currentStatus.available) {
+                        return { ...current, channel: firstAvailable.channel };
+                    }
+                    return current;
+                });
+            }
+        } catch {
+            setChannelStatuses([]);
+            setChannelStatusUnavailable(true);
+            toast.error('Kanal durumları alınamadı');
+        } finally {
+            setRetryingStatuses(false);
+        }
+    };
+
     const channelStatusMap = useMemo(
         () => new Map(channelStatuses.map((status) => [status.channel, status])),
         [channelStatuses],
@@ -129,13 +158,16 @@ export const BulkMessageSender = () => {
                 const status = channelStatusMap.get(channel);
                 const disabled = status ? !status.available : channel !== 'EMAIL';
                 const baseLabel = channelLabels[channel];
+                const disabledSuffix = channelStatusUnavailable
+                    ? ' (Durum alınamadı)'
+                    : ' (Yapılandırılmadı)';
                 return {
                     value: channel,
-                    label: disabled ? `${baseLabel} (Yapılandırılmadı)` : baseLabel,
+                    label: disabled ? `${baseLabel}${disabledSuffix}` : baseLabel,
                     disabled,
                 };
             }),
-        [channelStatusMap],
+        [channelStatusMap, channelStatusUnavailable],
     );
 
     const selectedChannelStatus = useMemo(
@@ -301,7 +333,29 @@ export const BulkMessageSender = () => {
                             }
                             options={channelOptions}
                         />
-                        {unconfiguredChannels.length > 0 && (
+                        {channelStatusUnavailable && (
+                            <div
+                                role="status"
+                                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200/80 bg-amber-50/70 px-3 py-2 text-xs text-amber-800"
+                            >
+                                <span className="inline-flex items-center gap-1.5">
+                                    <AlertCircle className="h-3.5 w-3.5 text-amber-600 shrink-0" />
+                                    Kanal durumları alınamadı, yalnızca e-posta kullanılabilir
+                                </span>
+                                <Button
+                                    type="button"
+                                    variant="ghost"
+                                    size="sm"
+                                    loading={retryingStatuses}
+                                    icon={!retryingStatuses ? <RefreshCw className="h-3.5 w-3.5" /> : undefined}
+                                    onClick={() => void handleRetryChannelStatuses()}
+                                    className="h-7 px-2 text-xs font-semibold text-amber-900 hover:bg-amber-100/80"
+                                >
+                                    Tekrar Dene
+                                </Button>
+                            </div>
+                        )}
+                        {!channelStatusUnavailable && unconfiguredChannels.length > 0 && (
                             <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-500">
                                 {unconfiguredChannels.map((channel) => {
                                     const status = channelStatusMap.get(channel);

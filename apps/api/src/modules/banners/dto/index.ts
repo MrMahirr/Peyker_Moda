@@ -7,9 +7,11 @@ import {
   IsString,
   Min,
 } from 'class-validator';
+import { ToBoolean } from '../../../common/decorators';
 
 export class BannerQueryDto {
   @ApiPropertyOptional({ example: false })
+  @ToBoolean()
   @IsBoolean()
   @IsOptional()
   includeInactive?: boolean;

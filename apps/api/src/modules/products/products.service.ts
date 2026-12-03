@@ -305,12 +305,12 @@ export class ProductsService {
     }
 
     if (query.minPrice !== undefined || query.maxPrice !== undefined) {
-      where.price = {};
+      where.basePrice = {};
       if (query.minPrice !== undefined) {
-        where.price.gte = query.minPrice;
+        where.basePrice.gte = query.minPrice;
       }
       if (query.maxPrice !== undefined) {
-        where.price.lte = query.maxPrice;
+        where.basePrice.lte = query.maxPrice;
       }
     }
 

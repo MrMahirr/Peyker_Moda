@@ -7,6 +7,7 @@ import {
   IsArray,
 } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { ToBoolean } from '../../../common/decorators';
 
 export class CreateCollectionDto {
   @ApiProperty({ example: 'Yaz 2026', description: 'Koleksiyon adı' })
@@ -74,6 +75,7 @@ export class CollectionQueryDto {
     example: true,
     description: 'Sadece aktif koleksiyonlar',
   })
+  @ToBoolean()
   @IsBoolean()
   @IsOptional()
   isActive?: boolean;

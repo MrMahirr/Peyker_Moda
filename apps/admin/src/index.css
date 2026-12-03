@@ -1,4 +1,8 @@
 @import "tailwindcss";
+@import "tw-animate-css";
+@import "./styles/dark-theme.css";
+
+@custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
   /* Primary Accent: Timeless Modern Zinc (Noir) */
@@ -93,6 +97,12 @@ select:disabled {
 /* ── Smooth transitions ────────────────────────── */
 .transition-sidebar {
   transition: width 200ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .transition-sidebar {
+    transition: none;
+  }
 }
 
 /* ── Print ──────────────────────────────────────── */

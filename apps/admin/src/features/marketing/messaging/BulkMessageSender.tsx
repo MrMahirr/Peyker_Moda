@@ -1,7 +1,20 @@
 import { useEffect, useMemo, useState } from 'react';
+import { PageHeader } from '@/components/shared/PageHeader';
+import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
-import { Loader2, Send } from 'lucide-react';
+import { Select } from '@/components/ui/Select';
+import { Textarea } from '@/components/ui/Textarea';
+import {
+    AlertCircle,
+    CheckCircle2,
+    Clock,
+    HelpCircle,
+    Loader2,
+    RefreshCw,
+    Send,
+    Users,
+} from 'lucide-react';
 import { toast } from 'sonner';
 import {
     messagingService,
@@ -9,7 +22,7 @@ import {
     type MessagingChannel,
     type MessagingChannelStatus,
 } from '../services/messaging.service';
-import { PageHeader } from '@/components/shared/PageHeader';
+import { BulkMessageJobList } from './BulkMessageJobList';
 
 const emptyForm = {
     channel: 'EMAIL' as MessagingChannel,
@@ -17,50 +30,94 @@ const emptyForm = {
     content: '',
 };
 
+const channelOptions = [{ value: 'EMAIL', label: 'E-posta' }];
+
 const channelLabels: Record<MessagingChannel, string> = {
     EMAIL: 'E-posta',
     SMS: 'SMS (Devre Dışı)',
 };
 
-const statusLabels: Record<BulkMessageJob['status'], string> = {
-    PENDING_PROVIDER: 'Provider Bekliyor',
-    QUEUED: 'Kuyrukta',
-    SENT: 'Gonderildi',
-    FAILED: 'Basarisiz',
-};
-
 export const BulkMessageSender = () => {
     const [channelStatuses, setChannelStatuses] = useState<MessagingChannelStatus[]>([]);
+    const [channelStatusUnavailable, setChannelStatusUnavailable] = useState(false);
     const [jobs, setJobs] = useState<BulkMessageJob[]>([]);
     const [loading, setLoading] = useState(true);
+    const [error, setError] = useState<string | null>(null);
     const [submitting, setSubmitting] = useState(false);
     const [formData, setFormData] = useState(emptyForm);
 
     useEffect(() => {
-        void loadMessagingData();
+        let cancelled = false;
+
+        const fetchInitial = async () => {
+            const [messagesResult, statusesResult] = await Promise.allSettled([
+                messagingService.getBulkMessages(),
+                messagingService.getChannelStatuses(),
+            ]);
+
+            if (cancelled) return;
+
+            if (messagesResult.status === 'fulfilled') {
+                setJobs(messagesResult.value);
+                setError(null);
+            } else {
+                setError('Mesaj modülü verileri yüklenemedi.');
+                toast.error('Mesaj modülü verileri yüklenemedi');
+            }
+
+            if (statusesResult.status === 'fulfilled') {
+                setChannelStatuses(statusesResult.value ?? []);
+                setChannelStatusUnavailable(false);
+            } else {
+                setChannelStatuses([]);
+                setChannelStatusUnavailable(true);
+            }
+
+            setLoading(false);
+        };
+
+        void fetchInitial();
+        return () => {
+            cancelled = true;
+        };
     }, []);
 
+    const handleRetry = async () => {
+        setLoading(true);
+        setError(null);
+
+        const [messagesResult, statusesResult] = await Promise.allSettled([
+            messagingService.getBulkMessages(),
+            messagingService.getChannelStatuses(),
+        ]);
+
+        if (messagesResult.status === 'fulfilled') {
+            setJobs(messagesResult.value);
+            setError(null);
+        } else {
+            setError('Mesaj modülü verileri yüklenemedi.');
+            toast.error('Mesaj modülü verileri yüklenemedi');
+        }
+
+        if (statusesResult.status === 'fulfilled') {
+            setChannelStatuses(statusesResult.value ?? []);
+            setChannelStatusUnavailable(false);
+        } else {
+            setChannelStatuses([]);
+            setChannelStatusUnavailable(true);
+        }
+
+        setLoading(false);
+    };
+
     const selectedChannelStatus = useMemo(
-        () =>
-            channelStatuses.find((status) => status.channel === formData.channel),
+        () => channelStatuses.find((status) => status.channel === formData.channel),
         [channelStatuses, formData.channel],
     );
 
-    const loadMessagingData = async () => {
-        try {
-            setLoading(true);
-            const messages = await messagingService.getBulkMessages();
-            setJobs(messages);
-        } catch {
-            toast.error('Mesaj modulu verileri yuklenemedi');
-        } finally {
-            setLoading(false);
-        }
-    };
-
     const handleSubmit = async () => {
         if (!formData.title.trim() || !formData.content.trim()) {
-            toast.error('Baslik ve mesaj icerigi zorunludur');
+            toast.error('Başlık ve mesaj içeriği zorunludur');
             return;
         }
 
@@ -77,12 +134,12 @@ export const BulkMessageSender = () => {
             setFormData(emptyForm);
 
             if (createdJob.status === 'PENDING_PROVIDER') {
-                toast.success('Talep kaydedildi. Provider entegrasyonu sonrasinda islenecek.');
+                toast.success('Talep kaydedildi. Sağlayıcı entegrasyonu sonrasında işlenecek.');
             } else {
-                toast.success('Toplu mesaj kuyruga alindi');
+                toast.success('Toplu mesaj kuyruğa alındı');
             }
         } catch {
-            toast.error('Toplu mesaj talebi olusturulamadi');
+            toast.error('Toplu mesaj talebi oluşturulamadı');
         } finally {
             setSubmitting(false);
         }
@@ -90,23 +147,102 @@ export const BulkMessageSender = () => {
 
     if (loading) {
         return (
-            <div className="flex items-center justify-center h-64">
+            <div className="flex flex-col items-center justify-center h-64 gap-3">
                 <Loader2 className="w-8 h-8 animate-spin text-zinc-900" />
+                <p className="text-sm font-medium text-zinc-500">
+                    Mesajlaşma verileri yükleniyor...
+                </p>
+            </div>
+        );
+    }
+
+    if (error) {
+        return (
+            <div className="space-y-6">
+                <PageHeader
+                    title="Toplu Mesaj Gönderimi"
+                    subtitle="Müşterilerinize e-posta gönderim talepleri oluşturun ve geçmişi takip edin."
+                />
+                <div className="rounded-2xl border border-red-200 bg-red-50/60 p-8 text-center">
+                    <AlertCircle className="mx-auto h-8 w-8 text-red-500 mb-3" />
+                    <p className="text-sm font-semibold text-red-700">{error}</p>
+                    <Button
+                        variant="secondary"
+                        className="mt-4"
+                        icon={<RefreshCw className="h-4 w-4" />}
+                        onClick={() => void handleRetry()}
+                    >
+                        Tekrar Dene
+                    </Button>
+                </div>
             </div>
         );
     }
 
     return (
-        <div className="p-8 space-y-6">
-            <div>
-                <PageHeader title="Toplu Mesaj Gönderimi" />
-                <p className="text-zinc-500">Müşterilerinize e-posta gönderim talepleri oluşturun.</p>
-            </div>
+        <div className="space-y-6">
+            <PageHeader
+                title="Toplu Mesaj Gönderimi"
+                subtitle="Müşterilerinize e-posta gönderim talepleri oluşturun ve geçmişi takip edin."
+            />
 
-            <div className="max-w-2xl space-y-4 bg-white p-6 rounded-2xl border border-zinc-200">
-                <div className="space-y-2">
-                    <label className="text-sm font-medium text-zinc-700">Kanal</label>
-                    <select
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+                <section className="lg:col-span-5 space-y-4 rounded-2xl border border-zinc-200/80 bg-white p-4 sm:p-6 shadow-sm">
+                    <div className="flex items-center justify-between gap-2 pb-3 border-b border-zinc-100">
+                        <h2 className="text-base font-semibold text-zinc-900">
+                            Yeni Gönderim Talebi
+                        </h2>
+                        {selectedChannelStatus ? (
+                            <Badge
+                                variant={selectedChannelStatus.available ? 'success' : 'warning'}
+                                dot
+                            >
+                                {selectedChannelStatus.available ? 'Kanal Hazır' : 'Pasif Kanal'}
+                            </Badge>
+                        ) : (
+                            <Badge variant="neutral" dot>
+                                Durum Bilinmiyor
+                            </Badge>
+                        )}
+                    </div>
+
+                    <div
+                        className={`rounded-xl border px-3.5 py-3 text-xs leading-relaxed flex items-start gap-2.5 ${
+                            selectedChannelStatus?.available
+                                ? 'border-emerald-200/80 bg-emerald-50 text-emerald-800'
+                                : selectedChannelStatus
+                                    ? 'border-amber-200/80 bg-amber-50 text-amber-800'
+                                    : 'border-zinc-200/80 bg-zinc-50 text-zinc-600'
+                        }`}
+                    >
+                        {selectedChannelStatus?.available ? (
+                            <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0 mt-0.5" />
+                        ) : selectedChannelStatus ? (
+                            <Clock className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
+                        ) : (
+                            <HelpCircle className="h-4 w-4 text-zinc-500 shrink-0 mt-0.5" />
+                        )}
+                        <div className="min-w-0 space-y-0.5">
+                            <p className="font-semibold">
+                                {channelLabels[formData.channel]} Kanal Durumu:{' '}
+                                {selectedChannelStatus
+                                    ? selectedChannelStatus.available
+                                        ? 'Aktif'
+                                        : 'Beklemede'
+                                    : 'Bilinmiyor'}
+                            </p>
+                            <p>
+                                {selectedChannelStatus
+                                    ? selectedChannelStatus.reason
+                                    : channelStatusUnavailable
+                                        ? 'Kanal durumu bilgisi sunucudan alınamadı. Talebiniz kaydedilebilir.'
+                                        : 'Seçili kanal için durum bilgisi bulunamadı.'}
+                            </p>
+                        </div>
+                    </div>
+
+                    <Select
+                        label="Kanal"
                         value={formData.channel}
                         onChange={(event) =>
                             setFormData((current) => ({
@@ -114,79 +250,45 @@ export const BulkMessageSender = () => {
                                 channel: event.target.value as MessagingChannel,
                             }))
                         }
-                        className="h-10 w-full rounded-lg border border-zinc-200 bg-white px-3 text-sm text-zinc-800 focus:outline-none focus:ring-2 focus:ring-primary/20"
-                    >
-                        <option value="EMAIL">E-posta</option>
-                    </select>
-                </div>
+                        options={channelOptions}
+                    />
 
-                <div className="space-y-2">
-                    <label className="text-sm font-medium text-zinc-700">Baslik</label>
                     <Input
-                        placeholder="Kampanya Basligi"
+                        label="Başlık"
+                        placeholder="Kampanya başlığı"
                         value={formData.title}
                         onChange={(event) =>
                             setFormData((current) => ({ ...current, title: event.target.value }))
                         }
                     />
-                </div>
 
-                <div className="space-y-2">
-                    <label className="text-sm font-medium text-zinc-700">Mesaj Icerigi</label>
-                    <textarea
-                        className="flex w-full rounded-lg border border-zinc-200 bg-white px-3 py-2 text-sm ring-offset-white placeholder:text-zinc-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/20 min-h-[140px] resize-none"
-                        placeholder="Mesajinizi buraya yazin..."
+                    <Textarea
+                        label="Mesaj İçeriği"
+                        className="min-h-36"
+                        placeholder="Mesajınızı buraya yazın..."
                         value={formData.content}
                         onChange={(event) =>
                             setFormData((current) => ({ ...current, content: event.target.value }))
                         }
                     />
-                </div>
 
-                <div className="flex justify-end pt-4">
-                    <Button onClick={handleSubmit} loading={submitting} className="font-semibold">
-                        {!submitting ? <Send className="w-4 h-4" /> : null}
-                        {selectedChannelStatus?.available ? 'Kuyruga Al' : 'Talebi Kaydet'}
-                    </Button>
-                </div>
-            </div>
-
-            <div className="space-y-3">
-                <div>
-                    <h2 className="text-lg font-bold text-zinc-900">Toplu Mesaj Talepleri</h2>
-                    <p className="text-[13px] text-zinc-500 mt-1">Olusturulan talepler entegrasyon sonrasinda islenecek.</p>
-                </div>
-
-                {jobs.length === 0 ? (
-                    <div className="rounded-2xl border border-zinc-200 bg-zinc-50 px-6 py-10 text-center text-[13px] text-zinc-500">
-                        Henuz toplu mesaj talebi olusturulmamis.
+                    <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pt-2 border-t border-zinc-100">
+                        <p className="text-xs text-zinc-500 inline-flex items-center gap-1.5">
+                            <Users className="h-3.5 w-3.5 text-zinc-400 shrink-0" />
+                            Hedef kitle: Tüm aktif müşteriler
+                        </p>
+                        <Button
+                            onClick={() => void handleSubmit()}
+                            loading={submitting}
+                            icon={!submitting ? <Send className="w-4 h-4" /> : undefined}
+                            className="w-full sm:w-auto font-semibold"
+                        >
+                            {selectedChannelStatus?.available ? 'Kuyruğa Al' : 'Talebi Kaydet'}
+                        </Button>
                     </div>
-                ) : (
-                    <div className="space-y-3">
-                        {jobs.map((job) => (
-                            <div key={job.id} className="rounded-2xl border border-zinc-200 bg-white p-4 shadow-sm">
-                                <div className="flex flex-wrap items-start justify-between gap-3">
-                                    <div className="space-y-1">
-                                        <p className="font-semibold text-zinc-900">{job.title}</p>
-                                        <div className="flex flex-wrap gap-3 text-[12px] text-zinc-500">
-                                            <span>Kanal: {channelLabels[job.channel]}</span>
-                                            <span>Hedef: {job.audience.recipientCount} musteri</span>
-                                            <span>Durum: {statusLabels[job.status]}</span>
-                                        </div>
-                                    </div>
-                                    <div className="text-right text-[11px] text-zinc-400">
-                                        <p>{new Date(job.createdAt).toLocaleString('tr-TR')}</p>
-                                        <p>{job.requestedByName ?? 'Sistem'}</p>
-                                    </div>
-                                </div>
-                                <p className="mt-3 text-[13px] text-zinc-600 whitespace-pre-wrap">{job.content}</p>
-                                <div className="mt-3 rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2 text-[12px] text-zinc-500">
-                                    {job.providerReason}
-                                </div>
-                            </div>
-                        ))}
-                    </div>
-                )}
+                </section>
+
+                <BulkMessageJobList jobs={jobs} />
             </div>
         </div>
     );

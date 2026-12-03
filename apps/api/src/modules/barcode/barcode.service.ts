@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { generateBarcode } from '../../common/utils';
+import { NOT_DELETED } from '../products/products.constants';
 
 @Injectable()
 export class BarcodeService {
@@ -42,7 +43,7 @@ export class BarcodeService {
     barcodes: { variantId: string; sku: string; barcode: string }[];
   }> {
     const variantsWithoutBarcode = await this.prisma.variant.findMany({
-      where: { barcode: null },
+      where: { barcode: null, product: NOT_DELETED },
       select: { id: true, sku: true },
     });
 

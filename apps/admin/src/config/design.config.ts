@@ -23,9 +23,9 @@ export const designTokens = {
 
     /** Sayfa başlık stilleri — PageHeader bileşeni tarafından kullanılır */
     pageHeader: {
-        title: 'text-2xl font-black tracking-tight text-zinc-900',
+        title: 'text-xl sm:text-2xl font-black tracking-tight text-zinc-900',
         subtitle: 'text-[13px] font-medium text-zinc-500 mt-1',
-        wrapper: 'flex flex-col sm:flex-row sm:items-end justify-between gap-4',
+        wrapper: 'flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between',
     },
 
     /** Kart stilleri */

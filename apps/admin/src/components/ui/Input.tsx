@@ -21,7 +21,7 @@ export const Input = React.forwardRef<HTMLInputElement, InputProps>(
         )}
         <div className="relative">
           {icon && (
-            <div className="absolute left-3 top-1/2 -translate-y-1/2 text-zinc-400">
+            <div className="pointer-events-none z-10 absolute left-3 top-1/2 -translate-y-1/2 text-zinc-400">
               {icon}
             </div>
           )}
@@ -29,8 +29,8 @@ export const Input = React.forwardRef<HTMLInputElement, InputProps>(
             ref={ref}
             id={inputId}
             className={cn(
-              "w-full h-10 rounded-lg border border-zinc-200 bg-white text-sm text-zinc-800 placeholder:text-zinc-400",
-              "focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 transition-all",
+              "w-full min-h-11 sm:min-h-0 h-10 rounded-lg border border-zinc-200 bg-white text-base sm:text-sm text-zinc-800 placeholder:text-zinc-400",
+              "focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 motion-safe:transition-all",
               icon ? "pl-10" : "pl-4",
               suffix ? "pr-10" : "pr-4",
               error && "border-red-300 focus:ring-red-200 focus:border-red-400",

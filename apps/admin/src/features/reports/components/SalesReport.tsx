@@ -1,154 +1,258 @@
-import { TrendingUp, Loader2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import {
-    AreaChart,
-    Area,
-    XAxis,
-    YAxis,
-    CartesianGrid,
-    Tooltip,
-    ResponsiveContainer,
-    Legend
-} from 'recharts';
-import { reportsService, ReportPeriod, SalesStats } from '../reports.service';
+import type { ColumnDef } from '@tanstack/react-table';
+import { AlertCircle, RefreshCw, Calendar } from 'lucide-react';
+import { reportsService, type ReportPeriod, type SalesStats } from '../reports.service';
 import { toast } from 'sonner';
+import { Select } from '@/components/ui/Select';
+import { Button } from '@/components/ui/Button';
+import { Badge } from '@/components/ui/Badge';
+import { DataGrid } from '@/components/shared/DataGrid';
+import { formatCurrency } from '@/utils/formatters';
+import { SalesTrendChart, type SalesChartPoint } from './SalesTrendChart';
+
+type KpiTone = 'blue' | 'emerald' | 'amber' | 'red';
+
+const KPI_TONE_CLASSES: Record<KpiTone, { card: string; label: string; value: string }> = {
+    blue: {
+        card: 'bg-blue-50 border-blue-200/70',
+        label: 'text-blue-700',
+        value: 'text-blue-600',
+    },
+    emerald: {
+        card: 'bg-emerald-50 border-emerald-200/70',
+        label: 'text-emerald-700',
+        value: 'text-emerald-600',
+    },
+    amber: {
+        card: 'bg-amber-50 border-amber-200/70',
+        label: 'text-amber-700',
+        value: 'text-amber-600',
+    },
+    red: {
+        card: 'bg-red-50 border-red-200/70',
+        label: 'text-red-700',
+        value: 'text-red-600',
+    },
+};
+
+const PERIOD_OPTIONS: { value: ReportPeriod; label: string }[] = [
+    { value: 'this_month', label: 'Bu Ay' },
+    { value: 'last_month', label: 'Geçen Ay' },
+    { value: 'last_3_months', label: 'Son 3 Ay' },
+    { value: 'this_year', label: 'Bu Yıl' },
+];
 
 export const SalesReport = () => {
     const [period, setPeriod] = useState<ReportPeriod>('this_month');
+    const [retryTick, setRetryTick] = useState(0);
     const [stats, setStats] = useState<SalesStats | null>(null);
-    const [loading, setLoading] = useState(true);
+    const [loadedKey, setLoadedKey] = useState<string | null>(null);
+    const [error, setError] = useState(false);
+
+    const requestKey = `${period}|${retryTick}`;
+    const loading = loadedKey !== requestKey;
 
     useEffect(() => {
+        let isMounted = true;
+
         const fetchData = async () => {
-            setLoading(true);
             try {
                 const data = await reportsService.getSalesStats(period);
-                setStats(data);
-            } catch (error) {
-                console.error("Failed to fetch sales stats", error);
-                toast.error("Satış istatistikleri yüklenemedi");
+                if (isMounted) {
+                    setStats(data);
+                    setError(false);
+                }
+            } catch (err) {
+                console.error('Failed to fetch sales stats', err);
+                if (isMounted) {
+                    setError(true);
+                    toast.error('Satış istatistikleri yüklenemedi');
+                }
             } finally {
-                setLoading(false);
+                if (isMounted) {
+                    setLoadedKey(requestKey);
+                }
             }
         };
-        fetchData();
-    }, [period]);
 
-    const formatCurrency = (amount: number) => {
-        return new Intl.NumberFormat('tr-TR', { style: 'currency', currency: 'TRY' }).format(amount);
-    };
+        fetchData();
+        return () => {
+            isMounted = false;
+        };
+    }, [period, requestKey]);
+
+    const kpiCards: { label: string; value: string; tone: KpiTone }[] = [
+        { label: 'Toplam Ciro', value: stats ? formatCurrency(stats.totalRevenue) : '—', tone: 'blue' },
+        { label: 'Net Kâr', value: stats ? formatCurrency(stats.netProfit) : '—', tone: 'emerald' },
+        { label: 'Satış Adedi', value: stats ? stats.salesCount.toString() : '—', tone: 'amber' },
+        { label: 'İade Oranı', value: stats ? `%${stats.returnRate.toFixed(1)}` : '—', tone: 'red' },
+    ];
+
+    const tableColumns: ColumnDef<SalesChartPoint>[] = [
+        {
+            accessorKey: 'date',
+            header: 'Tarih',
+            cell: ({ row }) => (
+                <span className="font-medium text-zinc-800 whitespace-nowrap">
+                    {new Date(row.original.date).toLocaleDateString('tr-TR', {
+                        day: 'numeric',
+                        month: 'long',
+                        year: 'numeric',
+                    })}
+                </span>
+            ),
+        },
+        {
+            accessorKey: 'revenue',
+            header: 'Ciro',
+            cell: ({ row }) => (
+                <span className="font-semibold text-zinc-900 tabular-nums whitespace-nowrap">
+                    {formatCurrency(row.original.revenue)}
+                </span>
+            ),
+        },
+        {
+            accessorKey: 'profit',
+            header: 'Net Kâr',
+            meta: { hideBelow: 'sm' },
+            cell: ({ row }) => (
+                <span className="font-semibold text-emerald-600 tabular-nums whitespace-nowrap">
+                    {formatCurrency(row.original.profit)}
+                </span>
+            ),
+        },
+        {
+            id: 'margin',
+            header: 'Kâr Marjı',
+            meta: { hideBelow: 'md' },
+            cell: ({ row }) => {
+                const margin =
+                    row.original.revenue > 0
+                        ? (row.original.profit / row.original.revenue) * 100
+                        : 0;
+                return (
+                    <Badge variant={margin >= 20 ? 'success' : margin > 0 ? 'info' : 'neutral'}>
+                        %{margin.toFixed(1)}
+                    </Badge>
+                );
+            },
+        },
+    ];
+
+    const periodText =
+        stats?.period?.startDate && stats?.period?.endDate
+            ? `${new Date(stats.period.startDate).toLocaleDateString('tr-TR')} – ${new Date(
+                  stats.period.endDate,
+              ).toLocaleDateString('tr-TR')}`
+            : null;
 
     return (
-        <div className="p-6 space-y-6">
-            <div className="flex justify-between items-center">
-                <h2 className="text-lg font-bold text-zinc-900">Satış & Ciro Grafikleri</h2>
-                <select 
-                    className="h-10 px-3 bg-white border border-zinc-200/80 rounded-lg text-[13px] font-semibold"
-                    value={period}
-                    onChange={(e) => setPeriod(e.target.value as ReportPeriod)}
-                >
-                    <option value="this_month">Bu Ay</option>
-                    <option value="last_month">Geçen Ay</option>
-                    <option value="last_3_months">Son 3 Ay</option>
-                    <option value="this_year">Bu Yıl</option>
-                </select>
-            </div>
-            
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-                {[
-                    { label: 'Toplam Ciro', value: stats ? formatCurrency(stats.totalRevenue) : '...', color: 'blue' },
-                    { label: 'Net Kâr', value: stats ? formatCurrency(stats.netProfit) : '...', color: 'emerald' },
-                    { label: 'Satış Adedi', value: stats ? stats.salesCount.toString() : '...', color: 'amber' },
-                    { label: 'İade Oranı', value: stats ? `%${stats.returnRate.toFixed(1)}` : '...', color: 'red' }
-                ].map(s => (
-                    <div key={s.label} className={`bg-${s.color}-50 rounded-xl p-4 border border-${s.color}-100/50`}>
-                        <p className={`text-[12px] font-semibold text-${s.color}-700`}>{s.label}</p>
-                        <p className={`text-2xl font-black mt-1 text-${s.color}-600`}>{loading ? '...' : s.value}</p>
-                    </div>
-                ))}
-            </div>
-
-            <div className="h-80 flex flex-col bg-white border border-zinc-200/80 rounded-xl p-4 shadow-sm">
-                <h3 className="text-[15px] font-bold text-zinc-800 mb-4 flex items-center">
-                    <TrendingUp className="w-4 h-4 mr-2 text-indigo-500" />
-                    Ciro & Kâr Grafiği
-                </h3>
-                <div className="flex-1 min-h-0 relative">
-                    {loading ? (
-                        <div className="absolute inset-0 flex items-center justify-center bg-white/50 z-10">
-                            <Loader2 className="w-8 h-8 animate-spin text-indigo-600" />
-                        </div>
-                    ) : null}
-                    
-                    {stats?.chartData && stats.chartData.length > 0 ? (
-                        <ResponsiveContainer width="100%" height="100%">
-                            <AreaChart data={stats.chartData} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
-                                <defs>
-                                    <linearGradient id="colorRevenue" x1="0" y1="0" x2="0" y2="1">
-                                        <stop offset="5%" stopColor="#4f46e5" stopOpacity={0.3} />
-                                        <stop offset="95%" stopColor="#4f46e5" stopOpacity={0} />
-                                    </linearGradient>
-                                    <linearGradient id="colorProfit" x1="0" y1="0" x2="0" y2="1">
-                                        <stop offset="5%" stopColor="#10b981" stopOpacity={0.3} />
-                                        <stop offset="95%" stopColor="#10b981" stopOpacity={0} />
-                                    </linearGradient>
-                                </defs>
-                                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e4e4e7" />
-                                <XAxis 
-                                    dataKey="date" 
-                                    axisLine={false} 
-                                    tickLine={false} 
-                                    tick={{ fill: '#71717a', fontSize: 12 }} 
-                                    dy={10}
-                                    tickFormatter={(val) => {
-                                        const d = new Date(val);
-                                        return `${d.getDate()} ${d.toLocaleString('tr-TR', { month: 'short' })}`;
-                                    }}
-                                />
-                                <YAxis 
-                                    axisLine={false} 
-                                    tickLine={false} 
-                                    tick={{ fill: '#71717a', fontSize: 12 }}
-                                    tickFormatter={(val) => `₺${val >= 1000 ? (val / 1000).toFixed(0) + 'k' : val}`}
-                                />
-                                <Tooltip 
-                                    contentStyle={{ borderRadius: '12px', border: 'none', boxShadow: '0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1)' }}
-                                    labelStyle={{ fontWeight: 'bold', color: '#18181b', marginBottom: '4px' }}
-                                    formatter={(value: any, name: any) => [
-                                        formatCurrency(Number(value) || 0), 
-                                        name === 'revenue' ? 'Ciro' : 'Net Kâr'
-                                    ]}
-                                    labelFormatter={(label) => new Date(label).toLocaleDateString('tr-TR', { day: 'numeric', month: 'long', year: 'numeric' })}
-                                />
-                                <Legend verticalAlign="top" height={36} iconType="circle" />
-                                <Area 
-                                    type="monotone" 
-                                    dataKey="revenue" 
-                                    name="revenue"
-                                    stroke="#4f46e5" 
-                                    strokeWidth={3}
-                                    fillOpacity={1} 
-                                    fill="url(#colorRevenue)" 
-                                />
-                                <Area 
-                                    type="monotone" 
-                                    dataKey="profit" 
-                                    name="profit"
-                                    stroke="#10b981" 
-                                    strokeWidth={3}
-                                    fillOpacity={1} 
-                                    fill="url(#colorProfit)" 
-                                />
-                            </AreaChart>
-                        </ResponsiveContainer>
-                    ) : (
-                        <div className="h-full flex items-center justify-center text-zinc-400 text-sm">
-                            Bu dönem için gösterilecek veri bulunamadı.
-                        </div>
+        <div className="p-4 sm:p-6 space-y-6 min-w-0">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="min-w-0">
+                    <h2 className="text-base sm:text-lg font-bold text-zinc-900">Satış & Ciro Grafikleri</h2>
+                    {periodText && (
+                        <p className="text-xs text-zinc-500 mt-0.5 inline-flex items-center gap-1.5">
+                            <Calendar className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+                            <span>{periodText}</span>
+                        </p>
                     )}
                 </div>
+                <div className="w-full sm:w-48">
+                    <Select
+                        aria-label="Rapor dönemi seçin"
+                        value={period}
+                        onChange={(e) => setPeriod(e.target.value as ReportPeriod)}
+                        options={PERIOD_OPTIONS}
+                    />
+                </div>
             </div>
+
+            {error && !stats && (
+                <div className="rounded-2xl border border-red-200 bg-red-50 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="flex items-start gap-2.5">
+                        <AlertCircle className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
+                        <div>
+                            <p className="text-sm font-semibold text-red-800">Satış raporu yüklenemedi</p>
+                            <p className="text-xs text-red-700 mt-0.5">Bağlantınızı kontrol edip tekrar deneyin.</p>
+                        </div>
+                    </div>
+                    <Button
+                        variant="secondary"
+                        size="sm"
+                        icon={<RefreshCw className="w-4 h-4" />}
+                        onClick={() => setRetryTick((t) => t + 1)}
+                        className="w-full sm:w-auto"
+                    >
+                        Tekrar Dene
+                    </Button>
+                </div>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                {kpiCards.map((s) => {
+                    const styles = KPI_TONE_CLASSES[s.tone];
+                    return (
+                        <div key={s.label} className={`rounded-xl p-4 sm:p-5 border min-w-0 ${styles.card}`}>
+                            <p className={`text-xs font-semibold ${styles.label}`}>{s.label}</p>
+                            <p
+                                className={`text-xl sm:text-2xl font-black mt-1.5 tabular-nums truncate ${styles.value}`}
+                                title={loading ? 'Yükleniyor...' : s.value}
+                            >
+                                {loading ? '...' : s.value}
+                            </p>
+                        </div>
+                    );
+                })}
+            </div>
+
+            <SalesTrendChart data={stats?.chartData} loading={loading} />
+
+            {stats?.chartData && stats.chartData.length > 0 && (
+                <div className="space-y-3 min-w-0">
+                    <div>
+                        <h3 className="text-sm sm:text-[15px] font-bold text-zinc-900">Dönem Günlük Özeti</h3>
+                        <p className="text-xs text-zinc-500 mt-0.5">Seçili dönemdeki ciro ve net kâr dökümü</p>
+                    </div>
+                    <DataGrid
+                        columns={tableColumns}
+                        data={stats.chartData}
+                        renderMobileCard={(item) => {
+                            const margin = item.revenue > 0 ? (item.profit / item.revenue) * 100 : 0;
+                            return (
+                                <div className="space-y-2.5">
+                                    <div className="flex items-center justify-between gap-2">
+                                        <span className="text-xs font-semibold text-zinc-700">
+                                            {new Date(item.date).toLocaleDateString('tr-TR', {
+                                                day: 'numeric',
+                                                month: 'long',
+                                                year: 'numeric',
+                                            })}
+                                        </span>
+                                        <Badge variant={margin >= 20 ? 'success' : margin > 0 ? 'info' : 'neutral'}>
+                                            Marj %{margin.toFixed(1)}
+                                        </Badge>
+                                    </div>
+                                    <div className="grid grid-cols-2 gap-3 pt-2 border-t border-zinc-100">
+                                        <div className="min-w-0">
+                                            <p className="text-[11px] font-medium text-zinc-500">Ciro</p>
+                                            <p className="text-sm font-bold text-zinc-900 tabular-nums truncate">
+                                                {formatCurrency(item.revenue)}
+                                            </p>
+                                        </div>
+                                        <div className="min-w-0 text-right">
+                                            <p className="text-[11px] font-medium text-zinc-500">Net Kâr</p>
+                                            <p className="text-sm font-bold text-emerald-600 tabular-nums truncate">
+                                                {formatCurrency(item.profit)}
+                                            </p>
+                                        </div>
+                                    </div>
+                                </div>
+                            );
+                        }}
+                    />
+                </div>
+            )}
         </div>
     );
 };
-

@@ -8,6 +8,7 @@ export interface Product {
     description?: string;
     basePrice: number;
     salePrice?: number;
+    cost?: number | null;
     currency: string;
     isActive: boolean;
     isFeatured: boolean;

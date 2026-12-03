@@ -37,6 +37,7 @@ export const BarcodeDisplay: React.FC<BarcodeDisplayProps> = ({
     const [isRendered, setIsRendered] = useState(false);
 
     useEffect(() => {
+        let isMounted = true;
         if (svgRef.current && barcode) {
             try {
                 JsBarcode(svgRef.current, barcode, {
@@ -44,11 +45,23 @@ export const BarcodeDisplay: React.FC<BarcodeDisplayProps> = ({
                     lineColor: '#000',
                     background: 'transparent'
                 });
-                setIsRendered(true);
+                requestAnimationFrame(() => {
+                    if (isMounted) {
+                        setIsRendered(true);
+                    }
+                });
             } catch (error) {
                 console.error('Barkod render hatası:', error);
+                requestAnimationFrame(() => {
+                    if (isMounted) {
+                        setIsRendered(false);
+                    }
+                });
             }
         }
+        return () => {
+            isMounted = false;
+        };
     }, [barcode]);
 
     const handlePrint = () => {

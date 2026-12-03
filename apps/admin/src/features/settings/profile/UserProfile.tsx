@@ -1,12 +1,35 @@
+import { useEffect, useState } from 'react';
 import { PageHeader } from '@/components/shared/PageHeader';
 import { useAuth } from '@/context/AuthContext';
 import { PersonalInfoForm } from './PersonalInfoForm';
 import { PasswordChangeForm } from './PasswordChangeForm';
 import { SettingsTabs } from '../components/SettingsTabs';
+import { settingsService } from '../services/settings.service';
 import { Loader2 } from 'lucide-react';
 
 export const UserProfile = () => {
-    const { user, isLoading } = useAuth();
+    const { user, isLoading, updateUser } = useAuth();
+    const [avatarUrl, setAvatarUrl] = useState<string | null | undefined>(user?.avatar);
+
+    useEffect(() => {
+        if (!user?.id) return;
+        let active = true;
+        settingsService
+            .getMyProfile()
+            .then((profile) => {
+                if (active && profile) {
+                    const nextAvatar = profile.avatar ?? null;
+                    setAvatarUrl(nextAvatar);
+                    updateUser({ avatar: nextAvatar });
+                }
+            })
+            .catch(() => {
+                // Fallback to AuthContext user avatar if /users/me fails
+            });
+        return () => {
+            active = false;
+        };
+    }, [user?.id, updateUser]);
 
     if (isLoading) {
         return (
@@ -34,6 +57,11 @@ export const UserProfile = () => {
                         firstName: user.firstName,
                         lastName: user.lastName,
                         email: user.email,
+                        avatar: avatarUrl !== undefined ? avatarUrl : (user.avatar ?? null),
+                    }}
+                    onAvatarUpdated={(nextUrl) => {
+                        setAvatarUrl(nextUrl);
+                        updateUser({ avatar: nextUrl });
                     }}
                 />
 

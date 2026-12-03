@@ -103,6 +103,7 @@ export interface AuthenticatedUser {
   email: string;
   firstName: string;
   lastName: string;
+  avatar: string | null;
   roleId: string;
   roleName: string;
 }
@@ -185,6 +186,7 @@ export class AuthService {
       email: user.email,
       firstName: user.firstName,
       lastName: user.lastName,
+      avatar: user.avatar ?? null,
       roleId: user.roleId,
       roleName: user.role.name,
     };
@@ -267,6 +269,7 @@ export class AuthService {
       email: user.email,
       firstName: user.firstName,
       lastName: user.lastName,
+      avatar: user.avatar ?? null,
       roleId: user.roleId,
       roleName: user.role.name,
     };
@@ -339,6 +342,7 @@ export class AuthService {
       email: user.email,
       firstName: user.firstName,
       lastName: user.lastName,
+      avatar: user.avatar ?? null,
       roleId: user.roleId,
       roleName: user.role.name,
     });
@@ -422,6 +426,7 @@ export class AuthService {
       email: user.email,
       firstName: user.firstName,
       lastName: user.lastName,
+      avatar: user.avatar ?? null,
       roleId: user.roleId,
       roleName: user.role.name,
     };
@@ -458,6 +463,7 @@ export class AuthService {
       email: user.email,
       firstName: user.firstName,
       lastName: user.lastName,
+      avatar: user.avatar ?? null,
       roleId: user.roleId,
       roleName: user.role.name,
     };

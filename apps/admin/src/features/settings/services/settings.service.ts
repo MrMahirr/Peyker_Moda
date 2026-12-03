@@ -76,13 +76,35 @@ export const settingsService = {
     },
 
     // Profile settings
-    async getProfile(): Promise<any> {
+    async getProfile(): Promise<{ id: string; firstName: string; lastName: string; email: string; avatar?: string | null }> {
         const response = await api.get('/auth/profile');
         return response.data.data;
     },
 
-    async updateProfile(data: { firstName?: string; lastName?: string; email?: string }): Promise<any> {
+    async getMyProfile(): Promise<{ id: string; firstName: string; lastName: string; email: string; avatar?: string | null }> {
+        const response = await api.get('/users/me');
+        return response.data.data;
+    },
+
+    async updateProfile(data: { firstName?: string; lastName?: string; email?: string }): Promise<{ id: string; firstName: string; lastName: string; email: string }> {
         const response = await api.patch('/auth/profile', data);
+        return response.data.data;
+    },
+
+    async uploadAvatar(file: File): Promise<{ id: string; avatar?: string | null }> {
+        const formData = new FormData();
+        formData.append('file', file);
+
+        const response = await api.post('/users/me/avatar', formData, {
+            headers: {
+                'Content-Type': 'multipart/form-data',
+            },
+        });
+        return response.data.data;
+    },
+
+    async removeAvatar(): Promise<{ id: string; avatar?: string | null }> {
+        const response = await api.delete('/users/me/avatar');
         return response.data.data;
     },
 

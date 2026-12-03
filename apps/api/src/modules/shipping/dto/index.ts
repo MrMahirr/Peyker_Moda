@@ -183,6 +183,41 @@ export class CreateShippingRateDto {
   isActive?: boolean;
 }
 
+export class UpdateShippingRateDto {
+  @ApiPropertyOptional({ example: 'carrier-id' })
+  @IsUUID()
+  @IsOptional()
+  carrierId?: string;
+
+  @ApiPropertyOptional({ example: 0 })
+  @IsNumber()
+  @Min(0)
+  @IsOptional()
+  minWeight?: number;
+
+  @ApiPropertyOptional({ example: 5 })
+  @IsNumber()
+  @Min(0)
+  @IsOptional()
+  maxWeight?: number;
+
+  @ApiPropertyOptional({ example: 'ISTANBUL_ICI' })
+  @IsString()
+  @IsOptional()
+  zone?: string;
+
+  @ApiPropertyOptional({ example: 89.9 })
+  @IsNumber()
+  @Min(0)
+  @IsOptional()
+  price?: number;
+
+  @ApiPropertyOptional({ example: true })
+  @IsBoolean()
+  @IsOptional()
+  isActive?: boolean;
+}
+
 export class ShippingReportQueryDto {
   @ApiProperty({ example: '2026-04-01' })
   @IsDateString()

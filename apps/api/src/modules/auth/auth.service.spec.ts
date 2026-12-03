@@ -25,6 +25,7 @@ describe('AuthService', () => {
     password: 'hashed-password',
     firstName: 'Test',
     lastName: 'User',
+    avatar: 'https://cdn.example.com/avatars/user-id-1.png',
     roleId: 'role-id-1',
     role: { id: 'role-id-1', name: 'admin' },
     isActive: true,
@@ -97,6 +98,7 @@ describe('AuthService', () => {
         email: mockUser.email,
         firstName: mockUser.firstName,
         lastName: mockUser.lastName,
+        avatar: mockUser.avatar,
         roleId: mockUser.roleId,
         roleName: mockUser.role.name,
       });
@@ -145,6 +147,7 @@ describe('AuthService', () => {
         email: mockUser.email,
         firstName: mockUser.firstName,
         lastName: mockUser.lastName,
+        avatar: mockUser.avatar,
         roleId: mockUser.roleId,
         roleName: mockUser.role.name,
       };
@@ -200,6 +203,7 @@ describe('AuthService', () => {
         email: mockUser.email,
         firstName: mockUser.firstName,
         lastName: mockUser.lastName,
+        avatar: mockUser.avatar,
         roleId: mockUser.roleId,
         roleName: mockUser.role.name,
       };
@@ -411,6 +415,35 @@ describe('AuthService', () => {
       expect(mockPrismaService.refreshToken.deleteMany).toHaveBeenCalledWith({
         where: { userId: mockUser.id },
       });
+    });
+  });
+
+  describe('getProfile', () => {
+    it('returns authenticated user profile including avatar', async () => {
+      mockPrismaService.user.findUnique.mockResolvedValue(mockUser);
+
+      const result = await service.getProfile(mockUser.id);
+
+      expect(result).toEqual({
+        id: mockUser.id,
+        email: mockUser.email,
+        firstName: mockUser.firstName,
+        lastName: mockUser.lastName,
+        avatar: mockUser.avatar,
+        roleId: mockUser.roleId,
+        roleName: mockUser.role.name,
+      });
+    });
+
+    it('returns null avatar when user has no avatar', async () => {
+      mockPrismaService.user.findUnique.mockResolvedValue({
+        ...mockUser,
+        avatar: null,
+      });
+
+      const result = await service.getProfile(mockUser.id);
+
+      expect(result.avatar).toBeNull();
     });
   });
 

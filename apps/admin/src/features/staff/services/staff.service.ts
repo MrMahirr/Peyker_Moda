@@ -29,14 +29,34 @@ export interface RoleInput {
     permissions?: { resource: string; action: string }[];
 }
 
+interface ApiPermission {
+    id?: string;
+    name?: string;
+    resource: string;
+    action: string;
+}
+
 interface ApiRole {
     id: string;
     name: string;
     displayName?: string;
     description?: string | null;
     isSystem?: boolean;
-    permissions?: { id: string; resource: string; action: string }[];
+    permissions?: ApiPermission[];
 }
+
+const toPermissionKey = (perm: { resource: string; action: string }) =>
+    `${perm.resource}:${perm.action}`;
+
+const mapRole = (role: ApiRole): Role => ({
+    id: role.id,
+    name: role.displayName || role.name,
+    description: role.description || '',
+    permissions: Array.from(
+        new Set((role.permissions ?? []).map((p) => toPermissionKey(p))),
+    ),
+    isSystem: Boolean(role.isSystem),
+});
 
 interface ApiUser {
     id: string;
@@ -119,71 +139,47 @@ export const staffService = {
     },
 
     async getPermissions(): Promise<Permission[]> {
-        const roles = await fetchRolesRaw();
+        const response = await api.get('/roles/permissions');
+        const rows = unwrapList<ApiPermission>(response.data);
         const map = new Map<string, Permission>();
-        roles.forEach((role) => {
-            role.permissions?.forEach((perm) => {
-                if (!map.has(perm.id)) {
-                    map.set(perm.id, {
-                        id: perm.id,
-                        name: `${perm.resource}:${perm.action}`,
-                        description: '',
-                        module: perm.resource,
-                    });
-                }
-            });
+        rows.forEach((perm) => {
+            const key = perm.name || toPermissionKey(perm);
+            if (!map.has(key)) {
+                map.set(key, {
+                    id: key,
+                    name: key,
+                    description: '',
+                    module: perm.resource,
+                });
+            }
         });
         return Array.from(map.values());
     },
 
     async getRoles(): Promise<Role[]> {
         const roles = await fetchRolesRaw();
-        return roles.map((role) => ({
-            id: role.id,
-            name: role.displayName || role.name,
-            description: role.description || '',
-            permissions: role.permissions?.map((p) => p.id) || [],
-            isSystem: Boolean(role.isSystem),
-        }));
+        return roles.map(mapRole);
     },
 
     async createRole(data: RoleInput): Promise<Role> {
         const response = await api.post('/roles', data);
         const role = unwrapObject<ApiRole>(response.data);
         cachedRoles = null; // Cache'i temizle
-        return {
-            id: role.id,
-            name: role.displayName || role.name,
-            description: role.description || '',
-            permissions: role.permissions?.map((p) => p.id) || [],
-            isSystem: Boolean(role.isSystem),
-        };
+        return mapRole(role);
     },
 
     async updateRole(id: string, data: Partial<RoleInput>): Promise<Role> {
         const response = await api.patch(`/roles/${id}`, data);
         const role = unwrapObject<ApiRole>(response.data);
         cachedRoles = null; // Cache'i temizle
-        return {
-            id: role.id,
-            name: role.displayName || role.name,
-            description: role.description || '',
-            permissions: role.permissions?.map((p) => p.id) || [],
-            isSystem: Boolean(role.isSystem),
-        };
+        return mapRole(role);
     },
 
     async assignPermissions(id: string, permissions: { resource: string; action: string }[]): Promise<Role> {
         const response = await api.put(`/roles/${id}/permissions`, { permissions });
         const role = unwrapObject<ApiRole>(response.data);
         cachedRoles = null; // Cache'i temizle
-        return {
-            id: role.id,
-            name: role.displayName || role.name,
-            description: role.description || '',
-            permissions: role.permissions?.map((p) => p.id) || [],
-            isSystem: Boolean(role.isSystem),
-        };
+        return mapRole(role);
     },
 
     async deleteRole(id: string): Promise<void> {

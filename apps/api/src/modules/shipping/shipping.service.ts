@@ -5,9 +5,14 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { CarrierCode, ShipmentStatus } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { CargoService } from '../cargo/cargo.service';
+import {
+  DEFAULT_BUSINESS_TIMEZONE,
+  toBusinessDayRange,
+} from '../../common/utils';
 import {
   CreateCarrierDto,
   CreateShipmentDto,
@@ -17,6 +22,7 @@ import {
   ShippingReportQueryDto,
   UpdateCarrierDto,
   UpdateShipmentStatusDto,
+  UpdateShippingRateDto,
   CarrierQueryDto,
 } from './dto';
 import {
@@ -37,7 +43,15 @@ export class ShippingService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly cargoService: CargoService,
+    private readonly configService: ConfigService,
   ) {}
+
+  private get businessTimezone(): string {
+    return this.configService.get<string>(
+      'app.businessTimezone',
+      DEFAULT_BUSINESS_TIMEZONE,
+    );
+  }
 
   async getCarriers(query: CarrierQueryDto) {
     const where: { isActive?: boolean; code?: CarrierCode } = {};
@@ -345,20 +359,90 @@ export class ShippingService {
     return toShippingRateResponse(rate);
   }
 
-  async getDeliveryReport(query: ShippingReportQueryDto) {
-    const startDate = new Date(query.startDate);
-    const endDate = new Date(`${query.endDate}T23:59:59.999Z`);
+  async updateRate(id: string, dto: UpdateShippingRateDto) {
+    const existingRate = await this.ensureRateExists(id);
 
-    if (Number.isNaN(startDate.getTime()) || Number.isNaN(endDate.getTime())) {
+    const carrierId = dto.carrierId ?? existingRate.carrierId;
+    if (dto.carrierId && dto.carrierId !== existingRate.carrierId) {
+      await this.ensureCarrierExists(dto.carrierId);
+    }
+
+    const zone = dto.zone ?? existingRate.zone;
+    const minWeight = dto.minWeight ?? Number(existingRate.minWeight);
+    const maxWeight = dto.maxWeight ?? Number(existingRate.maxWeight);
+
+    this.validateRateRange(minWeight, maxWeight);
+
+    const overlappingRate = await this.prisma.shippingRate.findFirst({
+      where: {
+        carrierId,
+        zone,
+        NOT: { id },
+        OR: [
+          {
+            minWeight: { lte: minWeight },
+            maxWeight: { gte: minWeight },
+          },
+          {
+            minWeight: { lte: maxWeight },
+            maxWeight: { gte: maxWeight },
+          },
+          {
+            minWeight: { gte: minWeight },
+            maxWeight: { lte: maxWeight },
+          },
+        ],
+      },
+    });
+
+    if (overlappingRate) {
+      throw new ConflictException(
+        'Bu firma ve bolge icin agirlik araligi cakisan bir tarife zaten mevcut',
+      );
+    }
+
+    const rate = await this.prisma.shippingRate.update({
+      where: { id },
+      data: dto,
+      include: {
+        carrier: {
+          select: { name: true },
+        },
+      },
+    });
+
+    return toShippingRateResponse(rate);
+  }
+
+  async deleteRate(id: string) {
+    await this.ensureRateExists(id);
+
+    await this.prisma.shippingRate.delete({
+      where: { id },
+    });
+
+    return { message: 'Kargo tarifesi silindi' };
+  }
+
+  async getDeliveryReport(query: ShippingReportQueryDto) {
+    const dateRange = toBusinessDayRange(
+      query.startDate,
+      query.endDate,
+      this.businessTimezone,
+    );
+
+    if (
+      !dateRange.gte ||
+      !dateRange.lte ||
+      Number.isNaN(dateRange.gte.getTime()) ||
+      Number.isNaN(dateRange.lte.getTime())
+    ) {
       throw new BadRequestException('Gecersiz tarih araligi');
     }
 
     const shipments = await this.prisma.shipment.findMany({
       where: {
-        createdAt: {
-          gte: startDate,
-          lte: endDate,
-        },
+        createdAt: dateRange,
       },
       select: {
         status: true,
@@ -419,6 +503,18 @@ export class ShippingService {
     }
 
     return shipment;
+  }
+
+  private async ensureRateExists(id: string) {
+    const rate = await this.prisma.shippingRate.findUnique({
+      where: { id },
+    });
+
+    if (!rate) {
+      throw new NotFoundException('Kargo tarifesi bulunamadi');
+    }
+
+    return rate;
   }
 
   private validateRateRange(minWeight: number, maxWeight: number) {

@@ -18,7 +18,7 @@ interface User {
     firstName: string;
     lastName: string;
     role: string;
-    avatar?: string;
+    avatar?: string | null;
 }
 
 interface RawUserPayload {
@@ -28,7 +28,7 @@ interface RawUserPayload {
     lastName: string;
     role?: string;
     roleName?: string;
-    avatar?: string;
+    avatar?: string | null;
 }
 
 interface AuthContextType {
@@ -40,6 +40,7 @@ interface AuthContextType {
     retryAuth: () => Promise<void>;
     login: (credentials: Record<string, unknown>) => Promise<void>;
     logout: () => Promise<void>;
+    updateUser: (partial: Partial<User>) => void;
 }
 
 const AUTH_ME_MAX_ATTEMPTS = 3;
@@ -50,6 +51,7 @@ const AUTH_CONNECTION_ERROR_MESSAGE = 'Sunucuya ulaşılamıyor';
 const normalizeUser = (raw: RawUserPayload): User => ({
     ...raw,
     role: raw.role || raw.roleName || '',
+    avatar: raw.avatar ?? null,
 });
 
 const delay = (ms: number): Promise<void> =>
@@ -207,6 +209,10 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         }
     }, []);
 
+    const updateUser = useCallback((partial: Partial<User>) => {
+        setUser((prev) => (prev ? { ...prev, ...partial } : prev));
+    }, []);
+
     return (
         <AuthContext.Provider
             value={{
@@ -218,6 +224,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
                 retryAuth,
                 login,
                 logout,
+                updateUser,
             }}
         >
             {children}

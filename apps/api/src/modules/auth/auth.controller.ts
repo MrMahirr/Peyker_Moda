@@ -18,6 +18,7 @@ import {
 import { AuthService } from './auth.service';
 import {
   LoginDto,
+  LogoutDto,
   RegisterDto,
   RefreshTokenDto,
   UpdateProfileDto,
@@ -65,14 +66,24 @@ export class AuthController {
   }
 
   @Post('logout')
+  @Throttle({ auth: { limit: 10, ttl: 60000 } })
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Cikis yap (refresh token ile)' })
+  @ApiResponse({ status: 200, description: 'Basarili cikis' })
+  async logout(@Body() logoutDto: LogoutDto) {
+    await this.authService.logout(logoutDto.refreshToken);
+    return { message: 'Cikis basarili' };
+  }
+
+  @Post('logout-all')
   @UseGuards(JwtAuthGuard)
   @HttpCode(HttpStatus.OK)
   @ApiBearerAuth('JWT-auth')
-  @ApiOperation({ summary: 'Cikis yap' })
-  @ApiResponse({ status: 200, description: 'Basarili cikis' })
-  async logout(@CurrentUser('id') userId: string) {
-    await this.authService.logout(userId);
-    return { message: 'Cikis basarili' };
+  @ApiOperation({ summary: 'Tum oturumlardan cikis yap' })
+  @ApiResponse({ status: 200, description: 'Tum oturumlar kapatildi' })
+  async logoutAll(@CurrentUser('id') userId: string) {
+    await this.authService.logoutAll(userId);
+    return { message: 'Tum oturumlar kapatildi' };
   }
 
   @Get('me')

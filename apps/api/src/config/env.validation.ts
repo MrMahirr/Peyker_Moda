@@ -4,6 +4,8 @@ import { DEFAULT_BUSINESS_TIMEZONE } from '../common/utils/date-range.util';
 
 const logger = new Logger('EnvValidation');
 
+export const DEFAULT_JWT_EXPIRES_IN = '15m';
+export const DEFAULT_JWT_REFRESH_EXPIRES_IN = '7d';
 export { DEFAULT_BUSINESS_TIMEZONE };
 
 function isValidTimeZone(tz: string): boolean {
@@ -26,8 +28,8 @@ export const envSchema = z.object({
   JWT_SECRET: z
     .string()
     .min(32, 'JWT_SECRET must be at least 32 characters long'),
-  JWT_EXPIRES_IN: z.string().default('15m'),
-  JWT_REFRESH_EXPIRES_IN: z.string().default('7d'),
+  JWT_EXPIRES_IN: z.string().default(DEFAULT_JWT_EXPIRES_IN),
+  JWT_REFRESH_EXPIRES_IN: z.string().default(DEFAULT_JWT_REFRESH_EXPIRES_IN),
 
   // Database (Prisma uses DATABASE_URL directly, but we can validate it here too)
   DATABASE_URL: z.string().url(),

@@ -1,5 +1,16 @@
-import React, { createContext, useContext, useState, ReactNode, useEffect } from 'react';
-import api from '../lib/axios';
+import {
+    createContext,
+    useCallback,
+    useContext,
+    useEffect,
+    useRef,
+    useState,
+    type ReactNode,
+} from 'react';
+import axios from 'axios';
+import api, { refreshClient } from '../lib/axios';
+import { broadcastAuthLogout, broadcastTokensUpdated } from '../lib/authSync';
+import { AUTH_UNAUTHORIZED_EVENT, tokenStorage } from '../lib/tokenStorage';
 
 interface User {
     id: string;
@@ -10,96 +21,205 @@ interface User {
     avatar?: string;
 }
 
+interface RawUserPayload {
+    id: string;
+    email: string;
+    firstName: string;
+    lastName: string;
+    role?: string;
+    roleName?: string;
+    avatar?: string;
+}
+
 interface AuthContextType {
     user: User | null;
     isAuthenticated: boolean;
     isLoading: boolean;
+    isRetryingAuth: boolean;
+    authError: string | null;
+    retryAuth: () => Promise<void>;
     login: (credentials: Record<string, unknown>) => Promise<void>;
-    logout: () => void;
+    logout: () => Promise<void>;
 }
+
+const AUTH_ME_MAX_ATTEMPTS = 3;
+const AUTH_ME_RETRY_BASE_DELAY_MS = 500;
+const LOGOUT_TIMEOUT_MS = 5_000;
+const AUTH_CONNECTION_ERROR_MESSAGE = 'Sunucuya ulaşılamıyor';
+
+const normalizeUser = (raw: RawUserPayload): User => ({
+    ...raw,
+    role: raw.role || raw.roleName || '',
+});
+
+const delay = (ms: number): Promise<void> =>
+    new Promise((resolve) => {
+        setTimeout(resolve, ms);
+    });
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 export const AuthProvider = ({ children }: { children: ReactNode }) => {
     const [user, setUser] = useState<User | null>(null);
     const [isLoading, setIsLoading] = useState(true);
+    const [isRetryingAuth, setIsRetryingAuth] = useState(false);
+    const [authError, setAuthError] = useState<string | null>(null);
+    const authEpochRef = useRef(0);
+    const isMountedRef = useRef(true);
 
-    useEffect(() => {
-        const checkAuth = async () => {
-            const token = localStorage.getItem('token');
-            if (token) {
-                try {
-                    const response = await api.get('/auth/me');
-                    const me = response.data?.data || response.data;
-                    setUser({
-                        ...me,
-                        role: me.role || me.roleName || '',
-                    });
-                } catch {
-                    console.error('Session expired or invalid token');
-                    localStorage.removeItem('token');
-                    localStorage.removeItem('refreshToken');
-                }
-            }
-            setIsLoading(false);
-        };
-        checkAuth();
+    const verifySession = useCallback(async (isManualRetry: boolean) => {
+        const epoch = ++authEpochRef.current;
 
-        // Global 401 hatalarını (Axios üzerinden gelen) yakalayıp kullanıcıyı logout yapıyoruz
-        const handleUnauthorized = () => {
-            console.warn('Unauthorized access detected, performing automatic logout...');
-            localStorage.removeItem('token');
-            localStorage.removeItem('refreshToken');
+        if (!tokenStorage.getAccessToken() && !tokenStorage.getRefreshToken()) {
             setUser(null);
-            // window.location.href = '/login'; // Opsiyonel yönlendirme
-        };
+            setAuthError(null);
+            setIsLoading(false);
+            setIsRetryingAuth(false);
+            return;
+        }
 
-        window.addEventListener('auth:unauthorized', handleUnauthorized as EventListener);
-        
-        return () => {
-            window.removeEventListener('auth:unauthorized', handleUnauthorized as EventListener);
-        };
+        if (isManualRetry) {
+            setIsRetryingAuth(true);
+        }
+
+        for (let attempt = 1; attempt <= AUTH_ME_MAX_ATTEMPTS; attempt += 1) {
+            try {
+                const response = await api.get('/auth/me');
+                if (!isMountedRef.current || authEpochRef.current !== epoch) {
+                    return;
+                }
+
+                const me = (response.data?.data || response.data) as RawUserPayload;
+                setUser(normalizeUser(me));
+                setAuthError(null);
+                setIsLoading(false);
+                setIsRetryingAuth(false);
+                return;
+            } catch (error) {
+                if (!isMountedRef.current || authEpochRef.current !== epoch) {
+                    return;
+                }
+
+                if (axios.isAxiosError(error) && error.response?.status === 401) {
+                    console.error('Session expired or invalid token');
+                    tokenStorage.clearTokens();
+                    setUser(null);
+                    setAuthError(null);
+                    setIsLoading(false);
+                    setIsRetryingAuth(false);
+                    return;
+                }
+
+                if (attempt < AUTH_ME_MAX_ATTEMPTS) {
+                    await delay(AUTH_ME_RETRY_BASE_DELAY_MS * 2 ** (attempt - 1));
+                    if (!isMountedRef.current || authEpochRef.current !== epoch) {
+                        return;
+                    }
+                    continue;
+                }
+
+                console.error('Failed to verify session:', error);
+                setUser(null);
+                setAuthError(AUTH_CONNECTION_ERROR_MESSAGE);
+                setIsLoading(false);
+                setIsRetryingAuth(false);
+            }
+        }
     }, []);
 
-    const login = async (credentials: Record<string, unknown>) => {
+    useEffect(() => {
+        isMountedRef.current = true;
+        void verifySession(false);
+
+        // Global 401 veya diğer sekmelerden gelen çıkış olaylarını yakala
+        const handleUnauthorized = () => {
+            authEpochRef.current += 1;
+            console.warn('Unauthorized access detected, performing automatic logout...');
+            tokenStorage.clearTokens();
+            setUser(null);
+            setAuthError(null);
+            setIsLoading(false);
+            setIsRetryingAuth(false);
+        };
+
+        window.addEventListener(AUTH_UNAUTHORIZED_EVENT, handleUnauthorized as EventListener);
+
+        return () => {
+            isMountedRef.current = false;
+            window.removeEventListener(AUTH_UNAUTHORIZED_EVENT, handleUnauthorized as EventListener);
+        };
+    }, [verifySession]);
+
+    const retryAuth = useCallback(async () => {
+        await verifySession(true);
+    }, [verifySession]);
+
+    const login = useCallback(async (credentials: Record<string, unknown>) => {
         try {
             const res = await api.post('/auth/login', credentials);
-            const data = res.data?.data || res.data; // Handles standard and our Custom Response structure
-            
+            const data = res.data?.data || res.data;
+
             if (data.accessToken) {
-                localStorage.setItem('token', data.accessToken);
-                localStorage.setItem('refreshToken', data.refreshToken);
+                authEpochRef.current += 1;
+                tokenStorage.setTokens(data.accessToken, data.refreshToken);
+                broadcastTokensUpdated(data.accessToken, data.refreshToken);
+                setAuthError(null);
+                setIsLoading(false);
+                setIsRetryingAuth(false);
+
                 if (data.user) {
-                    setUser(data.user);
+                    setUser(normalizeUser(data.user as RawUserPayload));
                 } else {
                     const meRes = await api.get('/auth/me');
-                    const me = meRes.data?.data || meRes.data;
-                    setUser({
-                        ...me,
-                        role: me.role || me.roleName || '',
-                    });
+                    const me = (meRes.data?.data || meRes.data) as RawUserPayload;
+                    setUser(normalizeUser(me));
                 }
             }
         } catch (error) {
             console.error('Login Error:', error);
             throw error;
         }
-    };
+    }, []);
 
-    const logout = async () => {
+    const logout = useCallback(async () => {
+        const epoch = ++authEpochRef.current;
+        const refreshToken = tokenStorage.getRefreshToken();
+
         try {
-            // Optional: await api.post('/auth/logout');
-        } catch (e) {
-            console.error(e);
+            if (refreshToken) {
+                await refreshClient.post(
+                    '/auth/logout',
+                    { refreshToken },
+                    { timeout: LOGOUT_TIMEOUT_MS },
+                );
+            }
+        } catch (error) {
+            console.error('Logout request failed:', error);
         } finally {
-            localStorage.removeItem('token');
-            localStorage.removeItem('refreshToken');
-            setUser(null);
+            if (authEpochRef.current === epoch) {
+                tokenStorage.clearTokens();
+                broadcastAuthLogout();
+                setUser(null);
+                setAuthError(null);
+                setIsLoading(false);
+                setIsRetryingAuth(false);
+            }
         }
-    };
+    }, []);
 
     return (
-        <AuthContext.Provider value={{ user, isAuthenticated: !!user, isLoading, login, logout }}>
+        <AuthContext.Provider
+            value={{
+                user,
+                isAuthenticated: !!user,
+                isLoading,
+                isRetryingAuth,
+                authError,
+                retryAuth,
+                login,
+                logout,
+            }}
+        >
             {children}
         </AuthContext.Provider>
     );

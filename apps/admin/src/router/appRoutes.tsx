@@ -4,6 +4,8 @@ import { LoginPage } from '@/features/auth/LoginPage';
 import { AdminLayout } from '@/components/layout/AdminLayout';
 import { PosLayout } from '@/components/layout/PosLayout';
 import { RequireRole } from '@/components/layout/RequireRole';
+import { AuthConnectionError } from '@/components/shared/AuthConnectionError';
+import { PageLoader } from '@/components/shared/PageLoader';
 import { useAuth } from '@/context/AuthContext';
 import { lazyPage } from './lazyPage';
 
@@ -36,14 +38,26 @@ const CmsPage = lazyPage(() => import('@/features/cms/CmsPage'), 'CmsPage');
 const PosPage = lazyPage(() => import('@/features/pos/PosPage'), 'PosPage');
 
 const RequireAuth = ({ children }: { children: React.ReactElement }) => {
-    const { isAuthenticated, isLoading } = useAuth();
+    const { isAuthenticated, isLoading, isRetryingAuth, authError, retryAuth } = useAuth();
     const location = useLocation();
 
     if (isLoading) {
         return (
-            <div className="min-h-screen flex items-center justify-center text-sm font-semibold text-zinc-500">
-                Yükleniyor...
+            <div className="min-h-screen flex items-center justify-center bg-background">
+                <PageLoader />
             </div>
+        );
+    }
+
+    if (authError) {
+        return (
+            <AuthConnectionError
+                message={authError}
+                isRetrying={isRetryingAuth}
+                onRetry={() => {
+                    void retryAuth();
+                }}
+            />
         );
     }
 

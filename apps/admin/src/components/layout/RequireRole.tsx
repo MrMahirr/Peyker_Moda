@@ -1,5 +1,6 @@
 import React from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
+import { AuthConnectionError } from '@/components/shared/AuthConnectionError';
 import { useAuth } from '@/context/AuthContext';
 
 interface RequireRoleProps {
@@ -8,7 +9,7 @@ interface RequireRoleProps {
 }
 
 export const RequireRole = ({ children, allowedRoles }: RequireRoleProps) => {
-    const { user, isAuthenticated, isLoading } = useAuth();
+    const { user, isAuthenticated, isLoading, isRetryingAuth, authError, retryAuth } = useAuth();
     const location = useLocation();
 
     if (isLoading) {
@@ -16,6 +17,18 @@ export const RequireRole = ({ children, allowedRoles }: RequireRoleProps) => {
             <div className="min-h-[50vh] flex items-center justify-center text-sm font-semibold text-zinc-500">
                 Yetki kontrol ediliyor...
             </div>
+        );
+    }
+
+    if (authError) {
+        return (
+            <AuthConnectionError
+                message={authError}
+                isRetrying={isRetryingAuth}
+                onRetry={() => {
+                    void retryAuth();
+                }}
+            />
         );
     }
 

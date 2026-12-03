@@ -1,25 +1,86 @@
 import { useState } from 'react';
-import {
-  ArrowUpDown,
-  CheckSquare,
-  ChevronDown,
-  Filter,
-  Search,
-  SlidersHorizontal,
-} from 'lucide-react';
+import { RotateCcw, Search, SlidersHorizontal } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
+import { Select } from '@/components/ui/Select';
 import { cn } from '@/lib/utils';
+import type { Category } from '../services/categories.service';
+import type { InventoryStatsData } from '../services/products.service';
+import type { InventoryStockFilter } from './InventoryStats';
 
-const FILTER_CHIPS = [
-  { id: 'all', label: 'Tüm Ürünler', hasDropdown: false },
-  { id: 'dresses', label: 'Elbiseler', hasDropdown: true },
-  { id: 'outerwear', label: 'Dış Giyim', hasDropdown: true },
-  { id: 'accessories', label: 'Aksesuarlar', hasDropdown: true },
-] as const;
+export type InventorySortOption =
+  | 'createdAt:desc'
+  | 'name:asc'
+  | 'basePrice:asc'
+  | 'basePrice:desc';
 
-export const InventoryFilters = () => {
+interface InventoryFiltersProps {
+  search: string;
+  onSearchChange: (value: string) => void;
+  stockStatus: InventoryStockFilter;
+  onStockStatusChange: (status: InventoryStockFilter) => void;
+  categoryId: string;
+  onCategoryChange: (categoryId: string) => void;
+  sortOption: InventorySortOption;
+  onSortChange: (option: InventorySortOption) => void;
+  categories: Category[];
+  stats?: InventoryStatsData | null;
+  onResetFilters: () => void;
+}
+
+const STOCK_FILTER_CHIPS: readonly { id: InventoryStockFilter; label: string }[] = [
+  { id: 'ALL', label: 'Tümü' },
+  { id: 'IN_STOCK', label: 'Stokta' },
+  { id: 'LOW_STOCK', label: 'Düşük Stok' },
+  { id: 'OUT_OF_STOCK', label: 'Tükendi' },
+];
+
+const SORT_OPTIONS: { value: InventorySortOption; label: string }[] = [
+  { value: 'createdAt:desc', label: 'En Yeni' },
+  { value: 'name:asc', label: 'Ad (A-Z)' },
+  { value: 'basePrice:asc', label: 'Fiyat (Artan)' },
+  { value: 'basePrice:desc', label: 'Fiyat (Azalan)' },
+];
+
+export const InventoryFilters = ({
+  search,
+  onSearchChange,
+  stockStatus,
+  onStockStatusChange,
+  categoryId,
+  onCategoryChange,
+  sortOption,
+  onSortChange,
+  categories,
+  stats,
+  onResetFilters,
+}: InventoryFiltersProps) => {
   const [showMobileFilters, setShowMobileFilters] = useState(false);
+
+  const hasActiveFilters =
+    search.trim().length > 0 ||
+    stockStatus !== 'ALL' ||
+    categoryId !== '' ||
+    sortOption !== 'createdAt:desc';
+
+  const getChipCount = (id: InventoryStockFilter): number | null => {
+    if (!stats) return null;
+    switch (id) {
+      case 'ALL':
+        return stats.totalProducts;
+      case 'IN_STOCK':
+        return stats.inStockCount;
+      case 'LOW_STOCK':
+        return stats.lowStockCount;
+      case 'OUT_OF_STOCK':
+        return stats.outOfStockCount;
+    }
+  };
+
+  const categoryOptions = categories.map((category) => ({
+    value: category.id,
+    label: category.name,
+  }));
 
   return (
     <div className="bg-surface rounded-xl border border-zinc-200/80 p-3 sm:p-4 shadow-sm">
@@ -30,9 +91,11 @@ export const InventoryFilters = () => {
             <div className="flex-1 min-w-0">
               <Input
                 icon={<Search className="w-4 h-4 text-zinc-400" />}
-                placeholder="Ürünlerde ara..."
+                placeholder="Ürün adı, SKU veya barkod ara..."
                 aria-label="Ürünlerde ara"
                 type="text"
+                value={search}
+                onChange={(event) => onSearchChange(event.target.value)}
               />
             </div>
 
@@ -50,7 +113,7 @@ export const InventoryFilters = () => {
             </Button>
           </div>
 
-          {/* Filter Chips (collapsible on mobile, always visible on sm+) */}
+          {/* Stock Status Filter Chips (collapsible on mobile, always visible on sm+) */}
           <div
             id="inventory-filters-panel"
             className={cn(
@@ -58,23 +121,39 @@ export const InventoryFilters = () => {
               showMobileFilters ? 'block' : 'hidden sm:block',
             )}
           >
-            <div className="flex items-center gap-2 overflow-x-auto snap-x pb-1 sm:pb-0 -mx-1 px-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-              {FILTER_CHIPS.map((chip, index) => {
-                const isActive = index === 0;
+            <div
+              role="group"
+              aria-label="Stok durumu filtreleri"
+              className="flex items-center gap-2 overflow-x-auto snap-x pb-1 sm:pb-0 -mx-1 px-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+            >
+              {STOCK_FILTER_CHIPS.map((chip) => {
+                const isActive = stockStatus === chip.id;
+                const count = getChipCount(chip.id);
                 return (
                   <button
                     key={chip.id}
                     type="button"
+                    aria-pressed={isActive}
+                    onClick={() => onStockStatusChange(chip.id)}
                     className={cn(
-                      'inline-flex shrink-0 snap-start min-h-11 sm:min-h-9 items-center gap-1.5 rounded-lg px-3.5 text-[13px] font-medium border whitespace-nowrap shadow-sm motion-safe:transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40',
+                      'inline-flex shrink-0 snap-start min-h-11 sm:min-h-9 items-center gap-1.5 rounded-lg px-3.5 text-[13px] font-medium border whitespace-nowrap shadow-sm motion-safe:transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 cursor-pointer',
                       isActive
                         ? 'bg-zinc-900 text-white border-zinc-900'
                         : 'bg-white text-zinc-600 hover:bg-zinc-50 border-zinc-200/80',
                     )}
                   >
                     <span>{chip.label}</span>
-                    {chip.hasDropdown && (
-                      <ChevronDown className="w-3.5 h-3.5 text-zinc-400" aria-hidden="true" />
+                    {count !== null && (
+                      <span
+                        className={cn(
+                          'text-[11px] font-semibold px-1.5 py-0.5 rounded-md tabular-nums',
+                          isActive
+                            ? 'bg-white/15 text-white'
+                            : 'bg-zinc-100 text-zinc-600',
+                        )}
+                      >
+                        {count.toLocaleString('tr-TR')}
+                      </span>
                     )}
                   </button>
                 );
@@ -83,46 +162,47 @@ export const InventoryFilters = () => {
           </div>
         </div>
 
-        {/* Toolbar Actions */}
+        {/* Category & Sort Controls */}
         <div
           className={cn(
-            'items-center justify-between sm:justify-end gap-2 pt-2 border-t border-zinc-100 sm:pt-0 sm:border-t-0 shrink-0',
+            'flex-col sm:flex-row sm:items-center sm:justify-end gap-2 pt-2 border-t border-zinc-100 sm:pt-0 sm:border-t-0 shrink-0',
             showMobileFilters ? 'flex' : 'hidden sm:flex',
           )}
         >
-          <div className="flex items-center gap-1.5">
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              aria-label="Filtre seçenekleri"
-              className="h-11 w-11 min-h-11 min-w-11 sm:h-9 sm:w-9 sm:min-h-9 sm:min-w-9 text-zinc-500 border border-zinc-200/80 sm:border-transparent hover:border-zinc-200"
-            >
-              <Filter className="w-4 h-4" />
-            </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              aria-label="Sırala"
-              className="h-11 w-11 min-h-11 min-w-11 sm:h-9 sm:w-9 sm:min-h-9 sm:min-w-9 text-zinc-500 border border-zinc-200/80 sm:border-transparent hover:border-zinc-200"
-            >
-              <ArrowUpDown className="w-4 h-4" />
-            </Button>
+          <div className="w-full sm:w-44">
+            <Select
+              aria-label="Kategori filtresi"
+              placeholder="Tüm Kategoriler"
+              placeholderSelectable
+              options={categoryOptions}
+              value={categoryId}
+              onChange={(event) => onCategoryChange(event.target.value)}
+            />
           </div>
 
-          <div className="hidden sm:block h-6 w-px bg-zinc-200 mx-1" aria-hidden="true" />
+          <div className="w-full sm:w-40">
+            <Select
+              aria-label="Sıralama"
+              options={SORT_OPTIONS}
+              value={sortOption}
+              onChange={(event) =>
+                onSortChange(event.target.value as InventorySortOption)
+              }
+            />
+          </div>
 
-          <Button
-            type="button"
-            variant="secondary"
-            size="sm"
-            className="flex-1 sm:flex-none min-h-11 sm:min-h-9"
-          >
-            <CheckSquare className="w-4 h-4 text-zinc-400" aria-hidden="true" />
-            <span>Toplu İşlem</span>
-            <ChevronDown className="w-3.5 h-3.5 text-zinc-400" aria-hidden="true" />
-          </Button>
+          {hasActiveFilters && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              icon={<RotateCcw className="w-3.5 h-3.5" />}
+              onClick={onResetFilters}
+              className="w-full sm:w-auto min-h-11 sm:min-h-9 text-zinc-600"
+            >
+              Temizle
+            </Button>
+          )}
         </div>
       </div>
     </div>

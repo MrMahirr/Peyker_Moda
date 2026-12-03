@@ -1,10 +1,13 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import type { ColumnDef } from '@tanstack/react-table';
 import { DataGrid } from '@/components/shared/DataGrid';
 import { PageHeader } from '@/components/shared/PageHeader';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
+import { Select } from '@/components/ui/Select';
+import { useDebounce } from '@/hooks/useDebounce';
+import { usePaginatedFilters } from '@/hooks/usePaginatedFilters';
 import { formatCurrency } from '@/utils/formatters';
 import { showDeleteConfirm } from '@/utils/swal';
 import {
@@ -19,41 +22,80 @@ import {
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
-import { customersService, type Customer } from '../api/customerService';
+import {
+    customersService,
+    type Customer,
+    type CustomerGroup,
+} from '../api/customerService';
 import { CustomerFormModal } from './CustomerFormModal';
 import { CustomerMobileCard } from './CustomerMobileCard';
 import { CustomerTableActions } from './CustomerTableActions';
 
+const PAGE_SIZE = 20;
+
 export const CustomerList = () => {
     const navigate = useNavigate();
     const [customers, setCustomers] = useState<Customer[]>([]);
-    const [loading, setLoading] = useState(true);
+    const [groups, setGroups] = useState<CustomerGroup[]>([]);
+    const [completedKey, setCompletedKey] = useState<string | null>(null);
     const [error, setError] = useState<string | null>(null);
     const [searchTerm, setSearchTerm] = useState('');
+    const debouncedSearch = useDebounce(searchTerm, 300);
+    const [selectedGroupId, setSelectedGroupId] = useState('');
+    const [meta, setMeta] = useState({
+        total: 0,
+        page: 1,
+        limit: PAGE_SIZE,
+        totalPages: 1,
+    });
+    const [reloadKey, setReloadKey] = useState(0);
     const [isModalOpen, setIsModalOpen] = useState(false);
     const [editingCustomer, setEditingCustomer] = useState<Customer | null>(null);
 
-    const fetchCustomers = useCallback(async () => {
-        try {
-            const response = await customersService.getAll({ limit: 50 });
-            setCustomers(response.data || []);
-            setError(null);
-        } catch (err) {
-            console.error('Customers fetch error:', err);
-            setError('Müşteriler yüklenemedi.');
-            toast.error('Müşteriler yüklenemedi', { className: 'font-medium' });
-        } finally {
-            setLoading(false);
-        }
-    }, []);
+    const filterKey = `${debouncedSearch.trim()}|${selectedGroupId}`;
+    const { page, setPage } = usePaginatedFilters(filterKey);
+
+    const requestKey = `${page}|${filterKey}|${reloadKey}`;
+    const initialLoading = completedKey === null;
+    const isFetching = completedKey !== requestKey;
 
     useEffect(() => {
         let cancelled = false;
         customersService
-            .getAll({ limit: 50 })
+            .getGroups()
+            .then((groupList) => {
+                if (!cancelled) {
+                    setGroups(groupList);
+                }
+            })
+            .catch((err) => {
+                console.error('Customer groups fetch error:', err);
+            });
+        return () => {
+            cancelled = true;
+        };
+    }, []);
+
+    useEffect(() => {
+        let cancelled = false;
+        const trimmedSearch = debouncedSearch.trim();
+
+        customersService
+            .getAll({
+                page,
+                limit: PAGE_SIZE,
+                search: trimmedSearch || undefined,
+                groupId: selectedGroupId || undefined,
+            })
             .then((response) => {
                 if (!cancelled) {
                     setCustomers(response.data || []);
+                    setMeta({
+                        total: response.meta.total,
+                        page: response.meta.page || page,
+                        limit: response.meta.limit || PAGE_SIZE,
+                        totalPages: Math.max(1, response.meta.totalPages || 1),
+                    });
                     setError(null);
                 }
             })
@@ -65,43 +107,43 @@ export const CustomerList = () => {
                 }
             })
             .finally(() => {
-                if (!cancelled) setLoading(false);
+                if (!cancelled) {
+                    setCompletedKey(requestKey);
+                }
             });
+
         return () => {
             cancelled = true;
         };
-    }, []);
+    }, [debouncedSearch, page, reloadKey, requestKey, selectedGroupId]);
 
     const handleRetry = () => {
-        setLoading(true);
+        setCompletedKey(null);
         setError(null);
-        void fetchCustomers();
+        setReloadKey((prev) => prev + 1);
     };
+
+    const handleRefresh = useCallback(() => {
+        setReloadKey((prev) => prev + 1);
+    }, []);
 
     const handleDelete = async (id: string) => {
         const result = await showDeleteConfirm('Müşteriyi Sil?', 'Bu işlem geri alınamaz!');
         if (result.isConfirmed) {
             try {
                 await customersService.delete(id);
-                setCustomers((current) => current.filter((c) => c.id !== id));
                 toast.success('Müşteri silindi', { className: 'font-medium' });
+                if (customers.length === 1 && page > 1) {
+                    setPage(page - 1);
+                } else {
+                    setReloadKey((prev) => prev + 1);
+                }
             } catch (err) {
                 console.error('Delete error:', err);
                 toast.error('Müşteri silinemedi', { className: 'font-medium' });
             }
         }
     };
-
-    const filteredData = useMemo(() => {
-        const query = searchTerm.trim().toLowerCase();
-        if (!query) return customers;
-        return customers.filter(
-            (c) =>
-                `${c.firstName} ${c.lastName}`.toLowerCase().includes(query) ||
-                (c.email?.toLowerCase().includes(query) ?? false) ||
-                c.phone.includes(searchTerm.trim()),
-        );
-    }, [customers, searchTerm]);
 
     const handleEditCustomer = (customer: Customer) => {
         setEditingCustomer(customer);
@@ -185,7 +227,7 @@ export const CustomerList = () => {
         },
     ];
 
-    if (loading) {
+    if (initialLoading) {
         return (
             <div className="flex flex-col items-center justify-center h-64 gap-3">
                 <Loader2 className="w-8 h-8 animate-spin text-zinc-900" />
@@ -194,7 +236,7 @@ export const CustomerList = () => {
         );
     }
 
-    if (error) {
+    if (error && customers.length === 0) {
         return (
             <div className="space-y-6">
                 <PageHeader
@@ -217,6 +259,11 @@ export const CustomerList = () => {
         );
     }
 
+    const groupFilterOptions = groups.map((group) => ({
+        value: group.id,
+        label: group.name,
+    }));
+
     return (
         <div className="space-y-6">
             <PageHeader
@@ -238,25 +285,47 @@ export const CustomerList = () => {
 
             <div className="bg-white rounded-2xl border border-zinc-200/80 shadow-sm p-4 sm:p-6 space-y-4">
                 <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-                    <div className="w-full sm:max-w-md">
-                        <Input
-                            icon={<Search className="h-4 w-4 text-zinc-400" />}
-                            placeholder="İsim, e-posta veya telefon ara..."
-                            value={searchTerm}
-                            onChange={(e) => setSearchTerm(e.target.value)}
-                            aria-label="Müşteri ara"
-                        />
+                    <div className="flex flex-col sm:flex-row sm:items-center gap-3 flex-1 min-w-0">
+                        <div className="w-full sm:max-w-md">
+                            <Input
+                                icon={<Search className="h-4 w-4 text-zinc-400" />}
+                                placeholder="İsim, e-posta veya telefon ara..."
+                                value={searchTerm}
+                                onChange={(e) => setSearchTerm(e.target.value)}
+                                aria-label="Müşteri ara"
+                            />
+                        </div>
+                        {groupFilterOptions.length > 0 && (
+                            <div className="w-full sm:w-48 shrink-0">
+                                <Select
+                                    aria-label="Müşteri grubu filtresi"
+                                    placeholder="Tüm Gruplar"
+                                    placeholderSelectable
+                                    options={groupFilterOptions}
+                                    value={selectedGroupId}
+                                    onChange={(e) => setSelectedGroupId(e.target.value)}
+                                />
+                            </div>
+                        )}
                     </div>
-                    <div className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-500">
+                    <div className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-500 shrink-0 tabular-nums">
                         <Users className="h-4 w-4 text-zinc-400" />
-                        <span>{filteredData.length} müşteri listeleniyor</span>
+                        <span>Toplam {meta.total.toLocaleString('tr-TR')} müşteri</span>
                     </div>
                 </div>
 
                 <DataGrid
-                    data={filteredData}
+                    data={customers}
                     columns={columns}
                     onRowClick={(customer) => navigate(`/crm/${customer.id}`)}
+                    isLoading={isFetching}
+                    serverPagination={{
+                        page,
+                        limit: PAGE_SIZE,
+                        total: meta.total,
+                        totalPages: meta.totalPages,
+                        onPageChange: setPage,
+                    }}
                     renderMobileCard={(customer) => (
                         <CustomerMobileCard
                             customer={customer}
@@ -272,7 +341,7 @@ export const CustomerList = () => {
                 isOpen={isModalOpen}
                 onClose={() => setIsModalOpen(false)}
                 customerToEdit={editingCustomer}
-                onSuccess={() => void fetchCustomers()}
+                onSuccess={handleRefresh}
             />
         </div>
     );

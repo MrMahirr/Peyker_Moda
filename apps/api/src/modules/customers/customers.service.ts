@@ -23,13 +23,28 @@ export class CustomersService {
     const where: any = {};
 
     // Arama
-    if (query.search) {
-      where.OR = [
-        { firstName: { contains: query.search, mode: 'insensitive' } },
-        { lastName: { contains: query.search, mode: 'insensitive' } },
-        { email: { contains: query.search, mode: 'insensitive' } },
-        { phone: { contains: query.search, mode: 'insensitive' } },
+    const trimmedSearch = query.search?.trim();
+    if (trimmedSearch) {
+      const searchOr: any[] = [
+        { firstName: { contains: trimmedSearch, mode: 'insensitive' } },
+        { lastName: { contains: trimmedSearch, mode: 'insensitive' } },
+        { email: { contains: trimmedSearch, mode: 'insensitive' } },
+        { phone: { contains: trimmedSearch, mode: 'insensitive' } },
       ];
+
+      const terms = trimmedSearch.split(/\s+/).filter(Boolean);
+      if (terms.length > 1) {
+        searchOr.push({
+          AND: terms.map((term) => ({
+            OR: [
+              { firstName: { contains: term, mode: 'insensitive' } },
+              { lastName: { contains: term, mode: 'insensitive' } },
+            ],
+          })),
+        });
+      }
+
+      where.OR = searchOr;
     }
 
     // Grup filtresi
@@ -50,9 +65,17 @@ export class CustomersService {
     }
 
     // Sıralama
+    const allowedSortFields = new Set([
+      'firstName',
+      'lastName',
+      'createdAt',
+      'updatedAt',
+      'totalSpent',
+      'orderCount',
+    ]);
     const orderBy: any = {};
-    if (query.sortBy) {
-      orderBy[query.sortBy] = query.sortOrder || 'asc';
+    if (query.sortBy && allowedSortFields.has(query.sortBy)) {
+      orderBy[query.sortBy] = query.sortOrder === 'desc' ? 'desc' : 'asc';
     } else {
       orderBy.createdAt = 'desc';
     }
@@ -75,19 +98,31 @@ export class CustomersService {
       this.prisma.customer.count({ where }),
     ]);
 
-    const mappedCustomers = await Promise.all(
-      customers.map(async (c) => {
-        const stats = await this.prisma.order.aggregate({
-          where: { customerId: c.id },
-          _sum: { totalAmount: true },
-        });
-        return {
-          ...c,
-          totalSpent: Number(stats._sum.totalAmount || 0),
-          orderCount: c._count?.orders || 0,
-        };
-      }),
-    );
+    const customerIds = customers.map((c) => c.id);
+    const spentByCustomerId = new Map<string, number>();
+
+    if (customerIds.length > 0) {
+      const orderTotals = await this.prisma.order.groupBy({
+        by: ['customerId'],
+        where: { customerId: { in: customerIds } },
+        _sum: { totalAmount: true },
+      });
+
+      for (const row of orderTotals) {
+        if (row.customerId) {
+          spentByCustomerId.set(
+            row.customerId,
+            Number(row._sum.totalAmount || 0),
+          );
+        }
+      }
+    }
+
+    const mappedCustomers = customers.map((c) => ({
+      ...c,
+      totalSpent: spentByCustomerId.get(c.id) ?? 0,
+      orderCount: c._count?.orders || 0,
+    }));
 
     return createPaginatedResult(mappedCustomers, total, page, limit);
   }
@@ -229,6 +264,18 @@ export class CustomersService {
       }
     }
 
+    // Grup varlığını kontrol et
+    if (createCustomerDto.groupId) {
+      const group = await this.prisma.customerGroup.findUnique({
+        where: { id: createCustomerDto.groupId },
+        select: { id: true },
+      });
+
+      if (!group) {
+        throw new NotFoundException('Müşteri grubu bulunamadı');
+      }
+    }
+
     const customer = await this.prisma.customer.create({
       data: {
         ...createCustomerDto,
@@ -273,6 +320,18 @@ export class CustomersService {
 
       if (existingPhone) {
         throw new ConflictException('Bu telefon numarası zaten kullanılıyor');
+      }
+    }
+
+    // Grup değişiyorsa varlığını kontrol et
+    if (updateCustomerDto.groupId) {
+      const group = await this.prisma.customerGroup.findUnique({
+        where: { id: updateCustomerDto.groupId },
+        select: { id: true },
+      });
+
+      if (!group) {
+        throw new NotFoundException('Müşteri grubu bulunamadı');
       }
     }
 

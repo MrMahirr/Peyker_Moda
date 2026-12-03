@@ -1,27 +1,26 @@
-import { Edit, MoreVertical, Trash2 } from 'lucide-react';
+import { Edit } from 'lucide-react';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { cn } from '@/lib/utils';
 import { formatCurrency } from '@/utils/formatters';
-import type { Product } from '../services/products.service';
+import type { Product, ProductStockStatus } from '../services/products.service';
 import { getProductPrimaryImage } from '../utils/media';
-
-type StockStatus = 'IN_STOCK' | 'LOW_STOCK' | 'OUT_OF_STOCK';
 
 interface InventoryMobileListProps {
   products: Product[];
   onSelectProduct: (id: string) => void;
+  onEditProduct?: (id: string) => void;
 }
 
 const FALLBACK_IMAGE = '/peyker-moda-kapak3.png';
 
-const calculateStatus = (stock = 0): StockStatus => {
+const calculateStatus = (stock = 0): ProductStockStatus => {
   if (stock <= 0) return 'OUT_OF_STOCK';
   if (stock <= 5) return 'LOW_STOCK';
   return 'IN_STOCK';
 };
 
-const getStockColor = (status: StockStatus) => {
+const getStockColor = (status: ProductStockStatus) => {
   switch (status) {
     case 'IN_STOCK':
       return 'bg-emerald-500';
@@ -38,6 +37,7 @@ const getStockPercentage = (current: number, max: number) =>
 export const InventoryMobileList = ({
   products,
   onSelectProduct,
+  onEditProduct,
 }: InventoryMobileListProps) => {
   return (
     <div className="md:hidden divide-y divide-zinc-100">
@@ -52,13 +52,6 @@ export const InventoryMobileList = ({
             className="p-4 space-y-3 hover:bg-zinc-50/50 active:bg-zinc-50 cursor-pointer motion-safe:transition-colors"
           >
             <div className="flex items-start gap-3">
-              <input
-                type="checkbox"
-                aria-label={`${product.name} ürününü seç`}
-                className="mt-1 rounded border-zinc-300 accent-zinc-900 w-4 h-4 shrink-0"
-                onClick={(event) => event.stopPropagation()}
-              />
-
               <img
                 src={imageUrl}
                 alt={product.name}
@@ -113,38 +106,23 @@ export const InventoryMobileList = ({
               />
             </div>
 
-            <div
-              className="flex items-center justify-end gap-1 pt-1"
-              onClick={(event) => event.stopPropagation()}
-            >
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                aria-label={`${product.name} ürününü düzenle`}
-                className="h-11 w-11 min-h-11 min-w-11 text-zinc-400 hover:text-primary hover:bg-zinc-100"
+            {onEditProduct && (
+              <div
+                className="flex items-center justify-end gap-1 pt-1"
+                onClick={(event) => event.stopPropagation()}
               >
-                <Edit className="w-4 h-4" />
-              </Button>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                aria-label={`${product.name} ürününü sil`}
-                className="h-11 w-11 min-h-11 min-w-11 text-zinc-400 hover:text-red-500 hover:bg-red-50"
-              >
-                <Trash2 className="w-4 h-4" />
-              </Button>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                aria-label={`${product.name} diğer işlemler`}
-                className="h-11 w-11 min-h-11 min-w-11 text-zinc-400 hover:text-zinc-800 hover:bg-zinc-100"
-              >
-                <MoreVertical className="w-4 h-4" />
-              </Button>
-            </div>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  aria-label={`${product.name} ürününü düzenle`}
+                  className="h-11 w-11 min-h-11 min-w-11 text-zinc-400 hover:text-primary hover:bg-zinc-100"
+                  onClick={() => onEditProduct(product.id)}
+                >
+                  <Edit className="w-4 h-4" />
+                </Button>
+              </div>
+            )}
           </div>
         );
       })}

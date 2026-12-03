@@ -27,7 +27,7 @@ export class CustomerGroupsController {
   constructor(private readonly customerGroupsService: CustomerGroupsService) {}
 
   @Get()
-  @Roles('admin', 'manager')
+  @Roles('admin', 'manager', 'staff')
   @ApiOperation({ summary: 'Müşteri grupları listesi' })
   @ApiResponse({ status: 200, description: 'Grup listesi döner' })
   async findAll() {

@@ -9,6 +9,7 @@ import {
   IsUUID,
   IsDateString,
   IsEnum,
+  ValidateIf,
 } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Gender } from '@prisma/client';
@@ -114,10 +115,11 @@ export class UpdateCustomerDto {
   @IsOptional()
   lastName?: string;
 
-  @ApiPropertyOptional({ example: 'ayse@email.com' })
+  @ApiPropertyOptional({ example: 'ayse@email.com', nullable: true })
+  @ValidateIf((_, value) => value !== null && value !== undefined)
   @IsEmail()
   @IsOptional()
-  email?: string;
+  email?: string | null;
 
   @ApiPropertyOptional({ example: '+905551234567' })
   @Transform(({ value }) => {
@@ -171,10 +173,11 @@ export class UpdateCustomerDto {
   @IsOptional()
   notes?: string;
 
-  @ApiPropertyOptional({ example: 'customer-group-uuid' })
+  @ApiPropertyOptional({ example: 'customer-group-uuid', nullable: true })
+  @ValidateIf((_, value) => value !== null && value !== undefined)
   @IsUUID()
   @IsOptional()
-  groupId?: string;
+  groupId?: string | null;
 
   @ApiPropertyOptional({ example: true })
   @IsBoolean()

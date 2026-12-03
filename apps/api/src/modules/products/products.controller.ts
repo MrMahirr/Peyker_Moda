@@ -20,6 +20,7 @@ import {
   CreateProductDto,
   UpdateProductDto,
   ProductQueryDto,
+  InventoryStatsQueryDto,
   UpdateStockDto,
 } from './dto';
 import { JwtAuthGuard, RolesGuard } from '../../common/guards';
@@ -35,6 +36,16 @@ export class ProductsController {
   @ApiResponse({ status: 200, description: 'Ürün listesi döner' })
   async findAll(@Query() query: ProductQueryDto) {
     return this.productsService.findAll(query);
+  }
+
+  @Get('inventory-stats')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin', 'manager', 'staff')
+  @ApiBearerAuth('JWT-auth')
+  @ApiOperation({ summary: 'Envanter özet istatistikleri (aggregate)' })
+  @ApiResponse({ status: 200, description: 'Envanter istatistikleri döner' })
+  async getInventoryStats(@Query() query: InventoryStatsQueryDto) {
+    return this.productsService.getInventoryStats(query.threshold);
   }
 
   @Get('search')

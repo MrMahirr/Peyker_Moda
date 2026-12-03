@@ -4,13 +4,14 @@ import {
   ConflictException,
   Logger,
 } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { UploadService } from '../upload/upload.service';
 import {
   CreateProductDto,
   UpdateProductDto,
   ProductQueryDto,
-  UpdateStockDto,
+  ProductStockStatus,
 } from './dto';
 import {
   slugify,
@@ -18,9 +19,58 @@ import {
   createPaginatedResult,
   generateBarcode,
 } from '../../common/utils';
-import { NOT_DELETED } from './products.constants';
+import { LOW_STOCK_THRESHOLD, NOT_DELETED } from './products.constants';
 
 export { NOT_DELETED };
+
+const PRODUCT_LIST_INCLUDE = {
+  category: { select: { id: true, name: true, slug: true } },
+  variants: {
+    select: {
+      id: true,
+      sku: true,
+      stock: true,
+      size: true,
+      color: true,
+      price: true,
+    },
+  },
+} as const;
+
+const ALLOWED_SORT_FIELDS: Record<string, string> = {
+  name: 'name',
+  sku: 'sku',
+  price: 'basePrice',
+  basePrice: 'basePrice',
+  createdAt: 'createdAt',
+  updatedAt: 'updatedAt',
+};
+
+const STOCK_SORT_ORDER_SQL: Record<
+  string,
+  { asc: Prisma.Sql; desc: Prisma.Sql }
+> = {
+  name: {
+    asc: Prisma.sql`ps.name ASC, ps.id ASC`,
+    desc: Prisma.sql`ps.name DESC, ps.id DESC`,
+  },
+  sku: {
+    asc: Prisma.sql`ps.sku ASC, ps.id ASC`,
+    desc: Prisma.sql`ps.sku DESC, ps.id DESC`,
+  },
+  basePrice: {
+    asc: Prisma.sql`ps."basePrice" ASC, ps.id ASC`,
+    desc: Prisma.sql`ps."basePrice" DESC, ps.id DESC`,
+  },
+  createdAt: {
+    asc: Prisma.sql`ps."createdAt" ASC, ps.id ASC`,
+    desc: Prisma.sql`ps."createdAt" DESC, ps.id DESC`,
+  },
+  updatedAt: {
+    asc: Prisma.sql`ps."updatedAt" ASC, ps.id ASC`,
+    desc: Prisma.sql`ps."updatedAt" DESC, ps.id DESC`,
+  },
+};
 
 @Injectable()
 export class ProductsService {
@@ -35,11 +85,205 @@ export class ProductsService {
     return `${value}__deleted_${deletedAtMs}`;
   }
 
+  private escapeLikePattern(value: string): string {
+    return value.replace(/[\\%_]/g, '\\$&');
+  }
+
+  private calculatePositiveTotalStock(
+    variants: Array<{ stock: number }>,
+  ): number {
+    return variants.reduce((sum, v) => sum + Math.max(v.stock, 0), 0);
+  }
+
+  private mapProductWithStock<
+    T extends {
+      variants: Array<{ stock: number }>;
+      images: unknown;
+    },
+  >(product: T) {
+    return {
+      ...product,
+      totalStock: this.calculatePositiveTotalStock(product.variants),
+      primaryImage:
+        Array.isArray(product.images) && product.images.length > 0
+          ? product.images[0].url || null
+          : null,
+    };
+  }
+
+  /**
+   * Tek doğruluk kaynağı: silinmemiş ürünler için varyant bazlı pozitif toplam stok ve değer CTE'si.
+   * total_stock = SUM(GREATEST(stock, 0)), varyantsız ürünler için 0.
+   */
+  private buildProductStockCte(
+    productConditions: Prisma.Sql[] = [],
+  ): Prisma.Sql {
+    const whereConditions: Prisma.Sql[] = [
+      Prisma.sql`p."deletedAt" IS NULL`,
+      ...productConditions,
+    ];
+    const whereClause = Prisma.join(whereConditions, ' AND ');
+
+    return Prisma.sql`
+      WITH product_stock AS (
+        SELECT
+          p.id,
+          p.name,
+          p.sku,
+          p."basePrice",
+          p."createdAt",
+          p."updatedAt",
+          COALESCE(SUM(GREATEST(v.stock, 0)), 0)::int AS total_stock,
+          COALESCE(SUM(GREATEST(v.stock, 0) * COALESCE(v.price, p."basePrice")), 0)::float AS stock_value
+        FROM products p
+        LEFT JOIN variants v ON v."productId" = p.id
+        WHERE ${whereClause}
+        GROUP BY p.id, p.name, p.sku, p."basePrice", p."createdAt", p."updatedAt"
+      )
+    `;
+  }
+
+  private buildStockStatusCondition(
+    stockStatus: ProductStockStatus,
+    threshold = LOW_STOCK_THRESHOLD,
+  ): Prisma.Sql {
+    switch (stockStatus) {
+      case ProductStockStatus.OUT_OF_STOCK:
+        return Prisma.sql`ps.total_stock <= 0`;
+      case ProductStockStatus.LOW_STOCK:
+        return Prisma.sql`ps.total_stock > 0 AND ps.total_stock <= ${threshold}`;
+      case ProductStockStatus.IN_STOCK:
+        return Prisma.sql`ps.total_stock > ${threshold}`;
+    }
+  }
+
+  private buildProductFilterSqlConditions(
+    query: ProductQueryDto,
+  ): Prisma.Sql[] {
+    const conditions: Prisma.Sql[] = [];
+
+    if (query.search) {
+      const pattern = `%${this.escapeLikePattern(query.search)}%`;
+      conditions.push(
+        Prisma.sql`(
+          p.name ILIKE ${pattern} ESCAPE '\\'
+          OR p.sku ILIKE ${pattern} ESCAPE '\\'
+          OR p.barcode ILIKE ${pattern} ESCAPE '\\'
+          OR p.brand ILIKE ${pattern} ESCAPE '\\'
+        )`,
+      );
+    }
+
+    if (query.categoryId) {
+      conditions.push(Prisma.sql`p."categoryId" = ${query.categoryId}`);
+    }
+
+    if (query.brand) {
+      const brandPattern = `%${this.escapeLikePattern(query.brand)}%`;
+      conditions.push(Prisma.sql`p.brand ILIKE ${brandPattern} ESCAPE '\\'`);
+    }
+
+    if (query.minPrice !== undefined) {
+      conditions.push(Prisma.sql`p."basePrice" >= ${query.minPrice}`);
+    }
+
+    if (query.maxPrice !== undefined) {
+      conditions.push(Prisma.sql`p."basePrice" <= ${query.maxPrice}`);
+    }
+
+    if (query.inStock !== undefined) {
+      conditions.push(
+        query.inStock
+          ? Prisma.sql`EXISTS (SELECT 1 FROM variants v_in WHERE v_in."productId" = p.id AND v_in.stock > 0)`
+          : Prisma.sql`NOT EXISTS (SELECT 1 FROM variants v_in WHERE v_in."productId" = p.id AND v_in.stock <> 0)`,
+      );
+    }
+
+    if (query.isFeatured !== undefined) {
+      conditions.push(Prisma.sql`p."isFeatured" = ${query.isFeatured}`);
+    }
+
+    if (query.isActive !== undefined) {
+      conditions.push(Prisma.sql`p."isActive" = ${query.isActive}`);
+    }
+
+    return conditions;
+  }
+
   /**
    * Ürün listesi (filtreleme ve sayfalama ile)
    */
   async findAll(query: ProductQueryDto) {
     const { page, limit, skip } = getPaginationParams(query);
+
+    const hasAllowedSort = Boolean(
+      query.sortBy && ALLOWED_SORT_FIELDS[query.sortBy],
+    );
+    const sortField = hasAllowedSort
+      ? ALLOWED_SORT_FIELDS[query.sortBy as string]
+      : 'createdAt';
+    const sortDirection: 'asc' | 'desc' = hasAllowedSort
+      ? query.sortOrder === 'desc'
+        ? 'desc'
+        : 'asc'
+      : 'desc';
+
+    if (query.stockStatus) {
+      const productConditions = this.buildProductFilterSqlConditions(query);
+      const stockCte = this.buildProductStockCte(productConditions);
+      const statusCondition = this.buildStockStatusCondition(
+        query.stockStatus,
+        LOW_STOCK_THRESHOLD,
+      );
+      const orderBySql = STOCK_SORT_ORDER_SQL[sortField][sortDirection];
+
+      const [pageIdRows, countRows] = await Promise.all([
+        this.prisma.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+          ${stockCte}
+          SELECT ps.id
+          FROM product_stock ps
+          WHERE ${statusCondition}
+          ORDER BY ${orderBySql}
+          LIMIT ${limit}
+          OFFSET ${skip}
+        `),
+        this.prisma.$queryRaw<Array<{ total: number | bigint | string }>>(
+          Prisma.sql`
+            ${stockCte}
+            SELECT COUNT(*)::int AS total
+            FROM product_stock ps
+            WHERE ${statusCondition}
+          `,
+        ),
+      ]);
+
+      const total = Number(countRows[0]?.total ?? 0);
+      const pageIds = pageIdRows.map((row) => row.id);
+      if (pageIds.length === 0) {
+        return createPaginatedResult([], total, page, limit);
+      }
+
+      const products = await this.prisma.product.findMany({
+        where: { id: { in: pageIds }, ...NOT_DELETED },
+        include: PRODUCT_LIST_INCLUDE,
+      });
+
+      const productById = new Map(
+        products.map((product) => [product.id, product]),
+      );
+      const orderedProducts = pageIds
+        .map((id) => productById.get(id))
+        .filter((product): product is (typeof products)[number] =>
+          Boolean(product),
+        );
+
+      return createPaginatedResult(
+        orderedProducts.map((product) => this.mapProductWithStock(product)),
+        total,
+        page,
+        limit,
+      );
+    }
 
     const where: any = { ...NOT_DELETED };
 
@@ -84,12 +328,9 @@ export class ProductsService {
       where.isActive = query.isActive;
     }
 
-    const orderBy: any = {};
-    if (query.sortBy) {
-      orderBy[query.sortBy] = query.sortOrder || 'asc';
-    } else {
-      orderBy.createdAt = 'desc';
-    }
+    const orderBy: Record<string, 'asc' | 'desc'> = {
+      [sortField]: sortDirection,
+    };
 
     const [products, total] = await Promise.all([
       this.prisma.product.findMany({
@@ -97,33 +338,68 @@ export class ProductsService {
         skip,
         take: limit,
         orderBy,
-        include: {
-          category: { select: { id: true, name: true, slug: true } },
-          variants: {
-            select: {
-              id: true,
-              sku: true,
-              stock: true,
-              size: true,
-              color: true,
-              price: true,
-            },
-          },
-        },
+        include: PRODUCT_LIST_INCLUDE,
       }),
       this.prisma.product.count({ where }),
     ]);
 
-    const productsWithStock = products.map((product) => ({
-      ...product,
-      totalStock: product.variants.reduce((sum, v) => sum + v.stock, 0),
-      primaryImage:
-        Array.isArray(product.images) && product.images.length > 0
-          ? (product.images[0] as any).url || null
-          : null,
-    }));
+    const productsWithStock = products.map((product) =>
+      this.mapProductWithStock(product),
+    );
 
     return createPaginatedResult(productsWithStock, total, page, limit);
+  }
+
+  /**
+   * Envanter özet istatistikleri (tek CTE sorgusu ile COUNT FILTER + toplam adet/değer)
+   */
+  async getInventoryStats(threshold = LOW_STOCK_THRESHOLD) {
+    const stockCte = this.buildProductStockCte();
+    const inCondition = this.buildStockStatusCondition(
+      ProductStockStatus.IN_STOCK,
+      threshold,
+    );
+    const lowCondition = this.buildStockStatusCondition(
+      ProductStockStatus.LOW_STOCK,
+      threshold,
+    );
+    const outCondition = this.buildStockStatusCondition(
+      ProductStockStatus.OUT_OF_STOCK,
+      threshold,
+    );
+
+    const rows = await this.prisma.$queryRaw<
+      Array<{
+        totalProducts: number | bigint | string;
+        inStockCount: number | bigint | string;
+        lowStockCount: number | bigint | string;
+        outOfStockCount: number | bigint | string;
+        totalStockUnits: number | bigint | string;
+        totalStockValue: number | string | null;
+      }>
+    >(Prisma.sql`
+      ${stockCte}
+      SELECT
+        COUNT(*)::int AS "totalProducts",
+        COUNT(*) FILTER (WHERE ${inCondition})::int AS "inStockCount",
+        COUNT(*) FILTER (WHERE ${lowCondition})::int AS "lowStockCount",
+        COUNT(*) FILTER (WHERE ${outCondition})::int AS "outOfStockCount",
+        COALESCE(SUM(ps.total_stock), 0)::int AS "totalStockUnits",
+        COALESCE(SUM(ps.stock_value), 0)::float AS "totalStockValue"
+      FROM product_stock ps
+    `);
+
+    const row = rows[0];
+
+    return {
+      totalProducts: Number(row?.totalProducts ?? 0),
+      inStockCount: Number(row?.inStockCount ?? 0),
+      lowStockCount: Number(row?.lowStockCount ?? 0),
+      outOfStockCount: Number(row?.outOfStockCount ?? 0),
+      totalStockUnits: Number(row?.totalStockUnits ?? 0),
+      totalStockValue: Number(row?.totalStockValue ?? 0),
+      threshold,
+    };
   }
 
   /**
@@ -144,7 +420,7 @@ export class ProductsService {
 
     return {
       ...product,
-      totalStock: product.variants.reduce((sum, v) => sum + v.stock, 0),
+      totalStock: this.calculatePositiveTotalStock(product.variants),
     };
   }
 
@@ -207,7 +483,7 @@ export class ProductsService {
         Array.isArray(p.images) && p.images.length > 0
           ? (p.images[0] as any).url || null
           : null,
-      totalStock: p.variants.reduce((sum, v) => sum + v.stock, 0),
+      totalStock: this.calculatePositiveTotalStock(p.variants),
     }));
   }
 
@@ -237,7 +513,7 @@ export class ProductsService {
       });
     }
 
-    let processedVariants: any[] = [];
+    const processedVariants: any[] = [];
     if (variants?.length) {
       for (const v of variants) {
         let barcode = v.barcode;

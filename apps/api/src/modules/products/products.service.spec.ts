@@ -1,7 +1,9 @@
 import { NotFoundException } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { Test, TestingModule } from '@nestjs/testing';
 import { PrismaService } from '../../prisma/prisma.service';
 import { UploadService } from '../upload/upload.service';
+import { ProductStockStatus } from './dto';
 import { ProductsService } from './products.service';
 
 describe('ProductsService', () => {
@@ -42,6 +44,7 @@ describe('ProductsService', () => {
 
   const mockPrismaService = {
     $transaction: jest.fn(),
+    $queryRaw: jest.fn(),
     product: {
       findMany: jest.fn(),
       findUnique: jest.fn(),
@@ -58,6 +61,8 @@ describe('ProductsService', () => {
       update: jest.fn(),
       delete: jest.fn(),
       create: jest.fn(),
+      groupBy: jest.fn(),
+      aggregate: jest.fn(),
     },
     media: {
       findMany: jest.fn(),
@@ -141,6 +146,184 @@ describe('ProductsService', () => {
           }),
         }),
       );
+    });
+
+    it('should filter by OUT_OF_STOCK status via shared stock CTE', async () => {
+      mockPrismaService.$queryRaw
+        .mockResolvedValueOnce([{ id: 'product-out-1' }])
+        .mockResolvedValueOnce([{ total: 1 }]);
+      mockPrismaService.product.findMany.mockResolvedValue([
+        {
+          ...mockProduct,
+          id: 'product-out-1',
+          variants: [],
+        },
+      ]);
+
+      const result = await service.findAll({
+        stockStatus: ProductStockStatus.OUT_OF_STOCK,
+        page: 1,
+        limit: 10,
+      });
+
+      expect(mockPrismaService.$queryRaw).toHaveBeenCalledTimes(2);
+      const idQuery = mockPrismaService.$queryRaw.mock
+        .calls[0][0] as Prisma.Sql;
+      expect(idQuery.sql).toContain('WITH product_stock AS');
+      expect(idQuery.sql).toContain('COALESCE(SUM(GREATEST(v.stock, 0)), 0)');
+      expect(idQuery.sql).toContain('LEFT JOIN variants v');
+      expect(idQuery.sql).toContain('p."deletedAt" IS NULL');
+      expect(idQuery.sql).toContain('ps.total_stock <= 0');
+      expect(idQuery.sql).toContain('LIMIT');
+      expect(idQuery.sql).toContain('OFFSET');
+      expect(idQuery.values).toEqual([10, 0]);
+
+      expect(mockPrismaService.product.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: { in: ['product-out-1'] }, deletedAt: null },
+        }),
+      );
+      expect(result.data).toHaveLength(1);
+      expect(result.data[0].totalStock).toBe(0);
+      expect(result.meta.total).toBe(1);
+    });
+
+    it('should filter by LOW_STOCK via parameterized CTE, push down sort/pagination, and preserve SQL order', async () => {
+      mockPrismaService.$queryRaw
+        .mockResolvedValueOnce([{ id: 'product-id-2' }, { id: 'product-id-1' }])
+        .mockResolvedValueOnce([{ total: 12 }]);
+      mockPrismaService.product.findMany.mockResolvedValue([
+        {
+          ...mockProduct,
+          id: 'product-id-1',
+          name: 'First Returned From DB',
+          variants: [
+            { ...mockProduct.variants[0], stock: 3 },
+            { ...mockProduct.variants[0], id: 'variant-id-neg', stock: -5 },
+          ],
+        },
+        {
+          ...mockProduct,
+          id: 'product-id-2',
+          name: 'Second Returned From DB',
+          variants: [{ ...mockProduct.variants[0], stock: 2 }],
+        },
+      ]);
+
+      const result = await service.findAll({
+        stockStatus: ProductStockStatus.LOW_STOCK,
+        search: 'blazer',
+        categoryId: 'category-id-1',
+        isActive: true,
+        sortBy: 'basePrice',
+        sortOrder: 'asc',
+        page: 2,
+        limit: 10,
+      });
+
+      expect(mockPrismaService.variant.groupBy).not.toHaveBeenCalled();
+      expect(mockPrismaService.$queryRaw).toHaveBeenCalledTimes(2);
+
+      const idQuery = mockPrismaService.$queryRaw.mock
+        .calls[0][0] as Prisma.Sql;
+      expect(idQuery.sql).toContain('WITH product_stock AS');
+      expect(idQuery.sql).toContain('p."categoryId" =');
+      expect(idQuery.sql).toContain('p."isActive" =');
+      expect(idQuery.sql).toContain('ps.total_stock > 0 AND ps.total_stock <=');
+      expect(idQuery.sql).toContain('ORDER BY ps."basePrice" ASC, ps.id ASC');
+      expect(idQuery.values).toEqual([
+        '%blazer%',
+        '%blazer%',
+        '%blazer%',
+        '%blazer%',
+        'category-id-1',
+        true,
+        5,
+        10,
+        10,
+      ]);
+
+      expect(mockPrismaService.product.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            id: { in: ['product-id-2', 'product-id-1'] },
+            deletedAt: null,
+          },
+        }),
+      );
+      expect(result.data.map((p) => p.id)).toEqual([
+        'product-id-2',
+        'product-id-1',
+      ]);
+      expect(result.data[1].totalStock).toBe(3);
+      expect(result.meta.total).toBe(12);
+      expect(result.meta.page).toBe(2);
+    });
+
+    it('should return empty page when IN_STOCK CTE matches no products', async () => {
+      mockPrismaService.$queryRaw
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([{ total: 0 }]);
+
+      const result = await service.findAll({
+        stockStatus: ProductStockStatus.IN_STOCK,
+        page: 1,
+        limit: 10,
+      });
+
+      expect(result.data).toEqual([]);
+      expect(result.meta.total).toBe(0);
+      expect(mockPrismaService.product.findMany).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('getInventoryStats', () => {
+    it('should compute all inventory buckets, units, and value in one CTE query', async () => {
+      mockPrismaService.$queryRaw.mockResolvedValue([
+        {
+          totalProducts: 120,
+          inStockCount: 83,
+          lowStockCount: 22,
+          outOfStockCount: 15,
+          totalStockUnits: 1850,
+          totalStockValue: 245000.5,
+        },
+      ]);
+
+      const result = await service.getInventoryStats(7);
+
+      expect(mockPrismaService.$queryRaw).toHaveBeenCalledTimes(1);
+      expect(mockPrismaService.product.count).not.toHaveBeenCalled();
+      expect(mockPrismaService.variant.groupBy).not.toHaveBeenCalled();
+      expect(mockPrismaService.variant.aggregate).not.toHaveBeenCalled();
+
+      const statsQuery = mockPrismaService.$queryRaw.mock
+        .calls[0][0] as Prisma.Sql;
+      expect(statsQuery.sql).toContain('WITH product_stock AS');
+      expect(statsQuery.sql).toContain(
+        'COALESCE(SUM(GREATEST(v.stock, 0)), 0)',
+      );
+      expect(statsQuery.sql).toContain('p."deletedAt" IS NULL');
+      expect(statsQuery.sql).toContain(
+        'COUNT(*) FILTER (WHERE ps.total_stock >',
+      );
+      expect(statsQuery.sql).toContain(
+        'COUNT(*) FILTER (WHERE ps.total_stock > 0 AND ps.total_stock <=',
+      );
+      expect(statsQuery.sql).toContain(
+        'COUNT(*) FILTER (WHERE ps.total_stock <= 0)',
+      );
+      expect(statsQuery.values).toEqual([7, 7]);
+
+      expect(result).toEqual({
+        totalProducts: 120,
+        inStockCount: 83,
+        lowStockCount: 22,
+        outOfStockCount: 15,
+        totalStockUnits: 1850,
+        totalStockValue: 245000.5,
+        threshold: 7,
+      });
     });
   });
 

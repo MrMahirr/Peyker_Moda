@@ -6,8 +6,15 @@ import { usePosHotkeys } from "./usePosHotkeys";
 import { type PosSession, posService } from "../services/pos.service";
 
 export function usePosCartActions() {
-  const { cart, removeFromCart, updateQuantity, clearCart, totals, addToCart } =
-    usePos();
+  const {
+    cart,
+    taxRate,
+    removeFromCart,
+    updateQuantity,
+    clearCart,
+    totals,
+    addToCart,
+  } = usePos();
   const [isPaymentModalOpen, setIsPaymentModalOpen] = useState(false);
   const [isReturnModalOpen, setIsReturnModalOpen] = useState(false);
   const [isCashDrawerOpen, setIsCashDrawerOpen] = useState(false);
@@ -23,7 +30,10 @@ export function usePosCartActions() {
     [cart],
   );
 
-  const saleTotals = useMemo(() => calculateTotals(saleItems), [saleItems]);
+  const saleTotals = useMemo(
+    () => calculateTotals(saleItems, taxRate),
+    [saleItems, taxRate],
+  );
 
   const hasReturnItems = useMemo(
     () => cart.some((item) => item.lineType === "RETURN"),
@@ -257,6 +267,7 @@ export function usePosCartActions() {
 
   return {
     cart,
+    taxRate,
     totals,
     saleTotals,
     hasReturnItems,

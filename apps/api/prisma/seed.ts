@@ -112,6 +112,19 @@ async function ensureDefaultCarriers() {
   console.log('Default carriers ensured');
 }
 
+async function ensureDefaultSettings() {
+  await prisma.setting.upsert({
+    where: { key: 'taxRate' },
+    update: {},
+    create: {
+      key: 'taxRate',
+      value: '20',
+    },
+  });
+
+  console.log('Default settings ensured (taxRate=20)');
+}
+
 async function main() {
   console.log('Seeding database...');
 
@@ -211,6 +224,7 @@ async function main() {
 
   await ensureAdminUser(adminRole.id);
   await ensureDefaultCarriers();
+  await ensureDefaultSettings();
 
   const categories = [
     {

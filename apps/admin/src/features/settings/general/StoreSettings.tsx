@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useLocation } from 'react-router-dom';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { Textarea } from '@/components/ui/Textarea';
@@ -8,6 +9,7 @@ import { settingsService } from '../services/settings.service';
 import { toast } from 'sonner';
 import { PageHeader } from '@/components/shared/PageHeader';
 import { SettingsTabs } from '../components/SettingsTabs';
+import { TaxSettingsCard } from './TaxSettingsCard';
 
 type UploadedImageItem = string | { url?: string };
 
@@ -21,6 +23,7 @@ interface StoreSettingsForm {
 }
 
 export const StoreSettings = () => {
+    const location = useLocation();
     const [form, setForm] = useState<StoreSettingsForm>({
         storeName: '',
         storeAddress: '',
@@ -68,6 +71,14 @@ export const StoreSettings = () => {
             isMounted = false;
         };
     }, []);
+
+    useEffect(() => {
+        if (!loading && location.hash === '#vergi-ayarlari') {
+            document
+                .getElementById('vergi-ayarlari')
+                ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+    }, [loading, location.hash]);
 
     const handleSave = async () => {
         setSaving(true);
@@ -214,6 +225,8 @@ export const StoreSettings = () => {
                     </div>
                 </div>
             )}
+
+            <TaxSettingsCard />
         </div>
     );
 };

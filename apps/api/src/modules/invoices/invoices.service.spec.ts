@@ -1,9 +1,11 @@
 import { DEFAULT_TAX_RATE } from '../../common/utils';
 import { PrismaService } from '../../prisma/prisma.service';
+import { TaxSettingsService } from '../settings/tax-settings.service';
 import { InvoicesService } from './invoices.service';
 
 describe('InvoicesService', () => {
   let service: InvoicesService;
+  let taxSettingsService: TaxSettingsService;
   let prisma: {
     order: { findUnique: jest.Mock };
     invoice: { create: jest.Mock };
@@ -23,7 +25,13 @@ describe('InvoicesService', () => {
       setting: { findUnique: jest.fn() },
     };
 
-    service = new InvoicesService(prisma as unknown as PrismaService);
+    taxSettingsService = new TaxSettingsService(
+      prisma as unknown as PrismaService,
+    );
+    service = new InvoicesService(
+      prisma as unknown as PrismaService,
+      taxSettingsService,
+    );
     jest.spyOn(service, 'generatePdf').mockResolvedValue(undefined);
   });
 

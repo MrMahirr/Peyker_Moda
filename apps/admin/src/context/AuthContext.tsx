@@ -12,6 +12,7 @@ import api, { refreshClient, runWithCrossTabRefreshLock } from '../lib/axios';
 import { broadcastAuthLogout, broadcastTokensUpdated } from '../lib/authSync';
 import { getRetryAfterSeconds } from '../lib/retryAfter';
 import { AUTH_UNAUTHORIZED_EVENT, tokenStorage } from '../lib/tokenStorage';
+import { resetTaxRateCache } from '../hooks/useTaxRate';
 
 export type AuthErrorKind = 'connection' | 'rate-limit';
 
@@ -329,6 +330,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         const refreshToken = tokenStorage.getRefreshToken();
         const generation = tokenStorage.clearTokens();
         broadcastAuthLogout(generation);
+        resetTaxRateCache();
         setUser(null);
         clearAuthErrorState();
         setIsLoading(false);

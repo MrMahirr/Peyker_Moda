@@ -6,7 +6,7 @@ import { SettingsTabs } from '../components/SettingsTabs';
 import { Loader2 } from 'lucide-react';
 
 export const UserProfile = () => {
-    const { user, isLoading } = useAuth();
+    const { user, isLoading, updateUser } = useAuth();
 
     if (isLoading) {
         return (
@@ -34,6 +34,10 @@ export const UserProfile = () => {
                         firstName: user.firstName,
                         lastName: user.lastName,
                         email: user.email,
+                        avatar: user.avatar ?? null,
+                    }}
+                    onAvatarUpdated={(nextUrl) => {
+                        updateUser({ avatar: nextUrl });
                     }}
                 />
 

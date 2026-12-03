@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { PrismaModule } from '../../prisma/prisma.module';
+import { SettingsModule } from '../settings/settings.module';
 import { AccountingController } from './accounting.controller';
 import { AccountingCurrentAccountsService } from './accounting-current-accounts.service';
 import { AccountingDuePaymentService } from './accounting-due-payment.service';
@@ -8,7 +9,7 @@ import { AccountingService } from './accounting.service';
 import { AccountingStorageService } from './accounting-storage.service';
 
 @Module({
-  imports: [PrismaModule],
+  imports: [PrismaModule, SettingsModule],
   controllers: [AccountingController],
   providers: [
     AccountingService,

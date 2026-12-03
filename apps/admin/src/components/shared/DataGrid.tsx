@@ -15,12 +15,22 @@ import { Input } from '../ui/Input';
 import { cn } from '../../lib/utils';
 import { ChevronLeft, ChevronRight, Search, ArrowUpDown, ArrowUp, ArrowDown } from 'lucide-react';
 
+export interface ServerPaginationProps {
+    page: number;
+    limit: number;
+    total: number;
+    totalPages: number;
+    onPageChange: (page: number) => void;
+}
+
 interface DataGridProps<TData, TValue> {
     columns: ColumnDef<TData, TValue>[];
     data: TData[];
     searchKey?: string;
     onRowClick?: (row: TData) => void;
     renderMobileCard?: (row: TData) => ReactNode;
+    serverPagination?: ServerPaginationProps;
+    isLoading?: boolean;
 }
 
 const hideBelowClassMap: Record<'sm' | 'md' | 'lg', string> = {
@@ -35,16 +45,26 @@ export function DataGrid<TData, TValue>({
     searchKey,
     onRowClick,
     renderMobileCard,
+    serverPagination,
+    isLoading = false,
 }: DataGridProps<TData, TValue>) {
     const [sorting, setSorting] = useState<SortingState>([]);
     const [columnFilters, setColumnFilters] = useState<ColumnFiltersState>([]);
+    const isServerPaginated = Boolean(serverPagination);
 
     // eslint-disable-next-line react-hooks/incompatible-library -- TanStack Table useReactTable kütüphanesi React Compiler ile uyumsuz
     const table = useReactTable({
         data,
         columns,
         getCoreRowModel: getCoreRowModel(),
-        getPaginationRowModel: getPaginationRowModel(),
+        ...(isServerPaginated
+            ? {
+                  manualPagination: true,
+                  pageCount: Math.max(1, serverPagination?.totalPages ?? 1),
+              }
+            : {
+                  getPaginationRowModel: getPaginationRowModel(),
+              }),
         onSortingChange: setSorting,
         getSortedRowModel: getSortedRowModel(),
         onColumnFiltersChange: setColumnFilters,
@@ -52,14 +72,54 @@ export function DataGrid<TData, TValue>({
         state: {
             sorting,
             columnFilters,
+            ...(serverPagination
+                ? {
+                      pagination: {
+                          pageIndex: Math.max(0, serverPagination.page - 1),
+                          pageSize: serverPagination.limit,
+                      },
+                  }
+                : {}),
         },
     });
 
     const rows = table.getRowModel().rows;
-    const totalFiltered = table.getFilteredRowModel().rows.length;
+    const totalFiltered = serverPagination
+        ? serverPagination.total
+        : table.getFilteredRowModel().rows.length;
     const totalSelected = table.getFilteredSelectedRowModel().rows.length;
-    const pageCount = Math.max(1, table.getPageCount());
-    const currentPage = table.getState().pagination.pageIndex + 1;
+    const pageCount = serverPagination
+        ? Math.max(1, serverPagination.totalPages)
+        : Math.max(1, table.getPageCount());
+    const currentPage = serverPagination
+        ? serverPagination.page
+        : table.getState().pagination.pageIndex + 1;
+    const canPreviousPage = serverPagination
+        ? serverPagination.page > 1 && !isLoading
+        : table.getCanPreviousPage();
+    const canNextPage = serverPagination
+        ? serverPagination.page < pageCount && !isLoading
+        : table.getCanNextPage();
+
+    const handlePreviousPage = () => {
+        if (serverPagination) {
+            if (serverPagination.page > 1) {
+                serverPagination.onPageChange(serverPagination.page - 1);
+            }
+            return;
+        }
+        table.previousPage();
+    };
+
+    const handleNextPage = () => {
+        if (serverPagination) {
+            if (serverPagination.page < pageCount) {
+                serverPagination.onPageChange(serverPagination.page + 1);
+            }
+            return;
+        }
+        table.nextPage();
+    };
 
     return (
         <div className="space-y-4">
@@ -79,7 +139,12 @@ export function DataGrid<TData, TValue>({
             )}
 
             {renderMobileCard && (
-                <div className="md:hidden flex flex-col gap-3">
+                <div
+                    className={cn(
+                        'md:hidden flex flex-col gap-3 motion-safe:transition-opacity',
+                        isLoading && 'opacity-60',
+                    )}
+                >
                     {rows.length ? (
                         rows.map((row) => (
                             <div
@@ -104,8 +169,9 @@ export function DataGrid<TData, TValue>({
 
             <div
                 className={cn(
-                    'rounded-xl border border-zinc-200 bg-white overflow-hidden',
+                    'rounded-xl border border-zinc-200 bg-white overflow-hidden motion-safe:transition-opacity',
                     renderMobileCard && 'hidden md:block',
+                    isLoading && 'opacity-60',
                 )}
             >
                 <div className="overflow-x-auto">
@@ -219,8 +285,8 @@ export function DataGrid<TData, TValue>({
                             variant="secondary"
                             size="sm"
                             className="min-h-11 min-w-11 sm:min-h-9 sm:min-w-9 px-0 sm:px-3"
-                            onClick={() => table.previousPage()}
-                            disabled={!table.getCanPreviousPage()}
+                            onClick={handlePreviousPage}
+                            disabled={!canPreviousPage}
                             aria-label="Önceki sayfa"
                         >
                             <ChevronLeft className="h-4 w-4" />
@@ -229,8 +295,8 @@ export function DataGrid<TData, TValue>({
                             variant="secondary"
                             size="sm"
                             className="min-h-11 min-w-11 sm:min-h-9 sm:min-w-9 px-0 sm:px-3"
-                            onClick={() => table.nextPage()}
-                            disabled={!table.getCanNextPage()}
+                            onClick={handleNextPage}
+                            disabled={!canNextPage}
                             aria-label="Sonraki sayfa"
                         >
                             <ChevronRight className="h-4 w-4" />

@@ -127,11 +127,8 @@ select:disabled {
 }
 
 @media print {
-  @page {
-    margin: 0;
-    /* Fişin gerçek fiziksel yan genişliği 58mm — bkz. Receipt.tsx */
-    size: 58mm auto;
-  }
+  /* @page boyutu ve kenar boşluğu, aktif yazdırılabilir bileşen tarafından
+     usePrintPageSize / PrintPageStyle ile kapsamlı olarak enjekte edilir. */
 
   body {
     background: white;

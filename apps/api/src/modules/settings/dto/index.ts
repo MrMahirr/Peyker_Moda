@@ -2,10 +2,25 @@ import {
   IsOptional,
   IsString,
   IsNumber,
+  IsInt,
   Min,
+  Max,
   IsBoolean,
 } from 'class-validator';
-import { ApiPropertyOptional } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+
+export class UpdateTaxRateDto {
+  @ApiProperty({
+    example: 20,
+    minimum: 0,
+    maximum: 100,
+    description: 'KDV oranı (%)',
+  })
+  @IsInt({ message: 'KDV oranı tam sayı olmalıdır' })
+  @Min(0, { message: 'KDV oranı en az 0 olmalıdır' })
+  @Max(100, { message: 'KDV oranı en fazla 100 olmalıdır' })
+  taxRate: number;
+}
 
 export class UpdateSettingsDto {
   @ApiPropertyOptional({ example: 'Peyker Moda' })
@@ -33,12 +48,6 @@ export class UpdateSettingsDto {
   @IsOptional()
   currency?: string;
 
-  @ApiPropertyOptional({ example: 18 })
-  @IsNumber()
-  @Min(0)
-  @IsOptional()
-  taxRate?: number;
-
   @ApiPropertyOptional({ example: 10 })
   @IsNumber()
   @Min(0)
@@ -64,12 +73,6 @@ export class UpdateSettingsDto {
   @IsString()
   @IsOptional()
   receiptPhone?: string;
-
-  @ApiPropertyOptional({ example: 18 })
-  @IsNumber()
-  @Min(0)
-  @IsOptional()
-  receiptTaxRate?: number;
 
   @ApiPropertyOptional({ example: true })
   @IsBoolean()

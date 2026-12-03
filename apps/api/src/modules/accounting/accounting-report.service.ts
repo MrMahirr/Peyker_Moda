@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { PaymentStatus, TransactionType } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
-import { DEFAULT_TAX_RATE } from './accounting.constants';
+import { TaxSettingsService } from '../settings/tax-settings.service';
 import { AccountingPeriodSummary } from './accounting.types';
 
 import { AccountingStorageService } from './accounting-storage.service';
@@ -11,6 +11,7 @@ export class AccountingReportService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly storage: AccountingStorageService,
+    private readonly taxSettingsService: TaxSettingsService,
   ) {}
 
   async getZReport(period: string = 'daily') {
@@ -309,13 +310,7 @@ export class AccountingReportService {
   }
 
   private async getTaxRate() {
-    const row = await this.prisma.setting.findUnique({
-      where: { key: 'taxRate' },
-      select: { value: true },
-    });
-
-    const parsed = row ? Number(row.value) : NaN;
-    return Number.isFinite(parsed) ? parsed : DEFAULT_TAX_RATE;
+    return this.taxSettingsService.getTaxRate();
   }
 
   private extractVat(grossAmount: number, taxRate: number) {

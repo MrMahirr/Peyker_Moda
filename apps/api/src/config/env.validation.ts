@@ -1,7 +1,21 @@
 import { z } from 'zod';
 import { Logger } from '@nestjs/common';
+import { DEFAULT_BUSINESS_TIMEZONE } from '../common/utils/date-range.util';
 
 const logger = new Logger('EnvValidation');
+
+export const DEFAULT_JWT_EXPIRES_IN = '15m';
+export const DEFAULT_JWT_REFRESH_EXPIRES_IN = '7d';
+export { DEFAULT_BUSINESS_TIMEZONE };
+
+function isValidTimeZone(tz: string): boolean {
+  try {
+    Intl.DateTimeFormat(undefined, { timeZone: tz });
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 export const envSchema = z.object({
   NODE_ENV: z
@@ -14,8 +28,8 @@ export const envSchema = z.object({
   JWT_SECRET: z
     .string()
     .min(32, 'JWT_SECRET must be at least 32 characters long'),
-  JWT_EXPIRES_IN: z.string().default('15m'),
-  JWT_REFRESH_EXPIRES_IN: z.string().default('7d'),
+  JWT_EXPIRES_IN: z.string().default(DEFAULT_JWT_EXPIRES_IN),
+  JWT_REFRESH_EXPIRES_IN: z.string().default(DEFAULT_JWT_REFRESH_EXPIRES_IN),
 
   // Database (Prisma uses DATABASE_URL directly, but we can validate it here too)
   DATABASE_URL: z.string().url(),
@@ -50,6 +64,14 @@ export const envSchema = z.object({
 
   // CORS
   CORS_ORIGIN: z.string().default('http://localhost:5173'),
+
+  // Business / Localization
+  BUSINESS_TIMEZONE: z
+    .string()
+    .default(DEFAULT_BUSINESS_TIMEZONE)
+    .refine(isValidTimeZone, {
+      message: 'BUSINESS_TIMEZONE must be a valid IANA timezone',
+    }),
 });
 
 export type Env = z.infer<typeof envSchema>;

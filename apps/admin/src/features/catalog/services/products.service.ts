@@ -34,12 +34,25 @@ export interface ProductVariant {
     price?: number;
 }
 
+export type ProductStockStatus = 'IN_STOCK' | 'LOW_STOCK' | 'OUT_OF_STOCK';
+
+export interface InventoryStatsData {
+    totalProducts: number;
+    inStockCount: number;
+    lowStockCount: number;
+    outOfStockCount: number;
+    totalStockUnits: number;
+    totalStockValue: number;
+    threshold: number;
+}
+
 export interface ProductQueryParams {
     page?: number;
     limit?: number;
     search?: string;
     categoryId?: string;
     isActive?: boolean;
+    stockStatus?: ProductStockStatus;
     sortBy?: string;
     sortOrder?: 'asc' | 'desc';
 }
@@ -85,6 +98,7 @@ export const productsService = {
         if (params?.search) queryParams.append('search', params.search);
         if (params?.categoryId) queryParams.append('categoryId', params.categoryId);
         if (params?.isActive !== undefined) queryParams.append('isActive', String(params.isActive));
+        if (params?.stockStatus) queryParams.append('stockStatus', params.stockStatus);
         if (params?.sortBy) queryParams.append('sortBy', params.sortBy);
         if (params?.sortOrder) queryParams.append('sortOrder', params.sortOrder);
 
@@ -117,6 +131,18 @@ export const productsService = {
 
     async delete(id: string): Promise<void> {
         await api.delete(`/products/${id}`);
+    },
+
+    async getInventoryStats(threshold?: number): Promise<InventoryStatsData> {
+        const queryParams = new URLSearchParams();
+        if (threshold !== undefined) {
+            queryParams.append('threshold', String(threshold));
+        }
+        const query = queryParams.toString();
+        const response = await api.get(
+            query ? `/products/inventory-stats?${query}` : '/products/inventory-stats',
+        );
+        return response.data?.data ?? response.data;
     },
 
     async getCategories() {

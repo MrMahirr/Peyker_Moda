@@ -6,7 +6,6 @@ import {
 
 export const ACCOUNTING_STORAGE_KEYS = {
   SETTINGS: 'accounting.settings',
-  TAX_RATE: 'accounting.taxRate',
   REGISTERS: 'accounting.registers',
   BANK_ACCOUNTS: 'accounting.bankAccounts',
   CHECKS: 'accounting.checks',
@@ -46,5 +45,3 @@ export const OPEN_CHECK_STATUSES: AccountingCheckStatus[] = [
   AccountingCheckStatus.PENDING,
   AccountingCheckStatus.DEPOSITED,
 ];
-
-export const DEFAULT_TAX_RATE = 18;

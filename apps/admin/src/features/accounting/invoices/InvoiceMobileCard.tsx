@@ -8,6 +8,7 @@ import { INVOICE_STATUS_MAP, formatInvoiceDate } from './invoiceConstants';
 interface InvoiceMobileCardProps {
     invoice: Invoice;
     isDownloading: boolean;
+    onView: (invoice: Invoice) => void;
     onDownload: (invoice: Invoice) => void;
     onMarkPaid: (id: string) => void;
     onDelete: (id: string) => void;
@@ -16,6 +17,7 @@ interface InvoiceMobileCardProps {
 export const InvoiceMobileCard = ({
     invoice,
     isDownloading,
+    onView,
     onDownload,
     onMarkPaid,
     onDelete,
@@ -65,7 +67,7 @@ export const InvoiceMobileCard = ({
                         variant="ghost"
                         size="icon"
                         className="min-h-11 min-w-11 text-zinc-500 hover:text-blue-600 hover:bg-blue-50"
-                        onClick={() => onDownload(invoice)}
+                        onClick={() => onView(invoice)}
                         title="Detay Görüntüle"
                         aria-label="Fatura detayını görüntüle"
                     >

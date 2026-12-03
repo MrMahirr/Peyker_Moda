@@ -27,6 +27,7 @@ import {
   ShippingReportQueryDto,
   UpdateCarrierDto,
   UpdateShipmentStatusDto,
+  UpdateShippingRateDto,
 } from './dto';
 import { ShippingService } from './shipping.service';
 
@@ -109,6 +110,23 @@ export class ShippingController {
   @ApiOperation({ summary: 'Kargo tarifesi olustur' })
   async createRate(@Body() dto: CreateShippingRateDto) {
     return this.shippingService.createRate(dto);
+  }
+
+  @Patch('rates/:id')
+  @Roles('admin', 'manager')
+  @ApiOperation({ summary: 'Kargo tarifesi guncelle' })
+  async updateRate(
+    @Param('id') id: string,
+    @Body() dto: UpdateShippingRateDto,
+  ) {
+    return this.shippingService.updateRate(id, dto);
+  }
+
+  @Delete('rates/:id')
+  @Roles('admin', 'manager')
+  @ApiOperation({ summary: 'Kargo tarifesi sil' })
+  async deleteRate(@Param('id') id: string) {
+    return this.shippingService.deleteRate(id);
   }
 
   @Get('reports')

@@ -1,22 +1,41 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { ColumnDef } from '@tanstack/react-table';
-import { MapPin, Plus, Loader2, AlertCircle, RefreshCw, Scale } from 'lucide-react';
+import { MapPin, Plus, Loader2, AlertCircle, RefreshCw, Scale, Edit2, Trash } from 'lucide-react';
 import { shippingService } from '../services/shipping.service';
-import type { ShippingRate } from '../types';
+import type { Carrier, ShippingRate } from '../types';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/Button';
 import { DataGrid } from '@/components/shared/DataGrid';
 import { formatCurrency } from '@/utils/formatters';
+import { showDeleteConfirm } from '@/utils/swal';
+import { ShippingRateModal } from './ShippingRateModal';
+
+const getErrorMessage = (error: unknown, fallback: string): string => {
+    if (typeof error === 'object' && error !== null && 'response' in error) {
+        const response = (error as { response?: { data?: { message?: unknown } } }).response;
+        if (typeof response?.data?.message === 'string' && response.data.message.trim()) {
+            return response.data.message;
+        }
+    }
+    return fallback;
+};
 
 export const ShippingRates = () => {
     const [rates, setRates] = useState<ShippingRate[]>([]);
+    const [carriers, setCarriers] = useState<Carrier[]>([]);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState(false);
+    const [isModalOpen, setIsModalOpen] = useState(false);
+    const [editingRate, setEditingRate] = useState<ShippingRate | undefined>();
 
     const fetchRates = useCallback(async () => {
         try {
-            const data = await shippingService.getRates();
-            setRates(data || []);
+            const [ratesData, carriersData] = await Promise.all([
+                shippingService.getRates(),
+                shippingService.getCarriers(),
+            ]);
+            setRates(ratesData || []);
+            setCarriers(carriersData || []);
             setError(false);
         } catch {
             setError(true);
@@ -29,6 +48,32 @@ export const ShippingRates = () => {
     useEffect(() => {
         fetchRates();
     }, [fetchRates]);
+
+    const openCreateModal = () => {
+        setEditingRate(undefined);
+        setIsModalOpen(true);
+    };
+
+    const openEditModal = (rate: ShippingRate) => {
+        setEditingRate(rate);
+        setIsModalOpen(true);
+    };
+
+    const handleDelete = async (rate: ShippingRate) => {
+        const { isConfirmed } = await showDeleteConfirm(
+            'Emin misiniz?',
+            `${rate.carrierName || 'Kargo'} - ${rate.zone} tarifesi silinecek, onaylıyor musunuz?`,
+        );
+        if (!isConfirmed) return;
+
+        try {
+            await shippingService.deleteRate(rate.id);
+            toast.success('Tarife silindi');
+            await fetchRates();
+        } catch (err: unknown) {
+            toast.error(getErrorMessage(err, 'Tarife silinemedi'));
+        }
+    };
 
     const columns: ColumnDef<ShippingRate>[] = [
         {
@@ -62,6 +107,35 @@ export const ShippingRates = () => {
                     {formatCurrency(Number(row.original.price))}
                 </span>
             ),
+        },
+        {
+            id: 'actions',
+            header: () => <span className="sr-only">İşlemler</span>,
+            cell: ({ row }) => {
+                const rate = row.original;
+                return (
+                    <div className="flex justify-end gap-1">
+                        <button
+                            type="button"
+                            onClick={() => openEditModal(rate)}
+                            aria-label={`${rate.carrierName || 'Kargo'} ${rate.zone} tarifesini düzenle`}
+                            title="Düzenle"
+                            className="min-h-11 min-w-11 inline-flex items-center justify-center text-zinc-500 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg motion-safe:transition-colors focus-visible:outline-2 focus-visible:outline-zinc-900/40"
+                        >
+                            <Edit2 className="w-4 h-4" />
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => handleDelete(rate)}
+                            aria-label={`${rate.carrierName || 'Kargo'} ${rate.zone} tarifesini sil`}
+                            title="Sil"
+                            className="min-h-11 min-w-11 inline-flex items-center justify-center text-zinc-500 hover:text-red-600 hover:bg-red-50 rounded-lg motion-safe:transition-colors focus-visible:outline-2 focus-visible:outline-zinc-900/40"
+                        >
+                            <Trash className="w-4 h-4" />
+                        </button>
+                    </div>
+                );
+            },
         },
     ];
 
@@ -100,16 +174,27 @@ export const ShippingRates = () => {
                         </p>
                     </div>
                 </div>
-                <Button icon={<Plus className="w-4 h-4" />} className="w-full sm:w-auto font-semibold shadow-sm">
+                <Button
+                    onClick={openCreateModal}
+                    icon={<Plus className="w-4 h-4" />}
+                    className="w-full sm:w-auto font-semibold shadow-sm"
+                >
                     Tarife Ekle
                 </Button>
             </div>
 
             {rates.length === 0 ? (
-                <div className="flex flex-col items-center justify-center py-16 px-4 text-center bg-zinc-50 rounded-2xl border border-zinc-200/80 gap-2">
+                <div className="flex flex-col items-center justify-center py-16 px-4 text-center bg-zinc-50 rounded-2xl border border-zinc-200/80 gap-3">
                     <MapPin className="w-10 h-10 text-zinc-300" />
-                    <p className="text-sm font-semibold text-zinc-700">Henüz tarife eklenmemiş</p>
-                    <p className="text-xs text-zinc-500">Bölge ve ağırlık bazlı kargo tarifeleri burada listelenir.</p>
+                    <div>
+                        <p className="text-sm font-semibold text-zinc-700">Henüz tarife eklenmemiş</p>
+                        <p className="text-xs text-zinc-500 mt-1">
+                            Bölge ve ağırlık bazlı kargo tarifeleri burada listelenir.
+                        </p>
+                    </div>
+                    <Button size="sm" icon={<Plus className="w-4 h-4" />} onClick={openCreateModal}>
+                        İlk Tarifeyi Ekle
+                    </Button>
                 </div>
             ) : (
                 <DataGrid
@@ -128,16 +213,46 @@ export const ShippingRates = () => {
                                     {formatCurrency(Number(rate.price))}
                                 </span>
                             </div>
-                            <div className="pt-2 border-t border-zinc-100 flex items-center gap-1.5 text-xs text-zinc-600">
-                                <Scale className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
-                                <span>
-                                    {rate.minWeight} kg – {rate.maxWeight} kg
-                                </span>
+                            <div className="pt-2 border-t border-zinc-100 flex items-center justify-between gap-2">
+                                <div className="flex items-center gap-1.5 text-xs text-zinc-600">
+                                    <Scale className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+                                    <span>
+                                        {rate.minWeight} kg – {rate.maxWeight} kg
+                                    </span>
+                                </div>
+                                <div className="flex items-center gap-1">
+                                    <button
+                                        type="button"
+                                        onClick={() => openEditModal(rate)}
+                                        aria-label={`${rate.carrierName || 'Kargo'} ${rate.zone} tarifesini düzenle`}
+                                        className="min-h-11 px-3 inline-flex items-center gap-1.5 text-xs font-semibold text-zinc-600 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg motion-safe:transition-colors"
+                                    >
+                                        <Edit2 className="w-4 h-4" />
+                                        Düzenle
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => handleDelete(rate)}
+                                        aria-label={`${rate.carrierName || 'Kargo'} ${rate.zone} tarifesini sil`}
+                                        className="min-h-11 px-3 inline-flex items-center gap-1.5 text-xs font-semibold text-zinc-600 hover:text-red-600 hover:bg-red-50 rounded-lg motion-safe:transition-colors"
+                                    >
+                                        <Trash className="w-4 h-4" />
+                                        Sil
+                                    </button>
+                                </div>
                             </div>
                         </div>
                     )}
                 />
             )}
+
+            <ShippingRateModal
+                isOpen={isModalOpen}
+                onClose={() => setIsModalOpen(false)}
+                onSuccess={fetchRates}
+                carriers={carriers}
+                initialRate={editingRate}
+            />
         </div>
     );
 };

@@ -51,4 +51,19 @@ describe('Environment Validation', () => {
       'Insecure JWT secret in production',
     );
   });
+
+  it('should default BUSINESS_TIMEZONE to Europe/Istanbul and reject invalid values', () => {
+    const result = validate(validConfig);
+    expect(result.BUSINESS_TIMEZONE).toBe('Europe/Istanbul');
+
+    const customResult = validate({
+      ...validConfig,
+      BUSINESS_TIMEZONE: 'America/New_York',
+    });
+    expect(customResult.BUSINESS_TIMEZONE).toBe('America/New_York');
+
+    expect(() =>
+      validate({ ...validConfig, BUSINESS_TIMEZONE: 'Invalid/Timezone' }),
+    ).toThrow('Invalid environment variables');
+  });
 });

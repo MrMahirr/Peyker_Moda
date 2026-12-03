@@ -1,5 +1,6 @@
 import { forwardRef, useEffect, useRef } from "react";
 import JsBarcode from "jsbarcode";
+import { DEFAULT_TAX_RATE, type TaxRateStatus } from "@/hooks/useTaxRate";
 import { formatCurrency } from "@/utils/formatters";
 
 // PosContext'teki CartItem bu şekli sağlar (yapısal olarak uyumludur);
@@ -36,6 +37,7 @@ interface ReceiptProps {
   phone?: string;
   footerText?: string;
   taxRate?: number;
+  taxRateStatus?: TaxRateStatus;
   showLogo?: boolean;
   logoUrl?: string;
 }
@@ -57,6 +59,7 @@ export const Receipt = forwardRef<HTMLDivElement, ReceiptProps>(
       phone,
       footerText,
       taxRate,
+      taxRateStatus,
       showLogo,
       logoUrl,
     },
@@ -98,7 +101,10 @@ export const Receipt = forwardRef<HTMLDivElement, ReceiptProps>(
       .filter(Boolean);
     const phoneText = phone || "(0216) 123 45 67";
     const footer = footerText || "*** IYI GUNLER DILERIZ ***";
-    const rate = typeof taxRate === "number" ? taxRate : 10;
+    const rate =
+      typeof taxRate === "number" && Number.isFinite(taxRate)
+        ? taxRate
+        : DEFAULT_TAX_RATE;
     const taxFreeTotal = total / (1 + rate / 100);
     const taxAmount = total - taxFreeTotal;
     const showLogoResolved = showLogo ?? true;
@@ -222,8 +228,10 @@ export const Receipt = forwardRef<HTMLDivElement, ReceiptProps>(
             </span>
           </div>
           <div className="flex justify-between mt-1 font-medium">
-            <span>KDV (%{rate}):</span>
-            <span>{taxAmount.toFixed(2)} TL</span>
+            <span>{taxRateStatus === "loading" ? "KDV:" : `KDV (%${rate}):`}</span>
+            <span>
+              {taxRateStatus === "loading" ? "—" : `${taxAmount.toFixed(2)} TL`}
+            </span>
           </div>
           {cashTendered !== undefined && (
             <>

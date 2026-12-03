@@ -1,9 +1,11 @@
 import { useState } from "react";
 import { createPortal } from "react-dom";
-import { ArrowRight, CheckCircle2, Printer } from "lucide-react";
+import { AlertTriangle, ArrowRight, CheckCircle2, Printer } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
 import { Receipt } from "@/components/shared/Receipt";
+import { PrintPageStyle } from "@/hooks/usePrintPageSize";
+import { DEFAULT_TAX_RATE, useTaxRate } from "@/hooks/useTaxRate";
 import { cn } from "@/lib/utils";
 import { formatCurrency } from "@/utils/formatters";
 import type { CartItem } from "@/context/PosContext";
@@ -39,6 +41,7 @@ export const PaymentSuccessView = ({
   cashierName,
   receiptSettings,
 }: PaymentSuccessViewProps) => {
+  const { taxRate, status: taxRateStatus, retry: retryTaxRate } = useTaxRate();
   const [receiptDate] = useState(() => new Date());
 
   const receiptProps = {
@@ -55,7 +58,8 @@ export const PaymentSuccessView = ({
     address: receiptSettings?.receiptAddress,
     phone: receiptSettings?.receiptPhone,
     footerText: receiptSettings?.receiptFooter,
-    taxRate: receiptSettings?.receiptTaxRate,
+    taxRate,
+    taxRateStatus,
     showLogo: receiptSettings?.receiptShowLogo,
     logoUrl: receiptSettings?.storeLogo,
   };
@@ -134,6 +138,29 @@ export const PaymentSuccessView = ({
         {/* Receipt Preview Area (Scrollable) — sadece görsel önizleme,
             gerçek yazdırma çıktısı değil (aşağıdaki portal'a bakın). */}
         <div className="flex-1 overflow-y-auto overscroll-contain p-4 sm:p-6 flex flex-col items-center bg-zinc-100/80 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          {taxRateStatus === "error" && (
+            <div
+              role="status"
+              className="mb-3 w-full max-w-xs flex items-center justify-between gap-2 rounded-lg border border-amber-200/80 bg-amber-50/90 px-2.5 py-1.5 text-[11px] text-amber-800"
+            >
+              <span className="flex items-center gap-1.5 min-w-0 leading-snug">
+                <AlertTriangle
+                  className="h-3.5 w-3.5 shrink-0 text-amber-600"
+                  aria-hidden="true"
+                />
+                <span>
+                  KDV oranı alınamadı, varsayılan %{DEFAULT_TAX_RATE} gösteriliyor
+                </span>
+              </span>
+              <button
+                type="button"
+                onClick={() => void retryTaxRate()}
+                className="shrink-0 font-semibold text-amber-900 underline underline-offset-2 hover:text-amber-700 cursor-pointer"
+              >
+                Tekrar dene
+              </button>
+            </div>
+          )}
           <div className="shadow-xl rounded-sm overflow-hidden pointer-events-none select-none origin-top border border-zinc-200/60 theme-light-surface">
             <Receipt {...receiptProps} />
           </div>
@@ -144,10 +171,14 @@ export const PaymentSuccessView = ({
           ve index.css @media print). Bu, yukarıdaki dekoratif önizleme
           sarmalayıcısının (scale/overflow/scroll) yazdırma sırasında yol
           açtığı kırpma/boşluk sorunlarından tamamen izole tutar. */}
-      {createPortal(
-        <Receipt {...receiptProps} />,
-        document.getElementById("print-root") ?? document.body,
-      )}
+      {isOpen &&
+        createPortal(
+          <>
+            <PrintPageStyle page="receipt-58mm" />
+            <Receipt {...receiptProps} />
+          </>,
+          document.getElementById("print-root") ?? document.body,
+        )}
     </>
   );
 };

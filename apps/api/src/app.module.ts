@@ -9,6 +9,7 @@ import { validate } from './config/env.validation';
 
 // Faz 1: Auth
 import { AuthModule } from './modules/auth/auth.module';
+import { THROTTLER_ERROR_MESSAGE } from './modules/auth/guards/refresh-token-throttler.guard';
 import { UsersModule } from './modules/users/users.module';
 import { RolesModule } from './modules/roles/roles.module';
 import { AuditLogsModule } from './modules/audit-logs/audit-logs.module';
@@ -81,18 +82,21 @@ import { NotificationsModule } from './modules/notifications/notifications.modul
     ThrottlerModule.forRootAsync({
       imports: [ConfigModule],
       inject: [ConfigService],
-      useFactory: (config: ConfigService) => [
-        {
-          name: 'default',
-          ttl: config.get('app.throttleTtl', 60000),
-          limit: config.get('app.throttleLimit', 100),
-        },
-        {
-          name: 'auth',
-          ttl: config.get('app.throttleAuthTtl', 60000),
-          limit: config.get('app.throttleAuthLimit', 5),
-        },
-      ],
+      useFactory: (config: ConfigService) => ({
+        errorMessage: THROTTLER_ERROR_MESSAGE,
+        throttlers: [
+          {
+            name: 'default',
+            ttl: config.get('app.throttleTtl', 60000),
+            limit: config.get('app.throttleLimit', 100),
+          },
+          {
+            name: 'auth',
+            ttl: config.get('app.throttleAuthTtl', 60000),
+            limit: config.get('app.throttleAuthLimit', 5),
+          },
+        ],
+      }),
     }),
 
     // Database

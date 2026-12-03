@@ -664,7 +664,7 @@ export class StorefrontService {
       (pl) => pl.effectiveStatus === 'ACTIVE',
     );
 
-    let product = await this.prisma.product.findFirst({
+    const product = await this.prisma.product.findFirst({
       where: { slug, isActive: true, ...NOT_DELETED },
       include: {
         category: { select: { id: true, name: true, slug: true } },

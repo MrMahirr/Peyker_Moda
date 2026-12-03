@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import axios from 'axios';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
@@ -6,6 +7,7 @@ import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { PasswordInput } from '@/components/ui/PasswordInput';
 import { useAuth } from '@/context/AuthContext';
+import { getRetryAfterSeconds } from '@/lib/retryAfter';
 import { useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
 
@@ -15,6 +17,13 @@ const loginSchema = z.object({
 });
 
 type LoginFormData = z.infer<typeof loginSchema>;
+
+const LOGIN_RETRY_AFTER_HEADERS = [
+    'retry-after',
+    'retry-after-auth',
+    'retry-after-default',
+    'retry-after-refresh-token',
+] as const;
 
 export const LoginForm = () => {
     const { login } = useAuth();
@@ -37,9 +46,26 @@ export const LoginForm = () => {
             await login(data);
             toast.success('Giriş başarılı!', { duration: 2000 });
             navigate('/');
-        } catch {
-            toast.error('Giriş başarısız. Bilgilerinizi kontrol edin.');
-            setError('Geçersiz e-posta veya şifre.');
+        } catch (err) {
+            if (axios.isAxiosError(err) && err.response?.status === 429) {
+                const retryAfter = getRetryAfterSeconds(
+                    err.response?.headers,
+                    LOGIN_RETRY_AFTER_HEADERS,
+                );
+                const message =
+                    retryAfter !== null
+                        ? `Çok fazla giriş denemesi. Lütfen ${retryAfter} saniye sonra tekrar deneyin.`
+                        : 'Çok fazla giriş denemesi. Lütfen biraz sonra tekrar deneyin.';
+                toast.error(message);
+                setError(message);
+            } else if (axios.isAxiosError(err) && err.response?.status === 401) {
+                toast.error('Giriş başarısız. Bilgilerinizi kontrol edin.');
+                setError('Geçersiz e-posta veya şifre.');
+            } else {
+                const message = 'Giriş yapılamadı. Lütfen tekrar deneyin.';
+                toast.error(message);
+                setError(message);
+            }
         } finally {
             setIsLoading(false);
         }

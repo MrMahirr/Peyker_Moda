@@ -32,6 +32,12 @@ export class RolesController {
     return this.rolesService.findAll();
   }
 
+  @Get('permissions')
+  @ApiOperation({ summary: 'Tüm benzersiz izinleri listele' })
+  findAllPermissions() {
+    return this.rolesService.findAllPermissions();
+  }
+
   @Get(':id')
   @ApiOperation({ summary: 'Rol detayı' })
   findOne(@Param('id') id: string) {

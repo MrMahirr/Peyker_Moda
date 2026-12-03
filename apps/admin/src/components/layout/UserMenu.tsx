@@ -56,8 +56,16 @@ export const UserMenu = () => {
             {user?.role === 'admin' ? 'Sistem Yöneticisi' : user?.role || 'Kullanıcı'}
           </p>
         </div>
-        <div className="h-10 w-10 rounded-xl bg-zinc-800 flex items-center justify-center text-white text-sm font-black shadow-sm uppercase">
-          {user?.firstName?.charAt(0) || 'U'}
+        <div className="h-10 w-10 rounded-xl bg-zinc-800 flex items-center justify-center text-white text-sm font-black shadow-sm uppercase overflow-hidden">
+          {user?.avatar ? (
+            <img
+              src={user.avatar}
+              alt={`${user.firstName} ${user.lastName}`}
+              className="h-full w-full object-cover"
+            />
+          ) : (
+            user?.firstName?.charAt(0) || 'U'
+          )}
         </div>
       </button>
 

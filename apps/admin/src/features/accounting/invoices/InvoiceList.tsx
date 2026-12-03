@@ -10,6 +10,7 @@ import {
     downloadInvoicePdf,
 } from '../services/invoices.service';
 import { InvoiceModal } from './InvoiceModal';
+import { InvoiceDetailModal } from './InvoiceDetailModal';
 import { InvoiceTable } from './InvoiceTable';
 
 export const InvoiceList = () => {
@@ -19,6 +20,7 @@ export const InvoiceList = () => {
     const [searchTerm, setSearchTerm] = useState('');
     const [downloading, setDownloading] = useState<string | null>(null);
     const [isModalOpen, setIsModalOpen] = useState(false);
+    const [selectedInvoice, setSelectedInvoice] = useState<Invoice | null>(null);
 
     const loadInvoices = useCallback(async () => {
         try {
@@ -174,11 +176,20 @@ export const InvoiceList = () => {
                 <InvoiceTable
                     data={filteredData}
                     downloadingId={downloading}
+                    onView={setSelectedInvoice}
                     onDownload={(inv) => void handleDownload(inv)}
                     onMarkPaid={(id) => void handleMarkPaid(id)}
                     onDelete={(id) => void handleDelete(id)}
                 />
             )}
+
+            <InvoiceDetailModal
+                invoice={selectedInvoice}
+                isOpen={selectedInvoice !== null}
+                isDownloading={selectedInvoice ? downloading === selectedInvoice.id : false}
+                onClose={() => setSelectedInvoice(null)}
+                onDownload={(inv) => void handleDownload(inv)}
+            />
 
             <InvoiceModal
                 isOpen={isModalOpen}

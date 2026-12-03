@@ -1,11 +1,14 @@
 import { useId } from "react";
+import { AlertTriangle } from "lucide-react";
 import { Button } from "@/components/ui/Button";
+import { DEFAULT_TAX_RATE, useTaxRate } from "@/hooks/useTaxRate";
 import { cn } from "@/lib/utils";
 import { formatCurrency } from "@/utils/formatters";
 
 interface CartSummaryProps {
   subtotal: number;
   tax: number;
+  taxRate: number;
   total: number;
   discount?: number;
   hasReturnItems: boolean;
@@ -19,6 +22,7 @@ interface CartSummaryProps {
 export const CartSummary = ({
   subtotal,
   tax,
+  taxRate,
   total,
   discount = 0,
   hasReturnItems,
@@ -29,6 +33,7 @@ export const CartSummary = ({
   safeAreaBottom = false,
 }: CartSummaryProps) => {
   const helpTextId = useId();
+  const { status: taxRateStatus, retry: retryTaxRate } = useTaxRate();
   const formattedTotal = formatCurrency(total);
 
   return (
@@ -58,11 +63,37 @@ export const CartSummary = ({
         )}
 
         <div className="flex justify-between items-center gap-3 text-sm">
-          <span className="font-medium text-zinc-500">KDV (%10)</span>
+          <span className="font-medium text-zinc-500">
+            {taxRateStatus === "loading" ? "KDV" : `KDV (%${taxRate})`}
+          </span>
           <span className="font-semibold text-zinc-700 tabular-nums">
-            {formatCurrency(tax)}
+            {taxRateStatus === "loading" ? "—" : formatCurrency(tax)}
           </span>
         </div>
+
+        {taxRateStatus === "error" && (
+          <div
+            role="status"
+            className="flex items-center justify-between gap-2 rounded-lg border border-amber-200/80 bg-amber-50/90 px-2.5 py-1.5 text-[11px] text-amber-800"
+          >
+            <span className="flex items-center gap-1.5 min-w-0 leading-snug">
+              <AlertTriangle
+                className="h-3.5 w-3.5 shrink-0 text-amber-600"
+                aria-hidden="true"
+              />
+              <span>
+                KDV oranı alınamadı, varsayılan %{DEFAULT_TAX_RATE} gösteriliyor
+              </span>
+            </span>
+            <button
+              type="button"
+              onClick={() => void retryTaxRate()}
+              className="shrink-0 font-semibold text-amber-900 underline underline-offset-2 hover:text-amber-700 cursor-pointer"
+            >
+              Tekrar dene
+            </button>
+          </div>
+        )}
 
         {hasReturnItems && (
           <div className="flex justify-between items-center gap-2 rounded-xl bg-amber-50 px-3 py-2">

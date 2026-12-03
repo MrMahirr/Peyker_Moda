@@ -1,31 +1,43 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Edit, MoreVertical, Package, Trash2 } from 'lucide-react';
+import { Edit, Package, RotateCcw } from 'lucide-react';
 import { toast } from 'sonner';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { cn } from '@/lib/utils';
 import { formatCurrency } from '@/utils/formatters';
-import { productsService, type Product } from '../services/products.service';
+import {
+  productsService,
+  type Product,
+  type ProductStockStatus,
+} from '../services/products.service';
 import { getProductPrimaryImage } from '../utils/media';
 import { CatalogErrorCard, CatalogLoadingCard } from './CatalogStateCard';
 import { InventoryMobileList } from './InventoryMobileList';
-
-type StockStatus = 'IN_STOCK' | 'LOW_STOCK' | 'OUT_OF_STOCK';
+import type { InventoryStockFilter } from './InventoryStats';
 
 interface InventoryTableProps {
+  search: string;
+  stockStatus: InventoryStockFilter;
+  categoryId: string;
+  sortBy: string;
+  sortOrder: 'asc' | 'desc';
+  page: number;
+  onPageChange: (page: number) => void;
+  onResetFilters: () => void;
   onTotalChange?: (total: number) => void;
 }
 
+const PAGE_SIZE = 10;
 const FALLBACK_IMAGE = '/peyker-moda-kapak3.png';
 
-const calculateStatus = (stock = 0): StockStatus => {
+const calculateStatus = (stock = 0): ProductStockStatus => {
   if (stock <= 0) return 'OUT_OF_STOCK';
   if (stock <= 5) return 'LOW_STOCK';
   return 'IN_STOCK';
 };
 
-const getStockColor = (status: StockStatus) => {
+const getStockColor = (status: ProductStockStatus) => {
   switch (status) {
     case 'IN_STOCK':
       return 'bg-emerald-500';
@@ -39,23 +51,50 @@ const getStockColor = (status: StockStatus) => {
 const getStockPercentage = (current: number, max: number) =>
   Math.min(100, Math.max(0, (current / max) * 100));
 
-export const InventoryTable = ({ onTotalChange }: InventoryTableProps) => {
+export const InventoryTable = ({
+  search,
+  stockStatus,
+  categoryId,
+  sortBy,
+  sortOrder,
+  page,
+  onPageChange,
+  onResetFilters,
+  onTotalChange,
+}: InventoryTableProps) => {
   const navigate = useNavigate();
   const [products, setProducts] = useState<Product[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [completedKey, setCompletedKey] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [total, setTotal] = useState(0);
+  const [totalPages, setTotalPages] = useState(1);
   const [reloadKey, setReloadKey] = useState(0);
+
+  const requestKey = `${page}|${search}|${stockStatus}|${categoryId}|${sortBy}|${sortOrder}|${reloadKey}`;
+  const initialLoading = completedKey === null;
+  const isFetching = completedKey !== requestKey;
+
+  const hasFilters =
+    search.trim().length > 0 || stockStatus !== 'ALL' || categoryId !== '';
 
   useEffect(() => {
     let active = true;
 
     const fetchProducts = async () => {
       try {
-        const res = await productsService.getAll({ limit: 10 });
+        const res = await productsService.getAll({
+          page,
+          limit: PAGE_SIZE,
+          search: search.trim() || undefined,
+          stockStatus: stockStatus === 'ALL' ? undefined : stockStatus,
+          categoryId: categoryId || undefined,
+          sortBy,
+          sortOrder,
+        });
         if (!active) return;
         setProducts(res.data);
         setTotal(res.meta.total);
+        setTotalPages(Math.max(1, res.meta.totalPages || 1));
         onTotalChange?.(res.meta.total);
         setError(null);
       } catch (err) {
@@ -64,7 +103,9 @@ export const InventoryTable = ({ onTotalChange }: InventoryTableProps) => {
         setError('Envanter tablosu yüklenemedi.');
         toast.error('Envanter tablosu yüklenemedi');
       } finally {
-        if (active) setLoading(false);
+        if (active) {
+          setCompletedKey(requestKey);
+        }
       }
     };
 
@@ -72,15 +113,15 @@ export const InventoryTable = ({ onTotalChange }: InventoryTableProps) => {
     return () => {
       active = false;
     };
-  }, [onTotalChange, reloadKey]);
+  }, [categoryId, onTotalChange, page, reloadKey, requestKey, search, sortBy, sortOrder, stockStatus]);
 
   const handleRetry = () => {
-    setLoading(true);
+    setCompletedKey(null);
     setError(null);
     setReloadKey((prev) => prev + 1);
   };
 
-  if (loading) {
+  if (initialLoading) {
     return <CatalogLoadingCard message="Envanter yükleniyor..." />;
   }
 
@@ -94,16 +135,40 @@ export const InventoryTable = ({ onTotalChange }: InventoryTableProps) => {
         <div className="h-12 w-12 rounded-full bg-zinc-50 border border-zinc-200/80 flex items-center justify-center">
           <Package className="w-6 h-6 text-zinc-400" />
         </div>
-        <p className="text-sm font-medium text-zinc-500">Henüz ürün bulunmuyor.</p>
+        <p className="text-sm font-medium text-zinc-500">
+          {hasFilters
+            ? 'Seçilen filtrelere uygun ürün bulunamadı.'
+            : 'Henüz ürün bulunmuyor.'}
+        </p>
+        {hasFilters && (
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            icon={<RotateCcw className="w-3.5 h-3.5" />}
+            onClick={onResetFilters}
+          >
+            Filtreleri Temizle
+          </Button>
+        )}
       </div>
     );
   }
 
+  const startIndex = (page - 1) * PAGE_SIZE + 1;
+  const endIndex = Math.min(total, startIndex + products.length - 1);
+
   return (
-    <div className="bg-surface rounded-xl border border-zinc-200/80 shadow-sm overflow-hidden flex flex-col">
+    <div
+      className={cn(
+        'bg-surface rounded-xl border border-zinc-200/80 shadow-sm overflow-hidden flex flex-col motion-safe:transition-opacity',
+        isFetching && 'opacity-70',
+      )}
+    >
       <InventoryMobileList
         products={products}
         onSelectProduct={(productId) => navigate(`/catalog/${productId}`)}
+        onEditProduct={(productId) => navigate(`/catalog/${productId}/edit`)}
       />
 
       {/* Desktop Table View */}
@@ -111,14 +176,7 @@ export const InventoryTable = ({ onTotalChange }: InventoryTableProps) => {
         <table className="min-w-full w-full text-left border-collapse">
           <thead className="bg-zinc-50/70 border-b border-zinc-200/80">
             <tr>
-              <th className="p-4 w-12 pl-6">
-                <input
-                  type="checkbox"
-                  aria-label="Tüm ürünleri seç"
-                  className="rounded border-zinc-300 accent-zinc-900 w-4 h-4 cursor-pointer"
-                />
-              </th>
-              <th className="p-4 text-[11px] font-semibold text-zinc-500 uppercase tracking-wider">
+              <th className="p-4 pl-6 text-[11px] font-semibold text-zinc-500 uppercase tracking-wider">
                 Ürün
               </th>
               <th className="hidden lg:table-cell p-4 text-[11px] font-semibold text-zinc-500 uppercase tracking-wider">
@@ -137,7 +195,7 @@ export const InventoryTable = ({ onTotalChange }: InventoryTableProps) => {
           </thead>
           <tbody className="divide-y divide-zinc-100">
             {products.map((product) => {
-              const stockStatus = calculateStatus(product.totalStock);
+              const stockStatusItem = calculateStatus(product.totalStock);
               const imageUrl = getProductPrimaryImage(product) || FALLBACK_IMAGE;
 
               return (
@@ -147,21 +205,13 @@ export const InventoryTable = ({ onTotalChange }: InventoryTableProps) => {
                   onClick={() => navigate(`/catalog/${product.id}`)}
                 >
                   <td className="p-4 pl-6">
-                    <input
-                      type="checkbox"
-                      aria-label={`${product.name} ürününü seç`}
-                      className="rounded border-zinc-300 accent-zinc-900 w-4 h-4 cursor-pointer"
-                      onClick={(event) => event.stopPropagation()}
-                    />
-                  </td>
-                  <td className="p-4">
                     <div className="flex items-center gap-3 min-w-0">
                       <img
                         src={imageUrl}
                         alt={product.name}
                         className={cn(
                           'w-[42px] h-[52px] shrink-0 rounded-md object-cover border border-zinc-200/80 bg-zinc-50',
-                          stockStatus === 'OUT_OF_STOCK' && 'grayscale opacity-50',
+                          stockStatusItem === 'OUT_OF_STOCK' && 'grayscale opacity-50',
                         )}
                       />
                       <div className="flex flex-col min-w-0">
@@ -179,7 +229,7 @@ export const InventoryTable = ({ onTotalChange }: InventoryTableProps) => {
                   </td>
                   <td className="p-4">
                     <div className="flex flex-col items-center gap-1.5 w-24 mx-auto">
-                      {stockStatus === 'OUT_OF_STOCK' ? (
+                      {stockStatusItem === 'OUT_OF_STOCK' ? (
                         <span className="text-[10px] font-bold text-red-600 uppercase tracking-wider">
                           Tükendi
                         </span>
@@ -187,7 +237,7 @@ export const InventoryTable = ({ onTotalChange }: InventoryTableProps) => {
                         <span
                           className={cn(
                             'text-[13px] font-bold tabular-nums',
-                            stockStatus === 'LOW_STOCK' ? 'text-amber-600' : 'text-zinc-700',
+                            stockStatusItem === 'LOW_STOCK' ? 'text-amber-600' : 'text-zinc-700',
                           )}
                         >
                           {product.totalStock || 0} Adet
@@ -197,7 +247,7 @@ export const InventoryTable = ({ onTotalChange }: InventoryTableProps) => {
                         <div
                           className={cn(
                             'h-full rounded-full motion-safe:transition-all motion-safe:duration-300',
-                            getStockColor(stockStatus),
+                            getStockColor(stockStatusItem),
                           )}
                           style={{
                             width: `${getStockPercentage(product.totalStock || 0, 100)}%`,
@@ -220,26 +270,9 @@ export const InventoryTable = ({ onTotalChange }: InventoryTableProps) => {
                         size="icon"
                         aria-label={`${product.name} ürününü düzenle`}
                         className="h-9 w-9 min-h-9 min-w-9 text-zinc-400 hover:text-primary hover:bg-zinc-100"
+                        onClick={() => navigate(`/catalog/${product.id}/edit`)}
                       >
                         <Edit className="w-4 h-4" />
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon"
-                        aria-label={`${product.name} ürününü sil`}
-                        className="h-9 w-9 min-h-9 min-w-9 text-zinc-400 hover:text-red-500 hover:bg-red-50"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon"
-                        aria-label={`${product.name} diğer işlemler`}
-                        className="h-9 w-9 min-h-9 min-w-9 text-zinc-400 hover:text-zinc-800 hover:bg-zinc-100"
-                      >
-                        <MoreVertical className="w-4 h-4" />
                       </Button>
                     </div>
                   </td>
@@ -253,27 +286,37 @@ export const InventoryTable = ({ onTotalChange }: InventoryTableProps) => {
       {/* Pagination Footer */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 p-4 sm:px-6 border-t border-zinc-100 bg-surface text-sm">
         <p className="text-zinc-500 tabular-nums">
-          <span className="font-semibold text-zinc-900">1-{products.length}</span> /{' '}
-          <span className="font-semibold text-zinc-900">{total}</span> ürün gösteriliyor
+          <span className="font-semibold text-zinc-900">
+            {startIndex}-{endIndex}
+          </span>{' '}
+          / <span className="font-semibold text-zinc-900">{total}</span> ürün gösteriliyor
         </p>
-        <div className="flex gap-2">
-          <Button
-            type="button"
-            variant="secondary"
-            size="sm"
-            className="flex-1 sm:flex-none min-h-11 sm:min-h-9"
-            disabled
-          >
-            Önceki
-          </Button>
-          <Button
-            type="button"
-            variant="secondary"
-            size="sm"
-            className="flex-1 sm:flex-none min-h-11 sm:min-h-9"
-          >
-            Sonraki
-          </Button>
+        <div className="flex items-center gap-3">
+          <span className="text-xs font-medium text-zinc-500 tabular-nums">
+            Sayfa {page} / {totalPages}
+          </span>
+          <div className="flex gap-2">
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              className="flex-1 sm:flex-none min-h-11 sm:min-h-9"
+              disabled={page <= 1 || isFetching}
+              onClick={() => onPageChange(page - 1)}
+            >
+              Önceki
+            </Button>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              className="flex-1 sm:flex-none min-h-11 sm:min-h-9"
+              disabled={page >= totalPages || isFetching}
+              onClick={() => onPageChange(page + 1)}
+            >
+              Sonraki
+            </Button>
+          </div>
         </div>
       </div>
     </div>

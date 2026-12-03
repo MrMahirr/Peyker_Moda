@@ -1,11 +1,13 @@
 import { Module } from '@nestjs/common';
 import { SettingsController } from './settings.controller';
 import { SettingsService } from './settings.service';
+import { TaxSettingsService } from './tax-settings.service';
 import { PrismaModule } from '../../prisma/prisma.module';
 
 @Module({
   imports: [PrismaModule],
   controllers: [SettingsController],
-  providers: [SettingsService],
+  providers: [SettingsService, TaxSettingsService],
+  exports: [TaxSettingsService],
 })
 export class SettingsModule {}

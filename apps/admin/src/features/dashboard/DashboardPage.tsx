@@ -11,6 +11,11 @@ import { PageHeader } from '@/components/shared/PageHeader';
 import { Select } from '@/components/ui/Select';
 import { Input } from '@/components/ui/Input';
 import { formatCurrency } from '@/utils/formatters';
+import {
+    formatLocalDate,
+    getMonthToDateRange,
+    getWeekToDateRange,
+} from '@/utils/date';
 
 export const DashboardPage = () => {
     const [summary, setSummary] = useState<DashboardSummary | null>(null);
@@ -22,22 +27,19 @@ export const DashboardPage = () => {
 
     const dateRange = useMemo(() => {
         const now = new Date();
-        let startDate = '';
-        let endDate = '';
         if (dateFilterType === 'this_week') {
-            const firstDay = new Date(now);
-            firstDay.setDate(now.getDate() - now.getDay() + (now.getDay() === 0 ? -6 : 1));
-            startDate = firstDay.toISOString().split('T')[0];
-            endDate = new Date().toISOString().split('T')[0];
-        } else if (dateFilterType === 'this_month') {
-            const firstDay = new Date(now.getFullYear(), now.getMonth(), 1);
-            startDate = firstDay.toISOString().split('T')[0];
-            endDate = new Date().toISOString().split('T')[0];
-        } else if (dateFilterType === 'custom') {
-            startDate = customDates.startDate;
-            endDate = customDates.endDate;
+            return getWeekToDateRange(now);
         }
-        return { startDate, endDate };
+        if (dateFilterType === 'this_month') {
+            return getMonthToDateRange(now);
+        }
+        if (dateFilterType === 'custom') {
+            return {
+                startDate: customDates.startDate,
+                endDate: customDates.endDate,
+            };
+        }
+        return { startDate: '', endDate: '' };
     }, [dateFilterType, customDates]);
 
     const fetchData = useCallback(async () => {
@@ -81,7 +83,7 @@ export const DashboardPage = () => {
         const url = URL.createObjectURL(blob);
         const link = document.createElement('a');
         link.setAttribute('href', url);
-        link.setAttribute('download', `dashboard_rapor_${new Date().toISOString().split('T')[0]}.csv`);
+        link.setAttribute('download', `dashboard_rapor_${formatLocalDate()}.csv`);
         document.body.appendChild(link);
         link.click();
         document.body.removeChild(link);
@@ -232,7 +234,7 @@ export const DashboardPage = () => {
             </div>
 
             {/* Main Content Grid */}
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 min-w-0">
                 <SalesChart dateRange={dateRange} />
                 <InventoryAlerts />
             </div>

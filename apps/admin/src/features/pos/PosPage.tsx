@@ -14,6 +14,7 @@ export const PosPage = () => {
   const isMdUp = useMediaQuery("(min-width: 768px)");
   const {
     cart,
+    taxRate,
     totals,
     saleTotals,
     hasReturnItems,
@@ -52,6 +53,7 @@ export const PosPage = () => {
 
   const sharedCartProps = {
     cart,
+    taxRate,
     totals,
     saleTotals,
     hasReturnItems,

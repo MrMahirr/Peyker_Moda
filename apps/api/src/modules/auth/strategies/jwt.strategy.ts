@@ -3,12 +3,14 @@ import { PassportStrategy } from '@nestjs/passport';
 import { ExtractJwt, Strategy } from 'passport-jwt';
 import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../../../prisma/prisma.service';
+import { isAccessTokenPayload } from '../auth.constants';
 
 export interface JwtPayload {
   sub: string;
-  email: string;
-  roleId: string;
-  roleName: string;
+  email?: string;
+  roleId?: string;
+  roleName?: string;
+  type?: string;
 }
 
 @Injectable()
@@ -25,6 +27,9 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
   }
 
   async validate(payload: JwtPayload) {
+    if (!isAccessTokenPayload(payload)) {
+      throw new UnauthorizedException('Geçersiz erişim tokenı');
+    }
     const user = await this.prisma.user.findUnique({
       where: { id: payload.sub },
       select: {

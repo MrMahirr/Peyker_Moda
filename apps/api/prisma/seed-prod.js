@@ -102,6 +102,14 @@ async function main() {
   }
   console.log('Default carriers ensured');
 
+  // Default tax rate setting (canonical key `taxRate`, do not overwrite existing value)
+  await prisma.setting.upsert({
+    where: { key: 'taxRate' },
+    update: {},
+    create: { key: 'taxRate', value: '20' },
+  });
+  console.log('Default settings ensured (taxRate=20)');
+
   // Categories
   const categories = [
     { name: 'Ust Giyim', slug: 'ust-giyim', description: 'Tisort, Gomlek, Bluz vb.' },

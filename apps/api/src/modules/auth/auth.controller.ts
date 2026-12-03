@@ -8,7 +8,7 @@ import {
   HttpStatus,
   Patch,
 } from '@nestjs/common';
-import { Throttle } from '@nestjs/throttler';
+import { SkipThrottle, Throttle } from '@nestjs/throttler';
 import {
   ApiTags,
   ApiOperation,
@@ -18,6 +18,7 @@ import {
 import { AuthService } from './auth.service';
 import {
   LoginDto,
+  LogoutDto,
   RegisterDto,
   RefreshTokenDto,
   UpdateProfileDto,
@@ -25,6 +26,13 @@ import {
 } from './dto';
 import { LocalAuthGuard, JwtAuthGuard } from '../../common/guards';
 import { CurrentUser, Roles } from '../../common/decorators';
+import {
+  REFRESH_IP_BACKSTOP_LIMIT,
+  REFRESH_TOKEN_THROTTLE_LIMIT,
+  REFRESH_TOKEN_THROTTLE_TTL,
+  REFRESH_TOKEN_THROTTLER_NAME,
+  RefreshTokenThrottlerGuard,
+} from './guards/refresh-token-throttler.guard';
 
 @ApiTags('Auth')
 @Controller('auth')
@@ -55,7 +63,18 @@ export class AuthController {
   }
 
   @Post('refresh')
-  @Throttle({ auth: { limit: 10, ttl: 60000 } })
+  @SkipThrottle({ auth: true })
+  @Throttle({
+    default: {
+      limit: REFRESH_IP_BACKSTOP_LIMIT,
+      ttl: REFRESH_TOKEN_THROTTLE_TTL,
+    },
+    [REFRESH_TOKEN_THROTTLER_NAME]: {
+      limit: REFRESH_TOKEN_THROTTLE_LIMIT,
+      ttl: REFRESH_TOKEN_THROTTLE_TTL,
+    },
+  })
+  @UseGuards(RefreshTokenThrottlerGuard)
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Access token yenile' })
   @ApiResponse({ status: 200, description: 'Token yenilendi' })
@@ -65,14 +84,35 @@ export class AuthController {
   }
 
   @Post('logout')
+  @SkipThrottle({ auth: true })
+  @Throttle({
+    default: {
+      limit: REFRESH_IP_BACKSTOP_LIMIT,
+      ttl: REFRESH_TOKEN_THROTTLE_TTL,
+    },
+    [REFRESH_TOKEN_THROTTLER_NAME]: {
+      limit: REFRESH_TOKEN_THROTTLE_LIMIT,
+      ttl: REFRESH_TOKEN_THROTTLE_TTL,
+    },
+  })
+  @UseGuards(RefreshTokenThrottlerGuard)
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Cikis yap (refresh token ile)' })
+  @ApiResponse({ status: 200, description: 'Basarili cikis' })
+  async logout(@Body() logoutDto: LogoutDto) {
+    await this.authService.logout(logoutDto.refreshToken);
+    return { message: 'Cikis basarili' };
+  }
+
+  @Post('logout-all')
   @UseGuards(JwtAuthGuard)
   @HttpCode(HttpStatus.OK)
   @ApiBearerAuth('JWT-auth')
-  @ApiOperation({ summary: 'Cikis yap' })
-  @ApiResponse({ status: 200, description: 'Basarili cikis' })
-  async logout(@CurrentUser('id') userId: string) {
-    await this.authService.logout(userId);
-    return { message: 'Cikis basarili' };
+  @ApiOperation({ summary: 'Tum oturumlardan cikis yap' })
+  @ApiResponse({ status: 200, description: 'Tum oturumlar kapatildi' })
+  async logoutAll(@CurrentUser('id') userId: string) {
+    await this.authService.logoutAll(userId);
+    return { message: 'Tum oturumlar kapatildi' };
   }
 
   @Get('me')

@@ -21,6 +21,7 @@ import { PageHeader } from '@/components/shared/PageHeader';
 import { Button } from '@/components/ui/Button';
 import { TabStrip, type TabStripItem } from '@/components/ui/TabStrip';
 import { formatCurrency } from '@/utils/formatters';
+import { getMonthRange } from '@/utils/date';
 
 type AccountingTab = 'transactions' | 'invoices' | 'reports';
 type ReportSubTab = 'z-report' | 'vat' | 'period';
@@ -54,11 +55,9 @@ export const AccountingPage = () => {
             setBankBalance(balances.bankBalance || 0);
 
             // 2. Aylık gelir / gider hesaplaması
-            const now = new Date();
-            const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1).toISOString();
-            const endOfMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0).toISOString();
+            const { startDate, endDate } = getMonthRange();
 
-            const summary = await transactionsService.getSummary(startOfMonth, endOfMonth);
+            const summary = await transactionsService.getSummary(startDate, endDate);
             setMonthlyIncome(summary.income?.total || 0);
             setMonthlyExpense(summary.expense?.total || 0);
             setHasError(false);
@@ -219,7 +218,9 @@ export const AccountingPage = () => {
 
             {/* Content Area */}
             <div className="bg-surface rounded-2xl border border-zinc-200/80 shadow-sm min-h-[360px] overflow-hidden flex flex-col">
-                {activeTab === 'transactions' && <TransactionList />}
+                {activeTab === 'transactions' && (
+                    <TransactionList onTransactionChange={loadDashboardStats} />
+                )}
                 {activeTab === 'invoices' && <InvoiceList />}
                 {activeTab === 'reports' && <ReportsContainer />}
             </div>

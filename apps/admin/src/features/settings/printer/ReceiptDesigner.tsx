@@ -1,13 +1,16 @@
 import { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
+import { Link } from 'react-router-dom';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { Textarea } from '@/components/ui/Textarea';
-import { Printer, Save, Loader2, AlertCircle } from 'lucide-react';
+import { Printer, Save, Loader2, AlertCircle, AlertTriangle, ArrowUpRight } from 'lucide-react';
 import { toast } from 'sonner';
 import { settingsService } from '../services/settings.service';
 import { PageHeader } from '@/components/shared/PageHeader';
 import { Receipt, type ReceiptLineItem } from '@/components/shared/Receipt';
+import { PrintPageStyle } from '@/hooks/usePrintPageSize';
+import { DEFAULT_TAX_RATE, useTaxRate } from '@/hooks/useTaxRate';
 import { SettingsTabs } from '../components/SettingsTabs';
 
 // Ayarlar sayfasındaki önizleme, POS'ta gerçekte basılan fişle birebir aynı
@@ -19,11 +22,11 @@ const PREVIEW_CART: ReceiptLineItem[] = [
 const PREVIEW_TOTAL = PREVIEW_CART.reduce((sum, item) => sum + item.price * item.quantity, 0);
 
 export const ReceiptDesigner = () => {
+    const { taxRate, status: taxRateStatus, retry: retryTaxRate } = useTaxRate();
     const [headerText, setHeaderText] = useState('Peyker Moda');
     const [footerText, setFooterText] = useState('Teşekkür ederiz, yine bekleriz.');
     const [address, setAddress] = useState('Bağdat Cad. No:123\nKadıköy / İstanbul');
     const [phone, setPhone] = useState('(555) 123 45 67');
-    const [taxRate, setTaxRate] = useState('10');
     const [showLogo, setShowLogo] = useState(true);
     const [logoUrl, setLogoUrl] = useState<string | null>(null);
     const [loading, setLoading] = useState(true);
@@ -42,7 +45,6 @@ export const ReceiptDesigner = () => {
                 setFooterText(data.receiptFooter || 'Teşekkür ederiz, yine bekleriz.');
                 setAddress(data.receiptAddress || data.storeAddress || '');
                 setPhone(data.receiptPhone || data.storePhone || '');
-                setTaxRate(String(data.receiptTaxRate ?? data.taxRate ?? 0));
                 setShowLogo(data.receiptShowLogo ?? true);
                 setLogoUrl(data.storeLogo || null);
                 setError(false);
@@ -73,7 +75,6 @@ export const ReceiptDesigner = () => {
                 receiptFooter: footerText,
                 receiptAddress: address,
                 receiptPhone: phone,
-                receiptTaxRate: Number(taxRate) || 0,
                 receiptShowLogo: showLogo,
             });
             toast.success('Yazıcı ayarları kaydedildi.', { className: 'font-medium' });
@@ -101,7 +102,8 @@ export const ReceiptDesigner = () => {
         address,
         phone,
         footerText,
-        taxRate: Number(taxRate) || 0,
+        taxRate,
+        taxRateStatus,
         showLogo,
         logoUrl: logoUrl || undefined,
     };
@@ -173,14 +175,24 @@ export const ReceiptDesigner = () => {
                                 onChange={(e) => setPhone(e.target.value)}
                             />
 
-                            <Input
-                                label="KDV Oranı (%)"
-                                type="number"
-                                value={taxRate}
-                                onChange={(e) => setTaxRate(e.target.value)}
-                                min="0"
-                                max="100"
-                            />
+                            <div className="rounded-xl border border-zinc-200/80 bg-zinc-50/70 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                                <div className="space-y-0.5">
+                                    <p className="text-xs font-semibold text-zinc-500">KDV Oranı</p>
+                                    <p className="text-sm font-bold text-zinc-900 tabular-nums">
+                                        {taxRateStatus === 'loading' ? '—' : `%${taxRate}`}
+                                    </p>
+                                    <p className="text-xs text-zinc-500">
+                                        KDV oranı Mağaza Ayarları &gt; Vergi bölümünden tek merkezden yönetilir.
+                                    </p>
+                                </div>
+                                <Link
+                                    to="/settings/general#vergi-ayarlari"
+                                    className="inline-flex items-center gap-1 text-xs font-semibold text-zinc-900 hover:text-zinc-700 underline underline-offset-4 shrink-0"
+                                >
+                                    KDV Ayarına Git
+                                    <ArrowUpRight className="w-3.5 h-3.5" />
+                                </Link>
+                            </div>
 
                             <Input
                                 label="Altbilgi Metni"
@@ -229,6 +241,29 @@ export const ReceiptDesigner = () => {
                             </h3>
                             <span className="text-xs text-zinc-500 font-mono">58mm Termal</span>
                         </div>
+                        {taxRateStatus === 'error' && (
+                            <div
+                                role="status"
+                                className="flex items-center justify-between gap-2 rounded-lg border border-amber-200/80 bg-amber-50/90 px-2.5 py-1.5 text-[11px] text-amber-800"
+                            >
+                                <span className="flex items-center gap-1.5 min-w-0 leading-snug">
+                                    <AlertTriangle
+                                        className="h-3.5 w-3.5 shrink-0 text-amber-600"
+                                        aria-hidden="true"
+                                    />
+                                    <span>
+                                        KDV oranı alınamadı, varsayılan %{DEFAULT_TAX_RATE} gösteriliyor
+                                    </span>
+                                </span>
+                                <button
+                                    type="button"
+                                    onClick={() => void retryTaxRate()}
+                                    className="shrink-0 font-semibold text-amber-900 underline underline-offset-2 hover:text-amber-700 cursor-pointer"
+                                >
+                                    Tekrar dene
+                                </button>
+                            </div>
+                        )}
                         <div className="overflow-x-auto py-2 flex justify-center">
                             <div className="theme-light-surface rounded-lg shadow-md border border-zinc-200 overflow-hidden shrink-0">
                                 <Receipt {...receiptProps} />
@@ -241,7 +276,10 @@ export const ReceiptDesigner = () => {
             {/* Gerçek "Test Yazdır" çıktısı: #print-root'a portallanır */}
             {!loading &&
                 createPortal(
-                    <Receipt {...receiptProps} />,
+                    <>
+                        <PrintPageStyle page="receipt-58mm" />
+                        <Receipt {...receiptProps} />
+                    </>,
                     document.getElementById('print-root') ?? document.body,
                 )}
         </div>

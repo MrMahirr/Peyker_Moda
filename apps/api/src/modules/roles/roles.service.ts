@@ -15,8 +15,39 @@ export class RolesService {
 
   constructor(private prisma: PrismaService) {}
 
+  private dedupeRolePermissions<T extends { resource: string; action: string }>(
+    permissions: T[],
+  ): T[] {
+    const unique = new Map<string, T>();
+    for (const permission of permissions) {
+      const key = `${permission.resource}:${permission.action}`;
+      if (!unique.has(key)) {
+        unique.set(key, permission);
+      }
+    }
+    return Array.from(unique.values());
+  }
+
+  async findAllPermissions() {
+    const rows = await this.prisma.permission.findMany({
+      select: { resource: true, action: true },
+      distinct: ['resource', 'action'],
+      orderBy: [{ resource: 'asc' }, { action: 'asc' }],
+    });
+
+    return this.dedupeRolePermissions(rows).map((p) => {
+      const key = `${p.resource}:${p.action}`;
+      return {
+        id: key,
+        name: key,
+        resource: p.resource,
+        action: p.action,
+      };
+    });
+  }
+
   async findAll() {
-    return this.prisma.role.findMany({
+    const roles = await this.prisma.role.findMany({
       include: {
         permissions: {
           select: { id: true, resource: true, action: true },
@@ -25,6 +56,11 @@ export class RolesService {
       },
       orderBy: { createdAt: 'asc' },
     });
+
+    return roles.map((role) => ({
+      ...role,
+      permissions: this.dedupeRolePermissions(role.permissions),
+    }));
   }
 
   async findOne(id: string) {
@@ -42,7 +78,10 @@ export class RolesService {
       throw new NotFoundException('Rol bulunamadı');
     }
 
-    return role;
+    return {
+      ...role,
+      permissions: this.dedupeRolePermissions(role.permissions),
+    };
   }
 
   async create(dto: CreateRoleDto) {
@@ -54,14 +93,18 @@ export class RolesService {
       throw new BadRequestException('Bu isimde bir rol zaten mevcut');
     }
 
+    const uniquePermissions = dto.permissions
+      ? this.dedupeRolePermissions(dto.permissions)
+      : undefined;
+
     return this.prisma.role.create({
       data: {
         name: dto.name,
         displayName: dto.displayName,
         description: dto.description,
-        permissions: dto.permissions
+        permissions: uniquePermissions
           ? {
-              create: dto.permissions.map((p) => ({
+              create: uniquePermissions.map((p) => ({
                 resource: p.resource,
                 action: p.action,
               })),
@@ -117,21 +160,25 @@ export class RolesService {
   async assignPermissions(id: string, dto: AssignPermissionsDto) {
     await this.findOne(id);
 
+    const uniquePermissions = this.dedupeRolePermissions(dto.permissions);
+
     // Mevcut izinleri sil
     await this.prisma.permission.deleteMany({
       where: { roleId: id },
     });
 
     // Yeni izinleri ekle
-    await this.prisma.permission.createMany({
-      data: dto.permissions.map((p) => ({
-        roleId: id,
-        resource: p.resource,
-        action: p.action,
-      })),
-    });
+    if (uniquePermissions.length > 0) {
+      await this.prisma.permission.createMany({
+        data: uniquePermissions.map((p) => ({
+          roleId: id,
+          resource: p.resource,
+          action: p.action,
+        })),
+      });
+    }
 
-    this.logger.log(`Rol ${id} için ${dto.permissions.length} izin atandı`);
+    this.logger.log(`Rol ${id} için ${uniquePermissions.length} izin atandı`);
 
     return this.findOne(id);
   }

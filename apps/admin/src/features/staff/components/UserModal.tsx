@@ -1,12 +1,14 @@
 import { useEffect } from 'react';
-import { useForm, SubmitHandler } from 'react-hook-form';
+import { useForm, type SubmitHandler } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { Modal } from '@/components/ui/Modal';
 import { Input } from '@/components/ui/Input';
+import { PasswordInput } from '@/components/ui/PasswordInput';
 import { Select } from '@/components/ui/Select';
 import { Button } from '@/components/ui/Button';
-import { staffService, User } from '../services/staff.service';
+import { staffService, type User, type UserInput } from '../services/staff.service';
+import { getApiErrorMessage } from '../utils/permissionLabels';
 import { toast } from 'sonner';
 
 const userSchema = z.object({
@@ -29,7 +31,12 @@ interface UserModalProps {
 export const UserModal = ({ isOpen, onClose, user, onSuccess }: UserModalProps) => {
     const isEdit = !!user;
 
-    const { register, handleSubmit, reset, formState: { errors, isSubmitting } } = useForm<UserFormData>({
+    const {
+        register,
+        handleSubmit,
+        reset,
+        formState: { errors, isSubmitting },
+    } = useForm<UserFormData>({
         resolver: zodResolver(userSchema),
         defaultValues: {
             firstName: '',
@@ -37,7 +44,7 @@ export const UserModal = ({ isOpen, onClose, user, onSuccess }: UserModalProps) 
             email: '',
             password: '',
             role: 'STAFF',
-        }
+        },
     });
 
     useEffect(() => {
@@ -48,7 +55,7 @@ export const UserModal = ({ isOpen, onClose, user, onSuccess }: UserModalProps) 
                     lastName: user.lastName,
                     email: user.email,
                     role: user.role,
-                    password: '' // Don't populate password on edit
+                    password: '',
                 });
             } else {
                 reset({
@@ -65,7 +72,7 @@ export const UserModal = ({ isOpen, onClose, user, onSuccess }: UserModalProps) 
     const onSubmit: SubmitHandler<UserFormData> = async (data) => {
         try {
             if (isEdit && user) {
-                const updateData: any = {
+                const updateData: Partial<UserInput> = {
                     firstName: data.firstName,
                     lastName: data.lastName,
                     email: data.email,
@@ -83,14 +90,14 @@ export const UserModal = ({ isOpen, onClose, user, onSuccess }: UserModalProps) 
                 }
                 await staffService.create({
                     ...data,
-                    password: data.password
+                    password: data.password,
                 });
-                toast.success('Personel başarıyla Eklendi', { className: 'font-medium' });
+                toast.success('Personel başarıyla eklendi', { className: 'font-medium' });
             }
             onSuccess();
             onClose();
-        } catch (error: any) {
-            toast.error(error.response?.data?.message || 'Bir hata oluştu', { className: 'font-medium' });
+        } catch (error: unknown) {
+            toast.error(getApiErrorMessage(error, 'Bir hata oluştu'), { className: 'font-medium' });
         }
     };
 
@@ -98,11 +105,22 @@ export const UserModal = ({ isOpen, onClose, user, onSuccess }: UserModalProps) 
         <Modal
             isOpen={isOpen}
             onClose={onClose}
+            size="md"
             title={isEdit ? 'Personeli Düzenle' : 'Yeni Personel Ekle'}
-            className="sm:max-w-[500px]"
+            description={isEdit ? 'Personel hesap bilgilerini ve rolünü güncelleyin.' : 'Sisteme yeni bir personel hesabı tanımlayın.'}
+            footer={
+                <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 [&>button]:w-full sm:[&>button]:w-auto">
+                    <Button type="button" variant="secondary" onClick={onClose} disabled={isSubmitting}>
+                        İptal
+                    </Button>
+                    <Button type="submit" form="staff-user-form" variant="primary" loading={isSubmitting}>
+                        Kaydet
+                    </Button>
+                </div>
+            }
         >
-            <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
-                <div className="grid grid-cols-2 gap-4">
+            <form id="staff-user-form" onSubmit={handleSubmit(onSubmit)} className="space-y-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <Input
                         label="Ad"
                         placeholder="Örn: Ahmet"
@@ -125,10 +143,9 @@ export const UserModal = ({ isOpen, onClose, user, onSuccess }: UserModalProps) 
                     {...register('email')}
                 />
 
-                <Input
-                    label={isEdit ? "Şifre (Değiştirmek istemiyorsanız boş bırakın)" : "Şifre"}
-                    type="password"
-                    placeholder="******"
+                <PasswordInput
+                    label={isEdit ? 'Şifre (Değiştirmek istemiyorsanız boş bırakın)' : 'Şifre'}
+                    placeholder="En az 6 karakter"
                     error={errors.password?.message}
                     {...register('password')}
                 />
@@ -140,18 +157,9 @@ export const UserModal = ({ isOpen, onClose, user, onSuccess }: UserModalProps) 
                     options={[
                         { value: 'ADMIN', label: 'Admin (Tam Yetki)' },
                         { value: 'MANAGER', label: 'Yönetici' },
-                        { value: 'STAFF', label: 'Personel (Satış/Stok)' }
+                        { value: 'STAFF', label: 'Personel (Satış/Stok)' },
                     ]}
                 />
-
-                <div className="flex justify-end gap-2 pt-4 border-t border-zinc-100 mt-6">
-                    <Button type="button" variant="secondary" onClick={onClose} disabled={isSubmitting}>
-                        İptal
-                    </Button>
-                    <Button type="submit" variant="primary" disabled={isSubmitting}>
-                        {isSubmitting ? 'Kaydediliyor...' : 'Kaydet'}
-                    </Button>
-                </div>
             </form>
         </Modal>
     );

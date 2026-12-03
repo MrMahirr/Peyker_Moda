@@ -1,33 +1,48 @@
-import { useCallback, useState, useEffect } from 'react';
+import { useCallback, useState } from 'react';
 import { useDropzone } from 'react-dropzone';
 import { cn } from '../../lib/utils';
 import { Upload, X, Loader2, Star } from 'lucide-react';
 import { Button } from '../ui/Button';
-import { uploadService } from '../../services/upload.service';
+import { uploadService, type UploadResult } from '../../services/upload.service';
+
+export type ImageUploadItem =
+    | string
+    | (Partial<UploadResult> & {
+          id?: string;
+          url?: string;
+      });
+
+const EMPTY_ITEMS: ImageUploadItem[] = [];
+
+const getItemUrl = (item: ImageUploadItem | undefined): string => {
+    if (!item) return '';
+    return typeof item === 'string' ? item : item.url ?? '';
+};
 
 interface ImageUploadProps {
-    value?: any[];
-    onChange?: (items: any[]) => void;
+    value?: ImageUploadItem[];
+    onChange?: (items: ImageUploadItem[]) => void;
     maxFiles?: number;
     folder?: string;
     className?: string;
 }
 
 export function ImageUpload({
-    value = [],
+    value = EMPTY_ITEMS,
     onChange,
     maxFiles = 5,
     folder = 'products',
     className,
 }: ImageUploadProps) {
     const [loading, setLoading] = useState(false);
-    const [previews, setPreviews] = useState<any[]>(value);
+    const serializedValue = JSON.stringify(value);
+    const [previews, setPreviews] = useState<ImageUploadItem[]>(value);
+    const [prevSerializedValue, setPrevSerializedValue] = useState(serializedValue);
 
-    useEffect(() => {
-        if (value && JSON.stringify(value) !== JSON.stringify(previews)) {
-            setPreviews(value);
-        }
-    }, [value]);
+    if (serializedValue !== prevSerializedValue) {
+        setPrevSerializedValue(serializedValue);
+        setPreviews(value);
+    }
 
     const onDrop = useCallback(async (acceptedFiles: File[]) => {
         if (acceptedFiles.length === 0) return;
@@ -38,7 +53,7 @@ export function ImageUpload({
             const results = await uploadService.uploadMultipleFiles(acceptedFiles, folder);
 
             // Get items from response safely
-            const newItems = Array.isArray(results) 
+            const newItems: ImageUploadItem[] = Array.isArray(results)
                 ? results.filter(Boolean)
                 : [];
 
@@ -52,7 +67,7 @@ export function ImageUpload({
         } finally {
             setLoading(false);
         }
-    }, [previews, maxFiles, onChange]);
+    }, [previews, maxFiles, onChange, folder]);
 
     const removeImage = async (indexToRemove: number) => {
         const itemToRemove = previews[indexToRemove];
@@ -65,8 +80,8 @@ export function ImageUpload({
         // Delete from server (optional, but good for cleanup)
         // Extract filename from URL or key
         try {
-            const urlString = itemToRemove?.url || itemToRemove;
-            if (typeof urlString === 'string') {
+            const urlString = getItemUrl(itemToRemove);
+            if (urlString) {
                 const filename = urlString.split('/').pop();
                 if (filename) {
                     await uploadService.deleteFile(filename, folder);
@@ -80,7 +95,8 @@ export function ImageUpload({
     const makeCoverImage = (indexToPromote: number) => {
         if (indexToPromote === 0) return;
         const updated = [...previews];
-        const item = updated.splice(indexToPromote, 1)[0];
+        const [item] = updated.splice(indexToPromote, 1);
+        if (item === undefined) return;
         updated.unshift(item);
         setPreviews(updated);
         onChange?.(updated);
@@ -100,7 +116,7 @@ export function ImageUpload({
             <div
                 {...getRootProps()}
                 className={cn(
-                    "border-2 border-dashed border-zinc-300 rounded-lg p-6 flex flex-col items-center justify-center cursor-pointer transition-colors hover:bg-zinc-50 relative",
+                    "border-2 border-dashed border-zinc-300 rounded-lg p-6 flex flex-col items-center justify-center cursor-pointer motion-safe:transition-colors hover:bg-zinc-50 relative",
                     isDragActive && "border-indigo-500 bg-indigo-50",
                     (previews.length >= maxFiles || loading) && "opacity-50 cursor-not-allowed"
                 )}
@@ -129,9 +145,9 @@ export function ImageUpload({
             {previews.length > 0 && (
                 <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
                     {previews.map((item, index) => {
-                        const imgUrl = item?.url || item;
+                        const imgUrl = getItemUrl(item);
                         return (
-                        <div key={index} className="relative group aspect-square rounded-lg overflow-hidden border border-zinc-200">
+                        <div key={`${imgUrl}-${index}`} className="relative group aspect-square rounded-lg overflow-hidden border border-zinc-200">
                             {index === 0 && maxFiles > 1 && (
                                 <div className="absolute top-2 left-2 z-10 pointer-events-none">
                                     <span className="bg-indigo-600/90 backdrop-blur-sm text-white text-[10px] font-bold px-2 py-1 rounded shadow-sm">
@@ -139,38 +155,41 @@ export function ImageUpload({
                                     </span>
                                 </div>
                             )}
-                            <div className="absolute top-2 right-2 z-10 opacity-0 group-hover:opacity-100 transition-opacity flex flex-col gap-2">
+                            <div className="absolute top-2 right-2 z-10 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100 motion-safe:transition-opacity flex flex-col gap-2">
                                 <Button
                                     type="button"
                                     variant="destructive"
-                                    size="sm"
-                                    className="h-7 w-7 p-0 rounded-full shadow-sm"
+                                    size="icon"
+                                    className="size-9 sm:size-9 p-0 rounded-full shadow-sm relative after:absolute after:-inset-1"
+                                    aria-label={`Görsel ${index + 1} sil`}
+                                    title="Görseli Sil"
                                     onClick={(e) => {
                                         e.stopPropagation();
-                                        removeImage(index);
+                                        void removeImage(index);
                                     }}
                                 >
-                                    <X className="h-3.5 w-3.5" />
+                                    <X className="h-4 w-4" aria-hidden="true" />
                                 </Button>
                                 {index > 0 && maxFiles > 1 && (
                                     <Button
                                         type="button"
                                         variant="secondary"
-                                        size="sm"
-                                        className="h-7 w-7 p-0 rounded-full shadow-sm bg-white/90 hover:bg-white text-indigo-600 border-indigo-100"
+                                        size="icon"
+                                        className="size-9 sm:size-9 p-0 rounded-full shadow-sm relative after:absolute after:-inset-1 bg-white/90 hover:bg-white text-indigo-600 border-indigo-100"
+                                        aria-label={`Görsel ${index + 1} vitrin görseli yap`}
                                         title="Vitrin Görseli Yap"
                                         onClick={(e) => {
                                             e.stopPropagation();
                                             makeCoverImage(index);
                                         }}
                                     >
-                                        <Star className="h-3.5 w-3.5 fill-indigo-600" />
+                                        <Star className="h-4 w-4 fill-indigo-600" aria-hidden="true" />
                                     </Button>
                                 )}
                             </div>
                             <img
                                 src={imgUrl}
-                                alt="Upload preview"
+                                alt={`Yüklenen görsel ${index + 1}`}
                                 className="object-cover w-full h-full"
                             />
                         </div>

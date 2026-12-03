@@ -147,16 +147,19 @@ export class PriceListsService {
   private async enrichPriceList(
     priceList: PriceListRecord,
   ): Promise<PriceListResponse> {
-    const resolved = await this.references.resolveReferences({
-      customerGroupId: priceList.customerGroupId,
-      scopeType: priceList.scopeType,
-      categoryId: priceList.categoryId,
-      productId: priceList.productId,
-      adjustmentType: priceList.adjustmentType,
-      amount: priceList.amount,
-      startsAt: priceList.startsAt,
-      endsAt: priceList.endsAt,
-    });
+    const resolved = await this.references.resolveReferences(
+      {
+        customerGroupId: priceList.customerGroupId,
+        scopeType: priceList.scopeType,
+        categoryId: priceList.categoryId,
+        productId: priceList.productId,
+        adjustmentType: priceList.adjustmentType,
+        amount: priceList.amount,
+        startsAt: priceList.startsAt,
+        endsAt: priceList.endsAt,
+      },
+      { allowDeletedProduct: true },
+    );
 
     return {
       ...priceList,

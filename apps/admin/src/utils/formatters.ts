@@ -1,10 +1,10 @@
-export const formatCurrency = (amount: number, currency = 'TRY') => {
-    return new Intl.NumberFormat('tr-TR', {
-        style: 'currency',
-        currency,
-    }).format(amount);
-};
+const tryCurrencyFormatter = new Intl.NumberFormat("tr-TR", {
+  style: "currency",
+  currency: "TRY",
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
 
-export const formatDate = (date: string | Date) => {
-    return new Intl.DateTimeFormat('tr-TR').format(new Date(date));
-};
+export function formatCurrency(value: number): string {
+  return tryCurrencyFormatter.format(value);
+}

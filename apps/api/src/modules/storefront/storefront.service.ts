@@ -39,8 +39,14 @@ import {
 import { PageHeaderStorageService } from '../banners/page-header.storage.service';
 import { BannerStorageService } from '../banners/banner.storage.service';
 import { PriceListsService } from '../price-lists/price-lists.service';
-import { PriceListResponse, PriceListScopeType, PriceListEffectiveStatus, PriceListAdjustmentType } from '../price-lists/price-lists.types';
+import {
+  PriceListResponse,
+  PriceListScopeType,
+  PriceListEffectiveStatus,
+  PriceListAdjustmentType,
+} from '../price-lists/price-lists.types';
 import { CollectionsService } from '../collections/collections.service';
+import { NOT_DELETED } from '../products/products.constants';
 
 @Injectable()
 export class StorefrontService {
@@ -238,13 +244,13 @@ export class StorefrontService {
 
   async getAttributes(categorySlug?: string) {
     // Tüm varyantlardan benzersiz beden ve renkleri çek
-    const where: any = { stock: { gt: 0 } };
-
-    if (categorySlug) {
-      where.product = {
-        category: { slug: categorySlug },
-      };
-    }
+    const where: any = {
+      stock: { gt: 0 },
+      product: {
+        ...NOT_DELETED,
+        ...(categorySlug ? { category: { slug: categorySlug } } : {}),
+      },
+    };
 
     const variants = await this.prisma.variant.findMany({
       where,
@@ -329,7 +335,9 @@ export class StorefrontService {
         slug: true,
         description: true,
         imageUrl: true,
-        _count: { select: { products: { where: { isActive: true } } } },
+        _count: {
+          select: { products: { where: { isActive: true, ...NOT_DELETED } } },
+        },
       },
     });
 
@@ -345,7 +353,7 @@ export class StorefrontService {
       where: { slug },
       include: {
         products: {
-          where: { isActive: true },
+          where: { isActive: true, ...NOT_DELETED },
           select: {
             id: true,
             name: true,
@@ -400,6 +408,7 @@ export class StorefrontService {
 
     const where: any = {
       isActive: true,
+      ...NOT_DELETED,
     };
 
     if (query.categoryId) {
@@ -450,7 +459,9 @@ export class StorefrontService {
     // Sıralama
     const campaigns = await this.campaignsService.getActiveCampaigns();
     const allPriceLists = await this.priceListsService.findAll();
-    const activePriceLists = allPriceLists.filter(pl => pl.effectiveStatus === 'ACTIVE');
+    const activePriceLists = allPriceLists.filter(
+      (pl) => pl.effectiveStatus === 'ACTIVE',
+    );
 
     const productSelect = {
       id: true,
@@ -490,13 +501,23 @@ export class StorefrontService {
 
       if (query.onSale === 'true') {
         productsWithDiscounts = productsWithDiscounts.filter(
-          (product) => this.calculateBestPrice(product, campaigns, activePriceLists).discountAmount > 0,
+          (product) =>
+            this.calculateBestPrice(product, campaigns, activePriceLists)
+              .discountAmount > 0,
         );
       }
 
       productsWithDiscounts.sort((a, b) => {
-        const aPricing = this.calculateBestPrice(a, campaigns, activePriceLists);
-        const bPricing = this.calculateBestPrice(b, campaigns, activePriceLists);
+        const aPricing = this.calculateBestPrice(
+          a,
+          campaigns,
+          activePriceLists,
+        );
+        const bPricing = this.calculateBestPrice(
+          b,
+          campaigns,
+          activePriceLists,
+        );
 
         switch (query.sort) {
           case 'price_asc':
@@ -552,22 +573,34 @@ export class StorefrontService {
   /**
    * Storefront pricing helpers
    */
-  private applyStorefrontPricing(products: any[], campaigns: any[], priceLists: PriceListResponse[]) {
+  private applyStorefrontPricing(
+    products: any[],
+    campaigns: any[],
+    priceLists: PriceListResponse[],
+  ) {
     return products.map((product) => {
       const pricing = this.calculateBestPrice(product, campaigns, priceLists);
 
       return {
         ...product,
-        salePrice: pricing.finalPrice < Number(product.basePrice) ? pricing.finalPrice : product.salePrice,
+        salePrice:
+          pricing.finalPrice < Number(product.basePrice)
+            ? pricing.finalPrice
+            : product.salePrice,
       };
     });
   }
 
-  private calculateBestPrice(product: any, campaigns: any[], priceLists: PriceListResponse[]) {
+  private calculateBestPrice(
+    product: any,
+    campaigns: any[],
+    priceLists: PriceListResponse[],
+  ) {
     const basePrice = Number(product.basePrice ?? 0);
-    const initialSalePrice = product.salePrice !== null && product.salePrice !== undefined
-      ? Number(product.salePrice)
-      : basePrice;
+    const initialSalePrice =
+      product.salePrice !== null && product.salePrice !== undefined
+        ? Number(product.salePrice)
+        : basePrice;
 
     let bestPrice = initialSalePrice;
 
@@ -575,16 +608,19 @@ export class StorefrontService {
     for (const campaign of campaigns) {
       const applies =
         (campaign.productIds as string[])?.includes(product.id) ||
-        (campaign.categoryIds as string[])?.includes(product.category?.id || '');
+        (campaign.categoryIds as string[])?.includes(
+          product.category?.id || '',
+        );
 
       if (applies) {
         let campaignPrice = basePrice;
         if (campaign.discountType === 'PERCENTAGE') {
-          campaignPrice = basePrice - (basePrice * (Number(campaign.discountValue) / 100));
+          campaignPrice =
+            basePrice - basePrice * (Number(campaign.discountValue) / 100);
         } else if (campaign.discountType === 'FIXED_AMOUNT') {
           campaignPrice = basePrice - Number(campaign.discountValue);
         }
-        
+
         campaignPrice = Math.max(0, campaignPrice);
         if (campaignPrice < bestPrice) bestPrice = campaignPrice;
       }
@@ -592,15 +628,15 @@ export class StorefrontService {
 
     // Check price lists
     for (const pl of priceLists) {
-      const applies = 
+      const applies =
         pl.scopeType === 'ALL_PRODUCTS' ||
         (pl.scopeType === 'PRODUCT' && pl.productId === product.id) ||
         (pl.scopeType === 'CATEGORY' && pl.categoryId === product.category?.id);
-        
+
       if (applies) {
         let plPrice = basePrice;
         if (pl.adjustmentType === 'PERCENTAGE_DISCOUNT') {
-          plPrice = basePrice - (basePrice * (Number(pl.amount) / 100));
+          plPrice = basePrice - basePrice * (Number(pl.amount) / 100);
         } else if (pl.adjustmentType === 'FIXED_DISCOUNT') {
           plPrice = basePrice - Number(pl.amount);
         } else if (pl.adjustmentType === 'FIXED_PRICE') {
@@ -624,10 +660,12 @@ export class StorefrontService {
   async getProductBySlug(slug: string) {
     const campaigns = await this.campaignsService.getActiveCampaigns();
     const allPriceLists = await this.priceListsService.findAll();
-    const activePriceLists = allPriceLists.filter(pl => pl.effectiveStatus === 'ACTIVE');
+    const activePriceLists = allPriceLists.filter(
+      (pl) => pl.effectiveStatus === 'ACTIVE',
+    );
 
-    let product = await this.prisma.product.findUnique({
-      where: { slug, isActive: true },
+    let product = await this.prisma.product.findFirst({
+      where: { slug, isActive: true, ...NOT_DELETED },
       include: {
         category: { select: { id: true, name: true, slug: true } },
         variants: {
@@ -661,6 +699,7 @@ export class StorefrontService {
         categoryId: product.categoryId,
         id: { not: product.id },
         isActive: true,
+        ...NOT_DELETED,
       },
       take: 4,
       select: {
@@ -674,7 +713,11 @@ export class StorefrontService {
       },
     });
 
-    const pricing = this.calculateBestPrice(product, campaigns, activePriceLists);
+    const pricing = this.calculateBestPrice(
+      product,
+      campaigns,
+      activePriceLists,
+    );
     if (pricing.finalPrice < Number(product.basePrice)) {
       product.salePrice = new Prisma.Decimal(pricing.finalPrice);
     }
@@ -733,10 +776,12 @@ export class StorefrontService {
   async getFavorites(customerId: string) {
     const campaigns = await this.campaignsService.getActiveCampaigns();
     const allPriceLists = await this.priceListsService.findAll();
-    const activePriceLists = allPriceLists.filter(pl => pl.effectiveStatus === 'ACTIVE');
+    const activePriceLists = allPriceLists.filter(
+      (pl) => pl.effectiveStatus === 'ACTIVE',
+    );
 
     const favorites = await this.prisma.favorite.findMany({
-      where: { customerId },
+      where: { customerId, product: NOT_DELETED },
       include: {
         product: {
           select: {
@@ -756,13 +801,18 @@ export class StorefrontService {
     return favorites.map((fav) => {
       const product = fav.product;
       const images = product.images as string[];
-      const pricing = this.calculateBestPrice(product, campaigns, activePriceLists);
-      
+      const pricing = this.calculateBestPrice(
+        product,
+        campaigns,
+        activePriceLists,
+      );
+
       const price = pricing.finalPrice;
-      const compareAtPrice = price < Number(product.basePrice)
-        ? Number(product.basePrice)
-        : undefined;
-        
+      const compareAtPrice =
+        price < Number(product.basePrice)
+          ? Number(product.basePrice)
+          : undefined;
+
       return {
         id: product.id,
         name: product.name,
@@ -925,8 +975,8 @@ export class StorefrontService {
     const campaigns = await this.campaignsService.getActiveCampaigns();
 
     for (const item of items) {
-      const variant = await this.prisma.variant.findUnique({
-        where: { id: item.variantId },
+      const variant = await this.prisma.variant.findFirst({
+        where: { id: item.variantId, product: NOT_DELETED },
         include: {
           product: {
             select: {
@@ -1115,7 +1165,11 @@ export class StorefrontService {
       // Stokları düşür
       for (const [variantId, quantity] of variantQuantities.entries()) {
         const stockUpdate = await tx.variant.updateMany({
-          where: { id: variantId, stock: { gte: quantity } },
+          where: {
+            id: variantId,
+            stock: { gte: quantity },
+            product: NOT_DELETED,
+          },
           data: { stock: { decrement: quantity } },
         });
 

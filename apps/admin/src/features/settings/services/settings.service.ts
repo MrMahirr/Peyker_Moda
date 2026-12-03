@@ -44,7 +44,7 @@ export const settingsService = {
         try {
             const response = await api.get('/settings');
             return response.data.data;
-        } catch (error) {
+        } catch {
             // Return defaults if settings endpoint doesn't exist
             const now = new Date().toISOString();
             return {

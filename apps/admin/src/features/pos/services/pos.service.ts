@@ -19,6 +19,8 @@ export interface PosSession {
   difference?: number;
   totalSales?: number;
   totalTransactions?: number;
+  cashSales?: number;
+  cashRefunds?: number;
   notes?: string;
   openedAt: string;
   closedAt?: string;
@@ -94,6 +96,8 @@ export interface SaleResult {
   receipt?: {
     orderNumber?: string;
     barcodeValue?: string;
+    tendered?: number;
+    change?: number;
   };
 }
 

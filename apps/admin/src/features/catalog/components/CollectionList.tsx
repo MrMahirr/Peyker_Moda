@@ -1,243 +1,274 @@
+import type React from 'react';
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Button } from '@/components/ui/Button';
-import { Input } from '@/components/ui/Input';
-import { ImageUpload } from '@/components/shared/ImageUpload';
-import { Plus, Edit, Trash, Layers, ListChecks } from 'lucide-react';
+import { isAxiosError } from 'axios';
+import { Edit, Layers, ListChecks, Plus, Trash } from 'lucide-react';
 import { toast } from 'sonner';
+import { PageHeader } from '@/components/shared/PageHeader';
+import { Badge } from '@/components/ui/Badge';
+import { Button } from '@/components/ui/Button';
 import { showDeleteConfirm } from '@/utils/swal';
-import { collectionsService, Collection, CreateCollectionDto } from '../services/collections.service';
+import {
+  collectionsService,
+  type Collection,
+  type CreateCollectionDto,
+} from '../services/collections.service';
+import { CatalogErrorCard, CatalogLoadingCard } from './CatalogStateCard';
+import { CollectionFormModal, type CollectionFormValues } from './CollectionFormModal';
+
+const EMPTY_FORM: CollectionFormValues = {
+  name: '',
+  description: '',
+  imageUrl: '',
+  isActive: true,
+};
 
 export const CollectionList = () => {
-    const navigate = useNavigate();
-    const [collections, setCollections] = useState<Collection[]>([]);
-    const [loading, setLoading] = useState(true);
-    const [showForm, setShowForm] = useState(false);
-    const [editingCollection, setEditingCollection] = useState<Collection | null>(null);
-    const [formData, setFormData] = useState({
-        name: '',
-        description: '',
-        imageUrl: '',
-        isActive: true,
-    });
+  const navigate = useNavigate();
+  const [collections, setCollections] = useState<Collection[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
+  const [showForm, setShowForm] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [editingCollection, setEditingCollection] = useState<Collection | null>(null);
+  const [formData, setFormData] = useState<CollectionFormValues>(EMPTY_FORM);
 
-    useEffect(() => {
-        fetchCollections();
-    }, []);
+  useEffect(() => {
+    let active = true;
 
-    const fetchCollections = async () => {
-        try {
-            const data = await collectionsService.getAll();
-            setCollections(data || []);
-        } catch (err) {
-            console.error('Collections fetch error:', err);
-            toast.error('Koleksiyonlar yüklenemedi');
-        } finally {
-            setLoading(false);
+    const loadCollections = async () => {
+      try {
+        const data = await collectionsService.getAll();
+        if (!active) return;
+        setCollections(data || []);
+        setError(null);
+      } catch (err) {
+        if (!active) return;
+        console.error('Collections fetch error:', err);
+        setError('Koleksiyonlar yüklenemedi.');
+        toast.error('Koleksiyonlar yüklenemedi');
+      } finally {
+        if (active) setLoading(false);
+      }
+    };
+
+    void loadCollections();
+    return () => {
+      active = false;
+    };
+  }, [reloadKey]);
+
+  const triggerReload = () => setReloadKey((prev) => prev + 1);
+
+  const handleRetry = () => {
+    setLoading(true);
+    setError(null);
+    triggerReload();
+  };
+
+  const closeForm = () => {
+    setShowForm(false);
+    setEditingCollection(null);
+    setFormData(EMPTY_FORM);
+  };
+
+  const openCreateForm = () => {
+    setEditingCollection(null);
+    setFormData(EMPTY_FORM);
+    setShowForm(true);
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSaving(true);
+    try {
+      const payload: CreateCollectionDto = {
+        name: formData.name,
+        description: formData.description || undefined,
+        imageUrl: formData.imageUrl || undefined,
+        isActive: formData.isActive,
+      };
+
+      if (editingCollection) {
+        await collectionsService.update(editingCollection.id, payload);
+        toast.success('Koleksiyon güncellendi');
+      } else {
+        await collectionsService.create(payload);
+        toast.success('Koleksiyon oluşturuldu');
+      }
+      closeForm();
+      triggerReload();
+    } catch (err) {
+      console.error('Collection save error:', err);
+      let message = 'İşlem başarısız';
+      if (isAxiosError<{ message?: string | string[] }>(err)) {
+        const apiMessage = err.response?.data?.message;
+        if (Array.isArray(apiMessage) && apiMessage.length > 0) {
+          message = apiMessage[0];
+        } else if (typeof apiMessage === 'string' && apiMessage.trim()) {
+          message = apiMessage;
         }
-    };
-
-    const resetForm = () => {
-        setFormData({ name: '', description: '', imageUrl: '', isActive: true });
-    };
-
-    const handleSubmit = async (e: React.FormEvent) => {
-        e.preventDefault();
-        try {
-            const payload: CreateCollectionDto = {
-                name: formData.name,
-                description: formData.description || undefined,
-                imageUrl: formData.imageUrl || undefined,
-                isActive: formData.isActive,
-            };
-
-            if (editingCollection) {
-                await collectionsService.update(editingCollection.id, payload);
-                toast.success('Koleksiyon güncellendi');
-            } else {
-                await collectionsService.create(payload);
-                toast.success('Koleksiyon oluşturuldu');
-            }
-            setShowForm(false);
-            setEditingCollection(null);
-            resetForm();
-            fetchCollections();
-        } catch (err: any) {
-            console.error('Collection save error:', err);
-            toast.error(err.response?.data?.message?.[0] || err.response?.data?.message || 'İşlem başarısız');
-        }
-    };
-
-    const handleEdit = (collection: Collection) => {
-        setEditingCollection(collection);
-        setFormData({
-            name: collection.name,
-            description: collection.description || '',
-            imageUrl: collection.imageUrl || '',
-            isActive: collection.isActive,
-        });
-        setShowForm(true);
-    };
-
-    const handleDelete = async (id: string) => {
-        const result = await showDeleteConfirm('Koleksiyonu Sil?', 'Koleksiyonu silmek istediğinize emin misiniz? Koleksiyondaki ürünler etkilenmez.');
-        if (result.isConfirmed) {
-            try {
-                await collectionsService.delete(id);
-                toast.success('Koleksiyon silindi');
-                fetchCollections();
-            } catch (err: any) {
-                console.error('Delete error:', err);
-                toast.error(err.response?.data?.message || 'Koleksiyon silinemedi');
-            }
-        }
-    };
-
-    if (loading) {
-        return (
-            <div className="flex flex-col items-center justify-center h-64 gap-4">
-                <p className="text-sm font-medium text-zinc-500">Koleksiyonlar yükleniyor...</p>
-            </div>
-        );
+      }
+      toast.error(message);
+    } finally {
+      setSaving(false);
     }
+  };
 
-    return (
-        <div className="space-y-6">
-            <div className="flex justify-between items-center sm:items-end">
-                <div>
-                    <h2 className="text-2xl font-bold tracking-tight text-zinc-900">Koleksiyonlar</h2>
-                    <p className="text-sm text-zinc-500 mt-1">Kendi URL'i ve ürünleri olan koleksiyonlar oluşturun.</p>
-                </div>
-                <Button variant="primary" onClick={() => {
-                    setEditingCollection(null);
-                    resetForm();
-                    setShowForm(true);
-                }}>
-                    <Plus className="h-4 w-4 mr-1.5" />
-                    Yeni Koleksiyon
-                </Button>
-            </div>
+  const handleEdit = (collection: Collection) => {
+    setEditingCollection(collection);
+    setFormData({
+      name: collection.name,
+      description: collection.description || '',
+      imageUrl: collection.imageUrl || '',
+      isActive: collection.isActive,
+    });
+    setShowForm(true);
+  };
 
-            {showForm && (
-                <div className="bg-surface rounded-xl border border-zinc-200/80 p-6 shadow-sm">
-                    <h3 className="font-semibold text-zinc-900 mb-5">{editingCollection ? 'Koleksiyon Düzenle' : 'Yeni Koleksiyon Oluştur'}</h3>
-                    <form onSubmit={handleSubmit} className="space-y-5">
-                        <div>
-                            <Input
-                                label="Koleksiyon Adı"
-                                value={formData.name}
-                                onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-                                required
-                            />
-                            <p className="text-[11px] text-zinc-400 mt-1.5">
-                                Koleksiyonun URL adresi (/koleksiyonlar/...) bu isimden otomatik oluşturulur.
-                                {editingCollection && <span className="font-medium text-zinc-500"> Mevcut: /koleksiyonlar/{editingCollection.slug}</span>}
-                            </p>
-                        </div>
-                        <Input
-                            label="Açıklama"
-                            value={formData.description}
-                            onChange={(e) => setFormData({ ...formData, description: e.target.value })}
-                        />
-                        <div className="space-y-1.5">
-                            <label className="text-xs font-semibold text-zinc-700">Kapak Görseli</label>
-                            <ImageUpload
-                                folder="collections"
-                                maxFiles={1}
-                                value={formData.imageUrl ? [formData.imageUrl] : []}
-                                onChange={(items) => {
-                                    const url = typeof items[0] === 'string' ? items[0] : items[0]?.url;
-                                    setFormData({ ...formData, imageUrl: url || '' });
-                                }}
-                            />
-                        </div>
-                        <div className="flex items-center gap-2">
-                            <input
-                                type="checkbox"
-                                id="collectionIsActive"
-                                checked={formData.isActive}
-                                onChange={(e) => setFormData({ ...formData, isActive: e.target.checked })}
-                                className="h-4 w-4 rounded border-zinc-300"
-                            />
-                            <label htmlFor="collectionIsActive" className="text-sm font-medium text-zinc-700">
-                                Aktif
-                            </label>
-                        </div>
-                        <div className="flex items-center gap-3 pt-2">
-                            <Button type="submit" variant="primary">
-                                {editingCollection ? 'Değişiklikleri Kaydet' : 'Oluştur'}
-                            </Button>
-                            <Button type="button" variant="secondary" onClick={() => setShowForm(false)}>
-                                İptal
-                            </Button>
-                        </div>
-                    </form>
-                </div>
-            )}
-
-            <div className="bg-surface rounded-xl border border-zinc-200/80 overflow-hidden shadow-sm">
-                {collections.length === 0 ? (
-                    <div className="p-12 text-center flex flex-col items-center">
-                        <Layers className="h-10 w-10 text-zinc-300 mb-4" />
-                        <p className="text-zinc-500 font-medium">Henüz koleksiyon bulunmuyor.</p>
-                    </div>
-                ) : (
-                    collections.map((collection) => (
-                        <div
-                            key={collection.id}
-                            className="flex items-center justify-between py-3 px-4 hover:bg-zinc-50/50 border-b border-zinc-100/50 transition-colors group last:border-b-0"
-                        >
-                            <div className="flex items-center gap-3">
-                                {collection.imageUrl ? (
-                                    <img src={collection.imageUrl} alt={collection.name} className="h-9 w-9 rounded-lg object-cover" />
-                                ) : (
-                                    <div className="h-9 w-9 rounded-lg bg-zinc-100 flex items-center justify-center">
-                                        <Layers className="h-4 w-4 text-zinc-400" />
-                                    </div>
-                                )}
-                                <div>
-                                    <div className="flex items-center gap-2">
-                                        <span className="font-medium text-[13px] text-zinc-800">{collection.name}</span>
-                                        {!collection.isActive && (
-                                            <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-zinc-100 text-zinc-500">Pasif</span>
-                                        )}
-                                    </div>
-                                    <span className="text-[11px] font-medium text-zinc-400">
-                                        /koleksiyonlar/{collection.slug} · {collection._count?.products || 0} ürün
-                                    </span>
-                                </div>
-                            </div>
-                            <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-                                <Button
-                                    variant="ghost"
-                                    size="sm"
-                                    className="h-7 px-2 text-zinc-500 hover:text-amber-600 hover:bg-amber-50"
-                                    onClick={() => navigate(`/catalog/collections/${collection.id}/products`)}
-                                >
-                                    <ListChecks className="h-3.5 w-3.5 mr-1" />
-                                    Ürünleri Yönet
-                                </Button>
-                                <Button
-                                    variant="ghost"
-                                    size="sm"
-                                    className="h-7 w-7 p-0 text-zinc-400 hover:text-amber-600 hover:bg-amber-50"
-                                    onClick={() => handleEdit(collection)}
-                                >
-                                    <Edit className="h-3.5 w-3.5" />
-                                </Button>
-                                <Button
-                                    variant="ghost"
-                                    size="sm"
-                                    className="h-7 w-7 p-0 text-zinc-400 hover:text-red-600 hover:bg-red-50"
-                                    onClick={() => handleDelete(collection.id)}
-                                >
-                                    <Trash className="h-3.5 w-3.5" />
-                                </Button>
-                            </div>
-                        </div>
-                    ))
-                )}
-            </div>
-        </div>
+  const handleDelete = async (id: string) => {
+    const result = await showDeleteConfirm(
+      'Koleksiyonu Sil?',
+      'Koleksiyonu silmek istediğinize emin misiniz? Koleksiyondaki ürünler etkilenmez.',
     );
+    if (result.isConfirmed) {
+      try {
+        await collectionsService.delete(id);
+        toast.success('Koleksiyon silindi');
+        triggerReload();
+      } catch (err) {
+        console.error('Delete error:', err);
+        let message = 'Koleksiyon silinemedi';
+        if (isAxiosError<{ message?: string | string[] }>(err)) {
+          const apiMessage = err.response?.data?.message;
+          if (Array.isArray(apiMessage) && apiMessage.length > 0) {
+            message = apiMessage.join(', ');
+          } else if (typeof apiMessage === 'string' && apiMessage.trim()) {
+            message = apiMessage;
+          }
+        }
+        toast.error(message);
+      }
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      <PageHeader
+        title="Koleksiyonlar"
+        subtitle="Kendi URL'i ve ürünleri olan koleksiyonlar oluşturun."
+        actions={
+          <Button variant="primary" icon={<Plus className="h-4 w-4" />} onClick={openCreateForm}>
+            Yeni Koleksiyon
+          </Button>
+        }
+      />
+
+      {loading ? (
+        <CatalogLoadingCard message="Koleksiyonlar yükleniyor..." />
+      ) : error ? (
+        <CatalogErrorCard message={error} onRetry={handleRetry} />
+      ) : (
+        <div className="bg-surface rounded-xl border border-zinc-200/80 overflow-hidden shadow-sm divide-y divide-zinc-100">
+          {collections.length === 0 ? (
+            <div className="p-10 sm:p-12 text-center flex flex-col items-center gap-3">
+              <div className="h-12 w-12 rounded-full bg-zinc-50 border border-zinc-200/80 flex items-center justify-center">
+                <Layers className="h-6 w-6 text-zinc-400" />
+              </div>
+              <div>
+                <p className="text-sm font-semibold text-zinc-800">Henüz koleksiyon bulunmuyor.</p>
+                <p className="text-xs text-zinc-500 mt-1">
+                  Vitrin ve kampanya sayfaları için ilk koleksiyonunuzu oluşturun.
+                </p>
+              </div>
+              <Button
+                variant="primary"
+                size="sm"
+                icon={<Plus className="h-4 w-4" />}
+                onClick={openCreateForm}
+              >
+                Yeni Koleksiyon Oluştur
+              </Button>
+            </div>
+          ) : (
+            collections.map((collection) => (
+              <div
+                key={collection.id}
+                className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between p-4 hover:bg-zinc-50/60 motion-safe:transition-colors group"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  {collection.imageUrl ? (
+                    <img
+                      src={collection.imageUrl}
+                      alt={collection.name}
+                      className="h-11 w-11 shrink-0 rounded-lg object-cover border border-zinc-200/80"
+                    />
+                  ) : (
+                    <div className="h-11 w-11 shrink-0 rounded-lg bg-zinc-100 flex items-center justify-center border border-zinc-200/60">
+                      <Layers className="h-5 w-5 text-zinc-400" aria-hidden="true" />
+                    </div>
+                  )}
+
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="font-semibold text-sm text-zinc-900 truncate">
+                        {collection.name}
+                      </span>
+                      <Badge variant={collection.isActive ? 'success' : 'neutral'} dot>
+                        {collection.isActive ? 'Aktif' : 'Pasif'}
+                      </Badge>
+                    </div>
+                    <p className="text-xs text-zinc-400 mt-0.5 truncate">
+                      /koleksiyonlar/{collection.slug} · {collection._count?.products || 0} ürün
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-1.5 pt-2 border-t border-zinc-100 sm:pt-0 sm:border-t-0 shrink-0 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100 motion-safe:transition-opacity">
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    icon={<ListChecks className="h-4 w-4" />}
+                    className="flex-1 sm:flex-none min-h-11 sm:min-h-9"
+                    onClick={() => navigate(`/catalog/collections/${collection.id}/products`)}
+                  >
+                    Ürünleri Yönet
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="h-11 w-11 min-h-11 min-w-11 sm:h-9 sm:w-9 sm:min-h-9 sm:min-w-9 text-zinc-400 hover:text-amber-600 hover:bg-amber-50"
+                    aria-label={`${collection.name} koleksiyonunu düzenle`}
+                    onClick={() => handleEdit(collection)}
+                  >
+                    <Edit className="h-4 w-4" />
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="h-11 w-11 min-h-11 min-w-11 sm:h-9 sm:w-9 sm:min-h-9 sm:min-w-9 text-zinc-400 hover:text-red-600 hover:bg-red-50"
+                    aria-label={`${collection.name} koleksiyonunu sil`}
+                    onClick={() => void handleDelete(collection.id)}
+                  >
+                    <Trash className="h-4 w-4" />
+                  </Button>
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+      )}
+
+      <CollectionFormModal
+        isOpen={showForm}
+        editingSlug={editingCollection?.slug}
+        saving={saving}
+        values={formData}
+        onChange={setFormData}
+        onClose={closeForm}
+        onSubmit={handleSubmit}
+      />
+    </div>
+  );
 };

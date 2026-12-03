@@ -1,4 +1,4 @@
-import React, { ReactNode } from 'react';
+import type { FC, ReactNode } from 'react';
 import { designTokens } from '@/config/design.config';
 
 interface PageHeaderProps {
@@ -13,25 +13,18 @@ interface PageHeaderProps {
 /**
  * Tüm admin sayfalarında kullanılan standart sayfa başlığı.
  * Stil merkezi config'den (design.config.ts) beslenir.
- * 
- * @example
- * <PageHeader
- *   title="Genel Bakış"
- *   subtitle="Mağazanızın bugünkü performansı."
- *   actions={<Button>Rapor İndir</Button>}
- * />
  */
-export const PageHeader: React.FC<PageHeaderProps> = ({ title, subtitle, actions }) => {
+export const PageHeader: FC<PageHeaderProps> = ({ title, subtitle, actions }) => {
     return (
         <div className={designTokens.pageHeader.wrapper}>
-            <div>
+            <div className="min-w-0">
                 <h1 className={designTokens.pageHeader.title}>{title}</h1>
                 {subtitle && (
                     <p className={designTokens.pageHeader.subtitle}>{subtitle}</p>
                 )}
             </div>
             {actions && (
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto [&>button]:w-full sm:[&>button]:w-auto [&>a]:w-full sm:[&>a]:w-auto">
                     {actions}
                 </div>
             )}

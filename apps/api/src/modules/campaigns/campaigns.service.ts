@@ -5,6 +5,7 @@ import {
   BadRequestException,
   Logger,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
   CreateCampaignDto,
@@ -13,13 +14,30 @@ import {
   UpdateCouponDto,
   ValidateCouponDto,
 } from './dto';
+import {
+  DEFAULT_BUSINESS_TIMEZONE,
+  endOfBusinessDay,
+  startOfBusinessDay,
+} from '../../common/utils';
 import { DiscountType, Prisma } from '@prisma/client';
 
 @Injectable()
 export class CampaignsService {
   private readonly logger = new Logger(CampaignsService.name);
 
-  constructor(private prisma: PrismaService) {}
+  constructor(
+    private prisma: PrismaService,
+    private configService?: ConfigService,
+  ) {}
+
+  private get businessTimezone(): string {
+    return (
+      this.configService?.get<string>(
+        'app.businessTimezone',
+        DEFAULT_BUSINESS_TIMEZONE,
+      ) ?? DEFAULT_BUSINESS_TIMEZONE
+    );
+  }
 
   // ========== CAMPAIGNS ==========
 
@@ -82,8 +100,14 @@ export class CampaignsService {
    * Yeni kampanya oluştur
    */
   async createCampaign(createCampaignDto: CreateCampaignDto) {
-    const startDate = new Date(createCampaignDto.startDate);
-    const endDate = new Date(createCampaignDto.endDate);
+    const startDate = startOfBusinessDay(
+      createCampaignDto.startDate,
+      this.businessTimezone,
+    );
+    const endDate = endOfBusinessDay(
+      createCampaignDto.endDate,
+      this.businessTimezone,
+    );
     this.assertValidDateRange(startDate, endDate);
 
     const normalizedCode = createCampaignDto.code?.trim()
@@ -129,10 +153,10 @@ export class CampaignsService {
     const existing = await this.findOneCampaign(id);
 
     const nextStartDate = updateCampaignDto.startDate
-      ? new Date(updateCampaignDto.startDate)
+      ? startOfBusinessDay(updateCampaignDto.startDate, this.businessTimezone)
       : existing.startDate;
     const nextEndDate = updateCampaignDto.endDate
-      ? new Date(updateCampaignDto.endDate)
+      ? endOfBusinessDay(updateCampaignDto.endDate, this.businessTimezone)
       : existing.endDate;
     this.assertValidDateRange(nextStartDate, nextEndDate);
 
@@ -243,6 +267,16 @@ export class CampaignsService {
    * Yeni kupon oluştur
    */
   async createCoupon(createCouponDto: CreateCouponDto) {
+    const startDate = startOfBusinessDay(
+      createCouponDto.startDate,
+      this.businessTimezone,
+    );
+    const endDate = endOfBusinessDay(
+      createCouponDto.endDate,
+      this.businessTimezone,
+    );
+    this.assertValidDateRange(startDate, endDate);
+
     // Kod benzersiz mi kontrol et
     const existing = await this.prisma.coupon.findUnique({
       where: { code: createCouponDto.code.toUpperCase() },
@@ -256,8 +290,8 @@ export class CampaignsService {
       data: {
         ...createCouponDto,
         code: createCouponDto.code.toUpperCase(),
-        startDate: new Date(createCouponDto.startDate),
-        endDate: new Date(createCouponDto.endDate),
+        startDate,
+        endDate,
       },
     });
 
@@ -270,11 +304,16 @@ export class CampaignsService {
    * Kupon güncelle
    */
   async updateCoupon(id: string, updateCouponDto: UpdateCouponDto) {
-    await this.findOneCoupon(id);
+    const existing = await this.findOneCoupon(id);
 
-    const data: any = { ...updateCouponDto };
+    const data: Prisma.CouponUpdateInput = { ...updateCouponDto };
     if (updateCouponDto.endDate) {
-      data.endDate = new Date(updateCouponDto.endDate);
+      const nextEndDate = endOfBusinessDay(
+        updateCouponDto.endDate,
+        this.businessTimezone,
+      );
+      this.assertValidDateRange(existing.startDate, nextEndDate);
+      data.endDate = nextEndDate;
     }
 
     const coupon = await this.prisma.coupon.update({

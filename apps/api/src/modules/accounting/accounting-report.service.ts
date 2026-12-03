@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { PaymentStatus, TransactionType } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
+import { getConfiguredTaxRate } from '../../common/utils';
 import { DEFAULT_TAX_RATE } from './accounting.constants';
 import { AccountingPeriodSummary } from './accounting.types';
 
@@ -309,13 +310,7 @@ export class AccountingReportService {
   }
 
   private async getTaxRate() {
-    const row = await this.prisma.setting.findUnique({
-      where: { key: 'taxRate' },
-      select: { value: true },
-    });
-
-    const parsed = row ? Number(row.value) : NaN;
-    return Number.isFinite(parsed) ? parsed : DEFAULT_TAX_RATE;
+    return getConfiguredTaxRate(this.prisma, DEFAULT_TAX_RATE);
   }
 
   private extractVat(grossAmount: number, taxRate: number) {

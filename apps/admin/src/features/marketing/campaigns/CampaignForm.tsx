@@ -131,11 +131,11 @@ export const CampaignModal: React.FC<CampaignModalProps> = ({
 
     const onSubmit: SubmitHandler<CampaignFormValues> = async (data) => {
         const trimmedCode = data.code?.trim().toUpperCase() ?? '';
-        const payload: CreateCampaignDto = {
+        const originalCode = campaign?.code?.trim().toUpperCase() ?? '';
+        const basePayload: Omit<CreateCampaignDto, 'code'> = {
             name: data.name.trim(),
-            code: isEditMode ? trimmedCode : trimmedCode || undefined,
-            startDate: new Date(data.startDate).toISOString(),
-            endDate: new Date(data.endDate).toISOString(),
+            startDate: data.startDate,
+            endDate: data.endDate,
             discountType: data.discountType,
             discountValue: Number(data.discountValue),
             isActive: data.isActive,
@@ -143,12 +143,20 @@ export const CampaignModal: React.FC<CampaignModalProps> = ({
 
         try {
             if (isEditMode && campaign) {
-                await campaignsService.updateCampaign(campaign.id, payload);
+                const updatePayload: Partial<CreateCampaignDto> =
+                    trimmedCode === originalCode
+                        ? basePayload
+                        : { ...basePayload, code: trimmedCode };
+                await campaignsService.updateCampaign(campaign.id, updatePayload);
                 toast.success('Kampanya başarıyla güncellendi.', {
                     className: 'font-medium py-3 px-4 shadow-xl',
                 });
             } else {
-                await campaignsService.createCampaign(payload);
+                const createPayload: CreateCampaignDto = {
+                    ...basePayload,
+                    code: trimmedCode || undefined,
+                };
+                await campaignsService.createCampaign(createPayload);
                 toast.success('Kampanya başarıyla kaydedildi.', {
                     className: 'font-medium py-3 px-4 shadow-xl',
                 });

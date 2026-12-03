@@ -1,4 +1,5 @@
 import { BadRequestException, ConflictException } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { DiscountType } from '@prisma/client';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
@@ -16,6 +17,8 @@ describe('CampaignsService', () => {
     };
     coupon: {
       findUnique: jest.Mock;
+      create: jest.Mock;
+      update: jest.Mock;
     };
   };
 
@@ -46,6 +49,8 @@ describe('CampaignsService', () => {
       },
       coupon: {
         findUnique: jest.fn(),
+        create: jest.fn(),
+        update: jest.fn(),
       },
     };
 
@@ -204,6 +209,173 @@ describe('CampaignsService', () => {
         where: { id: 'camp-1' },
         data: { code: null },
       });
+    });
+
+    it('allows a campaign to keep its own code on update', async () => {
+      prisma.campaign.findUnique.mockResolvedValue(storedCampaign);
+      prisma.campaign.update.mockResolvedValue({
+        ...storedCampaign,
+        name: 'Yaz İndirimi Güncel',
+      });
+
+      const result = await service.updateCampaign('camp-1', {
+        name: 'Yaz İndirimi Güncel',
+        code: 'yaz20',
+      });
+
+      expect(prisma.campaign.findUnique).toHaveBeenCalledTimes(1);
+      expect(prisma.coupon.findUnique).not.toHaveBeenCalled();
+      expect(prisma.campaign.update).toHaveBeenCalledWith({
+        where: { id: 'camp-1' },
+        data: {
+          name: 'Yaz İndirimi Güncel',
+          code: 'YAZ20',
+        },
+      });
+      expect(result.name).toBe('Yaz İndirimi Güncel');
+    });
+
+    it('stores plain YYYY-MM-DD dates using business-day boundaries', async () => {
+      prisma.campaign.create.mockImplementation(({ data }) =>
+        Promise.resolve({ ...storedCampaign, ...data }),
+      );
+
+      await service.createCampaign({
+        name: 'Günlük Kampanya',
+        discountType: DiscountType.PERCENTAGE,
+        discountValue: 10,
+        startDate: '2026-06-15',
+        endDate: '2026-06-15',
+      });
+
+      expect(prisma.campaign.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            startDate: new Date('2026-06-14T21:00:00.000Z'),
+            endDate: new Date('2026-06-15T20:59:59.999Z'),
+          }),
+        }),
+      );
+    });
+  });
+
+  describe('createCoupon & updateCoupon', () => {
+    const storedCoupon = {
+      id: 'coupon-1',
+      code: 'SUMMER20',
+      description: 'Yaz indirimi',
+      discountType: DiscountType.PERCENTAGE,
+      discountValue: 20,
+      minPurchase: null,
+      maxDiscount: null,
+      usageLimit: 100,
+      usageLimitPerCustomer: 1,
+      usageCount: 0,
+      startDate: new Date('2026-06-14T21:00:00.000Z'),
+      endDate: new Date('2026-06-30T20:59:59.999Z'),
+      isActive: true,
+      createdAt: new Date('2026-05-01T00:00:00.000Z'),
+      updatedAt: new Date('2026-05-01T00:00:00.000Z'),
+    };
+
+    it('normalizes plain YYYY-MM-DD coupon dates using business-day boundaries on create', async () => {
+      prisma.coupon.findUnique.mockResolvedValue(null);
+      prisma.coupon.create.mockImplementation(({ data }) =>
+        Promise.resolve({ ...storedCoupon, ...data }),
+      );
+
+      await service.createCoupon({
+        code: 'summer20',
+        discountType: DiscountType.PERCENTAGE,
+        discountValue: 20,
+        startDate: '2026-06-15',
+        endDate: '2026-06-15',
+      });
+
+      expect(prisma.coupon.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            code: 'SUMMER20',
+            startDate: new Date('2026-06-14T21:00:00.000Z'),
+            endDate: new Date('2026-06-15T20:59:59.999Z'),
+          }),
+        }),
+      );
+    });
+
+    it('uses configured app.businessTimezone when normalizing coupon dates', async () => {
+      const configService = {
+        get: jest.fn().mockReturnValue('UTC'),
+      } as unknown as ConfigService;
+      const utcService = new CampaignsService(
+        prisma as unknown as PrismaService,
+        configService,
+      );
+      prisma.coupon.findUnique.mockResolvedValue(null);
+      prisma.coupon.create.mockImplementation(({ data }) =>
+        Promise.resolve({ ...storedCoupon, ...data }),
+      );
+
+      await utcService.createCoupon({
+        code: 'utc10',
+        discountType: DiscountType.PERCENTAGE,
+        discountValue: 10,
+        startDate: '2026-06-15',
+        endDate: '2026-06-15',
+      });
+
+      expect(prisma.coupon.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            startDate: new Date('2026-06-15T00:00:00.000Z'),
+            endDate: new Date('2026-06-15T23:59:59.999Z'),
+          }),
+        }),
+      );
+    });
+
+    it('rejects createCoupon when endDate is before startDate', async () => {
+      await expect(
+        service.createCoupon({
+          code: 'BADDATE',
+          discountType: DiscountType.PERCENTAGE,
+          discountValue: 10,
+          startDate: '2026-06-20',
+          endDate: '2026-06-10',
+        }),
+      ).rejects.toThrow(BadRequestException);
+
+      expect(prisma.coupon.create).not.toHaveBeenCalled();
+    });
+
+    it('normalizes plain YYYY-MM-DD endDate using endOfBusinessDay on update', async () => {
+      prisma.coupon.findUnique.mockResolvedValue(storedCoupon);
+      prisma.coupon.update.mockImplementation(({ data }) =>
+        Promise.resolve({ ...storedCoupon, ...data }),
+      );
+
+      await service.updateCoupon('coupon-1', {
+        endDate: '2026-07-15',
+      });
+
+      expect(prisma.coupon.update).toHaveBeenCalledWith({
+        where: { id: 'coupon-1' },
+        data: {
+          endDate: new Date('2026-07-15T20:59:59.999Z'),
+        },
+      });
+    });
+
+    it('rejects updateCoupon when normalized endDate is before stored startDate', async () => {
+      prisma.coupon.findUnique.mockResolvedValue(storedCoupon);
+
+      await expect(
+        service.updateCoupon('coupon-1', {
+          endDate: '2026-06-10',
+        }),
+      ).rejects.toThrow(BadRequestException);
+
+      expect(prisma.coupon.update).not.toHaveBeenCalled();
     });
   });
 });

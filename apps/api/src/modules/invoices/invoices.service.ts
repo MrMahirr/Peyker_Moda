@@ -5,6 +5,7 @@ import {
   Logger,
 } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
+import { DEFAULT_TAX_RATE, getConfiguredTaxRate } from '../../common/utils';
 import { CreateInvoiceDto } from './dto';
 import { InvoiceStatus } from '@prisma/client';
 import PDFDocument from 'pdfkit';
@@ -54,7 +55,7 @@ export class InvoicesService {
 
       const invoiceNo = invoiceNumber || `INV-${Date.now()}`;
       const totalAmount = Number(order.totalAmount);
-      const taxRate = 20;
+      const taxRate = await getConfiguredTaxRate(this.prisma);
       const taxBase = totalAmount / (1 + taxRate / 100);
       const taxAmount = totalAmount - taxBase;
 
@@ -88,6 +89,7 @@ export class InvoicesService {
       }
 
       const invoiceNo = invoiceNumber || `INV-${Date.now()}`;
+      const taxRate = items[0]?.taxRate ?? DEFAULT_TAX_RATE;
       const invoice = await this.prisma.invoice.create({
         data: {
           invoiceNo,
@@ -95,7 +97,7 @@ export class InvoicesService {
           taxId,
           taxOffice,
           amount: total || 0,
-          taxRate: items[0]?.taxRate || 20,
+          taxRate,
           taxAmount: tax || 0,
           status: (status as InvoiceStatus) || 'DRAFT',
           items: items as any,

@@ -14,6 +14,7 @@ import { toast } from "sonner";
 import {
   addCartItem,
   removeCartItem,
+  syncCartItemPrices,
   updateCartItemQuantity,
 } from "./cart/cartItems";
 import { calculateItemCount, calculateSubtotal } from "./cart/calculations";
@@ -63,6 +64,15 @@ export const CartProvider = ({ children }: { children: ReactNode }) => {
     );
   }, []);
 
+  const syncItemPrices = useCallback(
+    (priceByVariantId: Record<string, number>) => {
+      setItems((currentItems) =>
+        syncCartItemPrices(currentItems, priceByVariantId),
+      );
+    },
+    [],
+  );
+
   const clearCart = useCallback(() => {
     setItems([]);
     setCoupon(null);
@@ -78,6 +88,7 @@ export const CartProvider = ({ children }: { children: ReactNode }) => {
       addItem,
       removeItem,
       updateQuantity,
+      syncItemPrices,
       clearCart,
       itemCount: calculateItemCount(items),
       subtotal: calculateSubtotal(items),
@@ -91,6 +102,7 @@ export const CartProvider = ({ children }: { children: ReactNode }) => {
       coupon,
       items,
       removeItem,
+      syncItemPrices,
       updateQuantity,
     ],
   );

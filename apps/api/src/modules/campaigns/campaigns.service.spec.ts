@@ -1,16 +1,22 @@
 import { BadRequestException, ConflictException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { DiscountType } from '@prisma/client';
+import { DiscountType, OrderStatus } from '@prisma/client';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import { PrismaService } from '../../prisma/prisma.service';
 import { CampaignsService } from './campaigns.service';
-import { CreateCampaignDto, UpdateCampaignDto } from './dto';
+import {
+  CreateCampaignDto,
+  CreateCouponDto,
+  UpdateCampaignDto,
+  UpdateCouponDto,
+} from './dto';
 
 describe('CampaignsService', () => {
   let service: CampaignsService;
   let prisma: {
     campaign: {
+      findMany: jest.Mock;
       findUnique: jest.Mock;
       create: jest.Mock;
       update: jest.Mock;
@@ -19,6 +25,10 @@ describe('CampaignsService', () => {
       findUnique: jest.Mock;
       create: jest.Mock;
       update: jest.Mock;
+      updateMany: jest.Mock;
+    };
+    order: {
+      count: jest.Mock;
     };
   };
 
@@ -43,6 +53,7 @@ describe('CampaignsService', () => {
   beforeEach(() => {
     prisma = {
       campaign: {
+        findMany: jest.fn().mockResolvedValue([]),
         findUnique: jest.fn(),
         create: jest.fn(),
         update: jest.fn(),
@@ -51,6 +62,10 @@ describe('CampaignsService', () => {
         findUnique: jest.fn(),
         create: jest.fn(),
         update: jest.fn(),
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+      },
+      order: {
+        count: jest.fn().mockResolvedValue(0),
       },
     };
 
@@ -376,6 +391,277 @@ describe('CampaignsService', () => {
       ).rejects.toThrow(BadRequestException);
 
       expect(prisma.coupon.update).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('Batch 2 - H4 coupons & M3 campaigns hardening', () => {
+    it('rejects PERCENTAGE discountValue > 100 in Campaign & Coupon DTOs while allowing FIXED_AMOUNT > 100', async () => {
+      const badCampaign = plainToInstance(CreateCampaignDto, {
+        name: 'Aşırı İndirim',
+        discountType: DiscountType.PERCENTAGE,
+        discountValue: 120,
+        startDate: '2026-06-01',
+        endDate: '2026-06-30',
+      });
+      const badCampaignErrors = await validate(badCampaign);
+      expect(badCampaignErrors.some((e) => e.property === 'discountValue')).toBe(
+        true,
+      );
+
+      const badCoupon = plainToInstance(CreateCouponDto, {
+        code: 'OVER100',
+        discountType: DiscountType.PERCENTAGE,
+        discountValue: 101,
+        startDate: '2026-06-01',
+        endDate: '2026-06-30',
+      });
+      const badCouponErrors = await validate(badCoupon);
+      expect(badCouponErrors.some((e) => e.property === 'discountValue')).toBe(
+        true,
+      );
+
+      const goodFixedCoupon = plainToInstance(CreateCouponDto, {
+        code: 'FIXED250',
+        discountType: DiscountType.FIXED_AMOUNT,
+        discountValue: 250,
+        startDate: '2026-06-01',
+        endDate: '2026-06-30',
+      });
+      expect(await validate(goodFixedCoupon)).toHaveLength(0);
+
+      const badUpdateCoupon = plainToInstance(UpdateCouponDto, {
+        discountType: DiscountType.PERCENTAGE,
+        discountValue: 150,
+      });
+      expect(
+        (await validate(badUpdateCoupon)).some(
+          (e) => e.property === 'discountValue',
+        ),
+      ).toBe(true);
+    });
+
+    it('excludes coded campaigns (code != null) from getActiveCampaigns', async () => {
+      await service.getActiveCampaigns();
+
+      expect(prisma.campaign.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({
+            isActive: true,
+            code: null,
+          }),
+        }),
+      );
+    });
+
+    it('enforces per-customer limit counting only non-CANCELLED orders and clamps discount to subtotal', async () => {
+      const now = new Date();
+      prisma.coupon.findUnique.mockResolvedValue({
+        id: 'cp-1',
+        code: 'BIG500',
+        isActive: true,
+        startDate: new Date(now.getTime() - 60_000),
+        endDate: new Date(now.getTime() + 60_000),
+        usageLimit: 10,
+        usageCount: 1,
+        usageLimitPerCustomer: 1,
+        discountType: DiscountType.FIXED_AMOUNT,
+        discountValue: 500,
+        minPurchase: null,
+        maxDiscount: null,
+      });
+      prisma.order.count.mockResolvedValueOnce(0);
+
+      const validRes = await service.validateCoupon({
+        code: 'big500',
+        cartTotal: 150,
+        customerId: 'cust-1',
+      });
+
+      expect(prisma.order.count).toHaveBeenCalledWith({
+        where: {
+          customerId: 'cust-1',
+          couponCode: 'BIG500',
+          status: { not: OrderStatus.CANCELLED },
+        },
+      });
+      // Clamped to 150 so total is never negative
+      expect(validRes.discount).toBe(150);
+      expect(validRes.finalTotal).toBe(0);
+
+      prisma.order.count.mockResolvedValueOnce(1);
+      await expect(
+        service.validateCoupon({
+          code: 'BIG500',
+          cartTotal: 150,
+          customerId: 'cust-1',
+        }),
+      ).rejects.toThrow(/daha fazla kullanamazsınız/i);
+    });
+
+    it('respects productIds/categoryIds scope on coded campaigns and clamps discount to eligible subtotal', async () => {
+      const now = new Date();
+      prisma.coupon.findUnique.mockResolvedValue(null);
+      prisma.campaign.findUnique.mockResolvedValue({
+        id: 'camp-coded',
+        code: 'ELBISE50',
+        isActive: true,
+        startDate: new Date(now.getTime() - 60_000),
+        endDate: new Date(now.getTime() + 60_000),
+        discountType: DiscountType.FIXED_AMOUNT,
+        discountValue: 200,
+        minPurchase: null,
+        maxDiscount: null,
+        productIds: ['prod-elbise'],
+        categoryIds: [],
+      });
+
+      const res = await service.validateCoupon({
+        code: 'ELBISE50',
+        cartTotal: 500,
+        items: [
+          { productId: 'prod-elbise', categoryId: 'cat-1', total: 120 },
+          { productId: 'prod-canta', categoryId: 'cat-2', total: 380 },
+        ],
+      });
+
+      // Discount clamped to eligible subtotal (120), NOT 200
+      expect(res.discount).toBe(120);
+      expect(res.finalTotal).toBe(380);
+
+      await expect(
+        service.validateCoupon({
+          code: 'ELBISE50',
+          cartTotal: 380,
+          items: [{ productId: 'prod-canta', categoryId: 'cat-2', total: 380 }],
+        }),
+      ).rejects.toThrow(/sepetinizdeki ürünler için geçerli değil/i);
+    });
+
+    it('atomically increments coupon usageCount with updateMany and throws 400 when limit reached', async () => {
+      const now = new Date();
+      prisma.coupon.findUnique.mockResolvedValue({
+        id: 'cp-limit',
+        code: 'LIMIT1',
+        isActive: true,
+        startDate: new Date(now.getTime() - 60_000),
+        endDate: new Date(now.getTime() + 60_000),
+        usageLimit: 5,
+        usageCount: 4,
+        usageLimitPerCustomer: 1,
+      });
+      prisma.order.count.mockResolvedValue(0);
+      prisma.coupon.updateMany.mockResolvedValueOnce({ count: 0 });
+
+      await expect(
+        service.useCoupon('limit1', prisma as unknown as PrismaService, 'cust-1'),
+      ).rejects.toThrow(new BadRequestException('Kupon kullanım limiti doldu'));
+
+      expect(prisma.coupon.updateMany).toHaveBeenCalledWith({
+        where: expect.objectContaining({
+          code: 'LIMIT1',
+          isActive: true,
+          OR: [{ usageLimit: null }, { usageCount: { lt: 5 } }],
+        }),
+        data: { usageCount: { increment: 1 } },
+      });
+    });
+
+    it('acquires FOR UPDATE row lock on coupons BEFORE counting customer uses and incrementing usageCount', async () => {
+      const now = new Date();
+      const callOrder: string[] = [];
+      const txMock = {
+        $queryRaw: jest.fn((strings: TemplateStringsArray, ...values: unknown[]) => {
+          callOrder.push(`lock:${strings.join('$')}:${values.join(',')}`);
+          return Promise.resolve([{ id: 'cp-lock' }]);
+        }),
+        coupon: {
+          findUnique: jest.fn(() => {
+            callOrder.push('coupon.findUnique');
+            return Promise.resolve({
+              id: 'cp-lock',
+              code: 'RACE1',
+              isActive: true,
+              startDate: new Date(now.getTime() - 60_000),
+              endDate: new Date(now.getTime() + 60_000),
+              usageLimit: 10,
+              usageCount: 0,
+              usageLimitPerCustomer: 1,
+            });
+          }),
+          updateMany: jest.fn(() => {
+            callOrder.push('coupon.updateMany');
+            return Promise.resolve({ count: 1 });
+          }),
+        },
+        campaign: {
+          findUnique: jest.fn(),
+        },
+        order: {
+          count: jest.fn(() => {
+            callOrder.push('order.count');
+            return Promise.resolve(0);
+          }),
+        },
+      };
+
+      await service.useCoupon(
+        'race1',
+        txMock as unknown as PrismaService,
+        'cust-race',
+      );
+
+      expect(callOrder).toEqual([
+        'lock:SELECT id FROM coupons WHERE code = $ FOR UPDATE:RACE1',
+        'coupon.findUnique',
+        'order.count',
+        'coupon.updateMany',
+      ]);
+    });
+
+    it('acquires FOR UPDATE row lock on campaigns BEFORE reading coded campaign in useCoupon', async () => {
+      const now = new Date();
+      const callOrder: string[] = [];
+      const txMock = {
+        $queryRaw: jest.fn((strings: TemplateStringsArray, ...values: unknown[]) => {
+          callOrder.push(`lock:${strings.join('$')}:${values.join(',')}`);
+          return Promise.resolve([]);
+        }),
+        coupon: {
+          findUnique: jest.fn(() => {
+            callOrder.push('coupon.findUnique');
+            return Promise.resolve(null);
+          }),
+          updateMany: jest.fn(),
+        },
+        campaign: {
+          findUnique: jest.fn(() => {
+            callOrder.push('campaign.findUnique');
+            return Promise.resolve({
+              id: 'camp-lock',
+              code: 'CAMP1',
+              isActive: true,
+              startDate: new Date(now.getTime() - 60_000),
+              endDate: new Date(now.getTime() + 60_000),
+            });
+          }),
+        },
+        order: {
+          count: jest.fn(),
+        },
+      };
+
+      await service.useCoupon(
+        'camp1',
+        txMock as unknown as PrismaService,
+        'cust-1',
+      );
+
+      expect(callOrder).toEqual([
+        'lock:SELECT id FROM coupons WHERE code = $ FOR UPDATE:CAMP1',
+        'coupon.findUnique',
+        'lock:SELECT id FROM campaigns WHERE code = $ FOR UPDATE:CAMP1',
+        'campaign.findUnique',
+      ]);
     });
   });
 });

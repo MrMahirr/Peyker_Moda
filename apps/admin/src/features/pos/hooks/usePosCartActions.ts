@@ -8,8 +8,11 @@ import { type PosSession, posService } from "../services/pos.service";
 export function usePosCartActions() {
   const {
     cart,
+    exchangeCredits,
+    exchangeCreditTotal,
     taxRate,
     removeFromCart,
+    removeExchangeCredit,
     updateQuantity,
     clearCart,
     totals,
@@ -36,8 +39,28 @@ export function usePosCartActions() {
   );
 
   const hasReturnItems = useMemo(
-    () => cart.some((item) => item.lineType === "RETURN"),
-    [cart],
+    () =>
+      exchangeCredits.length > 0 ||
+      cart.some((item) => item.lineType === "RETURN"),
+    [cart, exchangeCredits.length],
+  );
+
+  const isCreditExceedingTotal = useMemo(
+    () =>
+      exchangeCreditTotal > 0 &&
+      Math.round(exchangeCreditTotal * 100) > Math.round(saleTotals.total * 100),
+    [exchangeCreditTotal, saleTotals.total],
+  );
+
+  const amountDue = useMemo(
+    () =>
+      Math.max(0, Number((saleTotals.total - exchangeCreditTotal).toFixed(2))),
+    [exchangeCreditTotal, saleTotals.total],
+  );
+
+  const exchangeReturnIds = useMemo(
+    () => exchangeCredits.map((credit) => credit.returnId),
+    [exchangeCredits],
   );
 
   const totalItemCount = useMemo(
@@ -46,14 +69,21 @@ export function usePosCartActions() {
   );
 
   const hasSaleItems = saleItems.length > 0;
-  const paymentDisabled = sessionLoading || !currentSession || !hasSaleItems;
+  const paymentDisabled =
+    sessionLoading ||
+    !currentSession ||
+    !hasSaleItems ||
+    isCreditExceedingTotal;
 
   const paymentDisabledReason = useMemo(() => {
     if (sessionLoading) return "Kasa oturumu kontrol ediliyor.";
-    if (!currentSession) return "Ödeme almak için açık kasa oturumu gerekli.";
+    if (!currentSession) return "Satış için önce kasa oturumu açın.";
     if (!hasSaleItems) return "Ödeme için en az bir satış satırı ekleyin.";
+    if (isCreditExceedingTotal) {
+      return "Değişim tutarı yeni satıştan büyük; farkı iade akışından yapın.";
+    }
     return "";
-  }, [currentSession, hasSaleItems, sessionLoading]);
+  }, [currentSession, hasSaleItems, isCreditExceedingTotal, sessionLoading]);
 
   useEffect(() => {
     let isMounted = true;
@@ -130,7 +160,7 @@ export function usePosCartActions() {
     swal
       .fire({
         title: "Sepeti temizle?",
-        text: "Tüm ürünler sepetten çıkarılacak.",
+        text: "Tüm ürünler ve değişim kredileri sepetten çıkarılacak.",
         icon: "warning",
         showCancelButton: true,
         confirmButtonText: "Evet, temizle",
@@ -153,16 +183,10 @@ export function usePosCartActions() {
   }, [clearCart]);
 
   const handleOpenCashDrawer = useCallback(() => {
-    // Yazıcıdan kağıt çıkarmadan kasayı açmak için, yazıcı sürücüsünün
-    // "Kasa Çekmecesi" (Cash Drawer) özelliğini tetikleyen,
-    // içinde görünmez karakter olan veya özel 'control' fontu kullanan bir iframe yazdırıyoruz.
     const iframe = document.createElement("iframe");
     iframe.style.display = "none";
     document.body.appendChild(iframe);
 
-    // POS yazıcılarının sürücüleri, bir sayfa yazdırıldığında (sayfa boyutu ne olursa olsun)
-    // çekmeceyi açacak şekilde yapılandırılmış olmalıdır (örn: Open Drawer Before Print).
-    // Fiş kağıdı harcamamak için çok küçük (1mm) bir sayfa gönderiyoruz.
     const content = `
       <html>
         <head>
@@ -211,6 +235,13 @@ export function usePosCartActions() {
 
   const handleBarcodeScanned = useCallback(
     async (barcode: string) => {
+      if (!currentSession) {
+        toast.warning("Satış için önce kasa oturumu açın.", {
+          className: "font-medium",
+        });
+        return;
+      }
+
       try {
         const product = await posService.getProductByBarcode(barcode);
         if (!product) {
@@ -256,7 +287,7 @@ export function usePosCartActions() {
         });
       }
     },
-    [addToCart, cart],
+    [addToCart, cart, currentSession],
   );
 
   usePosHotkeys({
@@ -267,6 +298,11 @@ export function usePosCartActions() {
 
   return {
     cart,
+    exchangeCredits,
+    exchangeCreditTotal,
+    exchangeReturnIds,
+    amountDue,
+    isCreditExceedingTotal,
     taxRate,
     totals,
     saleTotals,
@@ -287,6 +323,7 @@ export function usePosCartActions() {
     refreshCurrentSession,
     openPayment,
     removeFromCart,
+    removeExchangeCredit,
     handleQuantityChange,
     handleClearCart,
     handleOpenCashDrawer,

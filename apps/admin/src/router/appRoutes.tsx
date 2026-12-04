@@ -23,6 +23,7 @@ const OrderDetail = lazyPage(() => import('@/features/sales/orders/OrderDetail')
 const CRMPage = lazyPage(() => import('@/features/crm/CRMPage'), 'CRMPage');
 const CustomerDetail = lazyPage(() => import('@/features/crm/components/CustomerDetail'), 'CustomerDetail');
 const ReturnRequests = lazyPage(() => import('@/features/sales/returns/ReturnRequests'), 'ReturnRequests');
+const ReturnApprovals = lazyPage(() => import('@/features/sales/returns/approvals/ReturnApprovals'), 'ReturnApprovals');
 const AccountingPage = lazyPage(() => import('@/features/accounting/AccountingPage'), 'AccountingPage');
 const TransactionDetail = lazyPage(() => import('@/features/accounting/cash-flow/TransactionDetail'), 'TransactionDetail');
 const CampaignList = lazyPage(() => import('@/features/marketing/campaigns/CampaignList'), 'CampaignList');
@@ -110,6 +111,7 @@ export const AppRoutes = () => {
                     children: [
                         { path: 'orders', element: <RequireRole allowedRoles={['admin', 'manager', 'staff']}><OrderList /></RequireRole> },
                         { path: 'orders/:id', element: <RequireRole allowedRoles={['admin', 'manager', 'staff']}><OrderDetail /></RequireRole> },
+                        { path: 'returns/approvals', element: <RequireRole allowedRoles={['admin', 'manager']}><ReturnApprovals /></RequireRole> },
                     ]
                 },
                 {

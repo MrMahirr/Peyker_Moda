@@ -1,63 +1,115 @@
 import {
-  Controller,
-  Post,
+  BadRequestException,
   Body,
-  Req,
-  UseGuards,
-  HttpException,
+  Controller,
+  Get,
   HttpStatus,
+  Post,
+  Req,
+  Res,
+  UseFilters,
+  UseGuards,
 } from '@nestjs/common';
-import { PaymentService } from './payment.service';
-import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import {
-  ApiTags,
+  ApiBearerAuth,
   ApiOperation,
   ApiResponse,
-  ApiBearerAuth,
+  ApiTags,
 } from '@nestjs/swagger';
+import type { Request, Response } from 'express';
+import { PaymentService } from './payment.service';
+import { InitializePaymentDto, PaymentCallbackDto } from './dto';
+import { PaymentAuthGuard } from './guards/payment-auth.guard';
+import {
+  extractCallbackErrorDetails,
+  PaymentCallbackExceptionFilter,
+} from './filters/payment-callback-exception.filter';
 
 @ApiTags('Payment')
 @Controller('payments')
-@ApiBearerAuth()
 export class PaymentController {
   constructor(private readonly paymentService: PaymentService) {}
 
-  @Post('initialize')
-  @UseGuards(JwtAuthGuard)
-  @ApiOperation({ summary: 'Initialize payment for an order' })
-  @ApiResponse({ status: 200, description: 'Payment initialized successfully' })
-  async initializePayment(@Body() body: any, @Req() req: any) {
-    try {
-      const { orderId, cardInfo } = body;
-      const user = req.user;
-      const ip = req.ip;
+  @Get('config')
+  @ApiOperation({ summary: 'Ödeme yöntemleri yapılandırma durumunu getir' })
+  @ApiResponse({
+    status: 200,
+    description: 'Kartlı ödeme etkinliği bilgisini döner',
+  })
+  getConfig() {
+    return this.paymentService.getPaymentConfig();
+  }
 
-      return await this.paymentService.initializePayment(
-        orderId,
-        cardInfo,
-        ip,
-        user,
-      );
-    } catch (error) {
-      throw new HttpException(
-        error.message || 'Payment initialization failed',
-        HttpStatus.BAD_REQUEST,
-      );
-    }
+  @Post('initialize')
+  @UseGuards(PaymentAuthGuard)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Sipariş için İyzico Checkout Form ödemesi başlat' })
+  @ApiResponse({
+    status: 200,
+    description: 'Ödeme formu token ve yönlendirme adresi döner',
+  })
+  async initializePayment(
+    @Body() body: InitializePaymentDto,
+    @Req() req: any,
+  ) {
+    return this.paymentService.initializePayment(
+      body.orderId,
+      req.ip,
+      req.user,
+    );
   }
 
   @Post('callback')
-  @ApiOperation({ summary: 'Handle payment callback (3D Secure return)' })
-  @ApiResponse({ status: 200, description: 'Callback processed' })
-  async handleCallback(@Body() body: any) {
+  @UseFilters(PaymentCallbackExceptionFilter)
+  @ApiOperation({ summary: 'Ödeme sağlayıcı geri bildirimini doğrula' })
+  @ApiResponse({
+    status: 302,
+    description: 'Doğrulama sonrası mağaza ödeme sonuç sayfasına yönlendirir',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Accept: application/json isteklerinde JSON yanıt döner',
+  })
+  async handleCallback(
+    @Body() rawBody: Partial<PaymentCallbackDto> & Record<string, unknown>,
+    @Req() req: Request,
+    @Res() res: Response,
+  ) {
+    const acceptHeader = String(req?.headers?.accept ?? '').toLowerCase();
+    const wantsJson = acceptHeader.includes('application/json');
+
     try {
-      // Simulate validation or log if needed
-      return await this.paymentService.processCallback(body);
+      const token =
+        typeof rawBody?.token === 'string' ? rawBody.token.trim() : '';
+
+      if (!token) {
+        throw new BadRequestException('Ödeme doğrulama tokenı zorunludur');
+      }
+
+      const result = await this.paymentService.processCallback({ token });
+
+      if (wantsJson) {
+        return res.status(HttpStatus.OK).json(result);
+      }
+
+      const redirectUrl = this.paymentService.buildCallbackRedirectUrl(result);
+      return res.redirect(HttpStatus.FOUND, redirectUrl);
     } catch (error) {
-      throw new HttpException(
-        error.message || 'Payment callback failed',
-        HttpStatus.BAD_REQUEST,
-      );
+      const { status, message } = extractCallbackErrorDetails(error);
+
+      if (wantsJson) {
+        return res.status(status).json({
+          status: 'failure',
+          statusCode: status,
+          message,
+        });
+      }
+
+      const redirectUrl = this.paymentService.buildCallbackRedirectUrl({
+        status: 'failure',
+        message,
+      });
+      return res.redirect(HttpStatus.FOUND, redirectUrl);
     }
   }
 }

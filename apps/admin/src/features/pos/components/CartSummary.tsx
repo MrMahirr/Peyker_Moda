@@ -11,8 +11,9 @@ interface CartSummaryProps {
   taxRate: number;
   total: number;
   discount?: number;
-  hasReturnItems: boolean;
-  saleTotal: number;
+  exchangeCreditTotal?: number;
+  amountDue: number;
+  isCreditExceedingTotal?: boolean;
   paymentDisabled: boolean;
   paymentDisabledReason: string;
   onOpenPayment: () => void;
@@ -25,8 +26,9 @@ export const CartSummary = ({
   taxRate,
   total,
   discount = 0,
-  hasReturnItems,
-  saleTotal,
+  exchangeCreditTotal = 0,
+  amountDue,
+  isCreditExceedingTotal = false,
   paymentDisabled,
   paymentDisabledReason,
   onOpenPayment,
@@ -34,7 +36,9 @@ export const CartSummary = ({
 }: CartSummaryProps) => {
   const helpTextId = useId();
   const { status: taxRateStatus, retry: retryTaxRate } = useTaxRate();
-  const formattedTotal = formatCurrency(total);
+  const hasExchangeCredit = exchangeCreditTotal > 0;
+  const displayFinal = hasExchangeCredit ? amountDue : total;
+  const formattedFinal = formatCurrency(displayFinal);
 
   return (
     <div
@@ -95,35 +99,55 @@ export const CartSummary = ({
           </div>
         )}
 
-        {hasReturnItems && (
-          <div className="flex justify-between items-center gap-2 rounded-xl bg-amber-50 px-3 py-2">
-            <span className="text-xs font-bold text-amber-700">
-              Ödeme satış toplamı
-            </span>
-            <span className="text-sm font-black text-amber-800 tabular-nums shrink-0">
-              {formatCurrency(saleTotal)}
+        {hasExchangeCredit && (
+          <>
+            <div className="flex justify-between items-center gap-3 text-sm pt-1 border-t border-zinc-100">
+              <span className="font-medium text-zinc-600">Satış Toplamı</span>
+              <span className="font-bold text-zinc-800 tabular-nums">
+                {formatCurrency(total)}
+              </span>
+            </div>
+            <div className="flex justify-between items-center gap-2 rounded-xl bg-emerald-50 border border-emerald-200/70 px-3 py-2">
+              <span className="text-xs font-bold text-emerald-800">
+                Değişim Kredisi
+              </span>
+              <span className="text-sm font-black text-emerald-700 tabular-nums shrink-0">
+                -{formatCurrency(exchangeCreditTotal)}
+              </span>
+            </div>
+          </>
+        )}
+
+        {isCreditExceedingTotal && (
+          <div
+            role="alert"
+            className="flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-800"
+          >
+            <AlertTriangle className="h-4 w-4 shrink-0 text-rose-600 mt-0.5" />
+            <span>
+              Değişim tutarı yeni satıştan büyük; farkı iade akışından yapın.
             </span>
           </div>
         )}
 
         <div className="flex items-baseline justify-between gap-2 pt-2.5 border-t border-zinc-100">
           <span className="text-sm font-bold text-zinc-900 tracking-wide shrink-0">
-            GENEL TOPLAM
+            {hasExchangeCredit ? "ÖDENECEK TUTAR" : "GENEL TOPLAM"}
           </span>
           <span
             className={cn(
               "font-black text-zinc-900 tracking-tight tabular-nums min-w-0 text-right truncate",
-              formattedTotal.length > 10
+              formattedFinal.length > 10
                 ? "text-lg @sm:text-xl"
                 : "text-xl @sm:text-2xl",
             )}
           >
-            {formattedTotal}
+            {formattedFinal}
           </span>
         </div>
       </div>
 
-      {paymentDisabledReason && (
+      {paymentDisabledReason && !isCreditExceedingTotal && (
         <p
           id={helpTextId}
           role="status"
@@ -141,7 +165,11 @@ export const CartSummary = ({
           aria-describedby={paymentDisabledReason ? helpTextId : undefined}
           onClick={onOpenPayment}
         >
-          <span>ÖDEME AL</span>
+          <span>
+            {hasExchangeCredit && amountDue === 0
+              ? "DEĞİŞİMİ TAMAMLA"
+              : "ÖDEME AL"}
+          </span>
           <span className="hidden lg:inline-flex items-center rounded-md bg-white/15 px-1.5 py-0.5 text-[11px] font-semibold tracking-wide">
             F10
           </span>

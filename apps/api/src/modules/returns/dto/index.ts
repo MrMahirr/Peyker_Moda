@@ -6,7 +6,6 @@ import {
   IsEnum,
   IsInt,
   IsNotEmpty,
-  IsNumber,
   IsOptional,
   IsString,
   IsUUID,
@@ -58,6 +57,11 @@ export class CreateReturnDto {
   @IsNotEmpty()
   @IsOptional()
   notes?: string;
+
+  @ApiPropertyOptional({ enum: PaymentMethod, example: 'CREDIT_CARD' })
+  @IsEnum(PaymentMethod)
+  @IsOptional()
+  refundMethod?: PaymentMethod;
 
   @ApiProperty({ type: [ReturnItemDto] })
   @IsArray()
@@ -148,6 +152,19 @@ export class ApproveReturnDto {
   @IsNotEmpty()
   @IsOptional()
   notes?: string;
+
+  @ApiPropertyOptional({ enum: PaymentMethod, example: 'CASH' })
+  @IsEnum(PaymentMethod)
+  @IsOptional()
+  refundMethod?: PaymentMethod;
+}
+
+export class ApproveCashRefundDto {
+  @ApiPropertyOptional({ example: 'Admin onayladı - nakit iade izni' })
+  @IsString()
+  @IsNotEmpty()
+  @IsOptional()
+  notes?: string;
 }
 
 export class RejectReturnDto {
@@ -158,19 +175,15 @@ export class RejectReturnDto {
 }
 
 export class RefundReturnDto {
-  @ApiProperty({ enum: PaymentMethod, example: 'CASH' })
-  @IsEnum(PaymentMethod)
-  method: PaymentMethod;
-
   @ApiPropertyOptional({
-    example: 299.9,
+    enum: PaymentMethod,
+    example: 'CASH',
     description:
-      'Accepted for client display confirmation only; backend uses the calculated return amount',
+      'İade ödeme yöntemi. Belirtilmezse talep edilen yöntem veya siparişin orijinal ödeme yöntemi kullanılır.',
   })
-  @IsNumber()
-  @Min(0)
+  @IsEnum(PaymentMethod)
   @IsOptional()
-  amount?: number;
+  method?: PaymentMethod;
 
   @ApiPropertyOptional({ example: 'BANK-REF-123' })
   @IsString()
@@ -255,4 +268,9 @@ export class ReturnQueryDto {
   @IsDateString()
   @IsOptional()
   dateTo?: string;
+
+  @ApiPropertyOptional({ enum: PaymentMethod })
+  @IsEnum(PaymentMethod)
+  @IsOptional()
+  paymentMethod?: PaymentMethod;
 }

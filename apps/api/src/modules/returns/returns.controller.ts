@@ -17,6 +17,7 @@ import {
 import { CurrentUser, Roles } from '../../common/decorators';
 import { JwtAuthGuard, RolesGuard } from '../../common/guards';
 import {
+  ApproveCashRefundDto,
   ApproveReturnDto,
   CompleteReturnDto,
   CreateReturnDto,
@@ -41,6 +42,14 @@ export class ReturnsController {
     return this.returnsService.findAll(query);
   }
 
+  @Get('approvals')
+  @Roles('admin', 'manager')
+  @ApiOperation({ summary: 'Return approvals queue (pending & awaiting refund)' })
+  @ApiResponse({ status: 200, description: 'Paginated return approvals list' })
+  async findApprovals(@Query() query: ReturnQueryDto) {
+    return this.returnsService.findApprovals(query);
+  }
+
   @Get(':id')
   @Roles('admin', 'manager', 'staff')
   @ApiOperation({ summary: 'Return request detail' })
@@ -60,7 +69,7 @@ export class ReturnsController {
   }
 
   @Patch(':id/approve')
-  @Roles('admin', 'manager', 'staff')
+  @Roles('admin', 'manager')
   @ApiOperation({ summary: 'Approve a return request' })
   async approve(
     @Param('id') id: string,
@@ -70,8 +79,23 @@ export class ReturnsController {
     return this.returnsService.approve(id, approveReturnDto, userId);
   }
 
+  @Patch(':id/approve-cash-refund')
+  @Roles('admin')
+  @ApiOperation({
+    summary: 'Approve cash refund for a card-paid order (admin only)',
+  })
+  async approveCashRefund(
+    @Param('id') id: string,
+    @Body() dto: ApproveCashRefundDto,
+    @CurrentUser()
+    user: { id: string; roleName?: string; role?: { name?: string } },
+  ) {
+    const userRole = user?.role?.name || user?.roleName;
+    return this.returnsService.approveCashRefund(id, dto, user.id, userRole);
+  }
+
   @Patch(':id/reject')
-  @Roles('admin', 'manager', 'staff')
+  @Roles('admin', 'manager')
   @ApiOperation({ summary: 'Reject a return request' })
   async reject(
     @Param('id') id: string,
@@ -87,9 +111,11 @@ export class ReturnsController {
   async refund(
     @Param('id') id: string,
     @Body() refundReturnDto: RefundReturnDto,
-    @CurrentUser('id') userId: string,
+    @CurrentUser()
+    user: { id: string; roleName?: string; role?: { name?: string } },
   ) {
-    return this.returnsService.refund(id, refundReturnDto, userId);
+    const userRole = user?.role?.name || user?.roleName;
+    return this.returnsService.refund(id, refundReturnDto, user.id, userRole);
   }
 
   @Patch(':id/complete')

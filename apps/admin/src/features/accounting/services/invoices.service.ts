@@ -183,6 +183,23 @@ function normalizeInvoiceDetail(raw: RawInvoiceDetailResponse): InvoiceDetail {
     };
 }
 
+export interface CreateInvoicePayload {
+    orderId?: string;
+    type?: 'SALES' | 'PURCHASE';
+    customerName?: string;
+    invoiceNumber?: string;
+    taxId?: string;
+    taxOffice?: string;
+    notes?: string;
+    status?: 'DRAFT' | 'ISSUED' | 'PAID' | 'CANCELLED';
+    items?: Array<{
+        productName: string;
+        quantity: number;
+        unitPrice: number;
+        taxRate: number;
+    }>;
+}
+
 export interface InvoiceQueryParams {
     page?: number;
     limit?: number;
@@ -222,7 +239,7 @@ export const invoicesService = {
         return response.data.data;
     },
 
-    async create(data: Partial<Invoice>): Promise<Invoice> {
+    async create(data: CreateInvoicePayload): Promise<Invoice> {
         const response = await api.post('/invoices', data);
         return response.data.data;
     },

@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type TouchEvent } from "react";
-import type { CartItem } from "@/context/PosContext";
+import type { CartItem, ExchangeCredit } from "@/context/PosContext";
 import { useBodyScrollLock } from "@/hooks/useBodyScrollLock";
 import { isTopModal, pushModal, removeModal } from "@/components/ui/modalStack";
 import { cn } from "@/lib/utils";
@@ -9,6 +9,10 @@ interface MobileCartSheetProps {
   isOpen: boolean;
   onClose: () => void;
   cart: CartItem[];
+  exchangeCredits: ExchangeCredit[];
+  exchangeCreditTotal: number;
+  amountDue: number;
+  isCreditExceedingTotal: boolean;
   taxRate: number;
   totals: { subtotal: number; tax: number; total: number };
   saleTotals: { subtotal: number; tax: number; total: number };
@@ -22,6 +26,7 @@ interface MobileCartSheetProps {
   onOpenReturnModal: () => void;
   onClearCart: () => void;
   onRemoveItem: (itemId: string) => void;
+  onRemoveExchangeCredit: (returnId: string) => void;
   onQuantityChange: (item: CartItem, nextQuantity: number) => void;
   onOpenPayment: () => void;
 }
@@ -33,6 +38,10 @@ type MobileCartSheetPanelProps = Omit<MobileCartSheetProps, "isOpen">;
 const MobileCartSheetPanel = ({
   onClose,
   cart,
+  exchangeCredits,
+  exchangeCreditTotal,
+  amountDue,
+  isCreditExceedingTotal,
   taxRate,
   totals,
   saleTotals,
@@ -46,6 +55,7 @@ const MobileCartSheetPanel = ({
   onOpenReturnModal,
   onClearCart,
   onRemoveItem,
+  onRemoveExchangeCredit,
   onQuantityChange,
   onOpenPayment,
 }: MobileCartSheetPanelProps) => {
@@ -113,6 +123,10 @@ const MobileCartSheetPanel = ({
 
         <CartPanel
           cart={cart}
+          exchangeCredits={exchangeCredits}
+          exchangeCreditTotal={exchangeCreditTotal}
+          amountDue={amountDue}
+          isCreditExceedingTotal={isCreditExceedingTotal}
           taxRate={taxRate}
           totals={totals}
           saleTotals={saleTotals}
@@ -126,6 +140,7 @@ const MobileCartSheetPanel = ({
           onOpenReturnModal={onOpenReturnModal}
           onClearCart={onClearCart}
           onRemoveItem={onRemoveItem}
+          onRemoveExchangeCredit={onRemoveExchangeCredit}
           onQuantityChange={onQuantityChange}
           onOpenPayment={onOpenPayment}
           onCloseSheet={onClose}

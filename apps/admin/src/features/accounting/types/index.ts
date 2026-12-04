@@ -111,6 +111,21 @@ export interface VatReportLine {
     netVat: number;
 }
 
+export interface VatRateBreakdown {
+    taxRate: number;
+    base: number;
+    vat: number;
+    salesBase?: number;
+    salesVat?: number;
+    purchaseBase?: number;
+    purchaseVat?: number;
+}
+
+export interface VatReportResponse {
+    lines: VatReportLine[];
+    breakdown?: VatRateBreakdown[];
+}
+
 export interface PeriodSummary {
     period: string;
     totalIncome: number;

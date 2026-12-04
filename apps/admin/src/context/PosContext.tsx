@@ -1,9 +1,9 @@
 /* eslint-disable react-refresh/only-export-components */
-import React, {
+import {
   createContext,
   useContext,
   useReducer,
-  ReactNode,
+  type ReactNode,
   useMemo,
 } from "react";
 import { DEFAULT_TAX_RATE, useTaxRate } from "@/hooks/useTaxRate";
@@ -34,8 +34,18 @@ export interface CartItem extends Product {
   returnReason?: string;
 }
 
+export interface ExchangeCredit {
+  returnId: string;
+  orderId: string;
+  orderNumber: string;
+  amount: number;
+  status: "APPROVED" | "COMPLETED";
+  itemSummary?: string;
+}
+
 interface PosState {
   cart: CartItem[];
+  exchangeCredits: ExchangeCredit[];
 }
 
 // Actions
@@ -44,10 +54,13 @@ type PosAction =
   | { type: "ADD_RETURN_ITEM"; payload: Product }
   | { type: "REMOVE_FROM_CART"; payload: string }
   | { type: "UPDATE_QUANTITY"; payload: { id: string; quantity: number } }
+  | { type: "ADD_EXCHANGE_CREDIT"; payload: ExchangeCredit }
+  | { type: "REMOVE_EXCHANGE_CREDIT"; payload: string }
   | { type: "CLEAR_CART" };
 
 const initialState: PosState = {
   cart: [],
+  exchangeCredits: [],
 };
 
 // Helper: Calculate totals (prices are KDV-inclusive; taxRatePercent is integer 0..100)
@@ -91,7 +104,6 @@ const posReducer = (state: PosState, action: PosAction): PosState => {
       );
 
       if (existingItemIndex > -1) {
-        // Item exists, increment quantity
         const newCart = [...state.cart];
         const existingItem = newCart[existingItemIndex];
         if (
@@ -106,7 +118,6 @@ const posReducer = (state: PosState, action: PosAction): PosState => {
         };
         return { ...state, cart: newCart };
       } else {
-        // New item
         return {
           ...state,
           cart: [...state.cart, createCartItem(action.payload, "SALE")],
@@ -120,7 +131,6 @@ const posReducer = (state: PosState, action: PosAction): PosState => {
       );
 
       if (existingItemIndex > -1) {
-        // Item exists in return mode, increment positive quantity.
         const newCart = [...state.cart];
         newCart[existingItemIndex] = {
           ...newCart[existingItemIndex],
@@ -128,7 +138,6 @@ const posReducer = (state: PosState, action: PosAction): PosState => {
         };
         return { ...state, cart: newCart };
       } else {
-        // New return item
         return {
           ...state,
           cart: [...state.cart, createCartItem(action.payload, "RETURN")],
@@ -164,6 +173,26 @@ const posReducer = (state: PosState, action: PosAction): PosState => {
         ),
       };
     }
+    case "ADD_EXCHANGE_CREDIT": {
+      if (
+        state.exchangeCredits.some(
+          (credit) => credit.returnId === action.payload.returnId,
+        )
+      ) {
+        return state;
+      }
+      return {
+        ...state,
+        exchangeCredits: [...state.exchangeCredits, action.payload],
+      };
+    }
+    case "REMOVE_EXCHANGE_CREDIT":
+      return {
+        ...state,
+        exchangeCredits: state.exchangeCredits.filter(
+          (credit) => credit.returnId !== action.payload,
+        ),
+      };
     case "CLEAR_CART":
       return initialState;
     default:
@@ -173,12 +202,16 @@ const posReducer = (state: PosState, action: PosAction): PosState => {
 
 interface PosContextType {
   cart: CartItem[];
+  exchangeCredits: ExchangeCredit[];
+  exchangeCreditTotal: number;
   taxRate: number;
   totals: { subtotal: number; tax: number; total: number };
   addToCart: (product: Product) => void;
   addReturnItem: (product: Product) => void;
   removeFromCart: (productId: string) => void;
   updateQuantity: (productId: string, quantity: number) => void;
+  addExchangeCredit: (credit: ExchangeCredit) => void;
+  removeExchangeCredit: (returnId: string) => void;
   clearCart: () => void;
 }
 
@@ -188,13 +221,21 @@ export const PosProvider = ({ children }: { children: ReactNode }) => {
   const [state, dispatch] = useReducer(posReducer, initialState);
   const { taxRate } = useTaxRate();
 
-  // Derived state for totals
   const totals = useMemo(
     () => calculateTotals(state.cart, taxRate),
     [state.cart, taxRate],
   );
 
-  // Actions wrappers
+  const exchangeCreditTotal = useMemo(
+    () =>
+      Number(
+        state.exchangeCredits
+          .reduce((sum, credit) => sum + credit.amount, 0)
+          .toFixed(2),
+      ),
+    [state.exchangeCredits],
+  );
+
   const addToCart = (product: Product) => {
     dispatch({ type: "ADD_TO_CART", payload: product });
   };
@@ -211,18 +252,30 @@ export const PosProvider = ({ children }: { children: ReactNode }) => {
     dispatch({ type: "UPDATE_QUANTITY", payload: { id: productId, quantity } });
   };
 
+  const addExchangeCredit = (credit: ExchangeCredit) => {
+    dispatch({ type: "ADD_EXCHANGE_CREDIT", payload: credit });
+  };
+
+  const removeExchangeCredit = (returnId: string) => {
+    dispatch({ type: "REMOVE_EXCHANGE_CREDIT", payload: returnId });
+  };
+
   const clearCart = () => {
     dispatch({ type: "CLEAR_CART" });
   };
 
   const value = {
     cart: state.cart,
+    exchangeCredits: state.exchangeCredits,
+    exchangeCreditTotal,
     taxRate,
     totals,
     addToCart,
     addReturnItem,
     removeFromCart,
     updateQuantity,
+    addExchangeCredit,
+    removeExchangeCredit,
     clearCart,
   };
 

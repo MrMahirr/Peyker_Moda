@@ -1,4 +1,4 @@
-import { BadgeCheck, FileText, XCircle } from 'lucide-react';
+import { ArrowUpRight, FileText } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { formatCurrency } from '@/utils/formatters';
 import type { ReturnRequest } from '../services/returns.service';
@@ -7,19 +7,18 @@ import { ReturnSourceBadge, ReturnStatusBadge } from './ReturnStatusBadges';
 
 interface ReturnMobileCardProps {
     returnRequest: ReturnRequest;
-    onApprove: (ret: ReturnRequest) => void;
-    onReject: (ret: ReturnRequest) => void;
+    canViewApprovals: boolean;
+    onGoToApprovals: () => void;
     onDetail: (ret: ReturnRequest) => void;
 }
 
 export const ReturnMobileCard = ({
     returnRequest,
-    onApprove,
-    onReject,
+    canViewApprovals,
+    onGoToApprovals,
     onDetail,
 }: ReturnMobileCardProps) => {
-    const canApprove = returnRequest.status === 'PENDING';
-    const canReject =
+    const needsApprovalFlow =
         returnRequest.status === 'PENDING' || returnRequest.status === 'APPROVED';
 
     return (
@@ -64,31 +63,17 @@ export const ReturnMobileCard = ({
                     {formatReturnDate(returnRequest.createdAt)}
                 </span>
 
-                <div className="flex items-center gap-1 shrink-0">
-                    {canApprove && (
+                <div className="flex items-center gap-1.5 shrink-0">
+                    {canViewApprovals && needsApprovalFlow && (
                         <Button
                             type="button"
-                            variant="ghost"
-                            size="icon"
-                            className="min-h-11 min-w-11 text-zinc-500 hover:text-emerald-600 hover:bg-emerald-50"
-                            onClick={() => onApprove(returnRequest)}
-                            title="Onayla"
-                            aria-label="İade talebini onayla"
+                            variant="secondary"
+                            size="sm"
+                            className="min-h-10"
+                            onClick={onGoToApprovals}
+                            icon={<ArrowUpRight className="h-3.5 w-3.5" />}
                         >
-                            <BadgeCheck className="h-4 w-4" />
-                        </Button>
-                    )}
-                    {canReject && (
-                        <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon"
-                            className="min-h-11 min-w-11 text-zinc-500 hover:text-red-600 hover:bg-red-50"
-                            onClick={() => onReject(returnRequest)}
-                            title="Reddet"
-                            aria-label="İade talebini reddet"
-                        >
-                            <XCircle className="h-4 w-4" />
+                            Onay Ekranı
                         </Button>
                     )}
                     <Button

@@ -1,4 +1,4 @@
-import React, { useId } from 'react';
+import React, { useEffect, useId } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import * as z from 'zod';
@@ -7,6 +7,7 @@ import { Input } from '@/components/ui/Input';
 import { Select } from '@/components/ui/Select';
 import { Button } from '@/components/ui/Button';
 import { Textarea } from '@/components/ui/Textarea';
+import { useTaxRate } from '@/hooks/useTaxRate';
 import { transactionsService } from '../services/transactions.service';
 import { formatLocalDate } from '@/utils/date';
 import {
@@ -14,7 +15,7 @@ import {
     INCOME_CATEGORY_OPTIONS,
 } from './transactionCategories';
 import { toast } from 'sonner';
-import { ArrowUpRight, ArrowDownLeft, Wallet, Calendar, Tag } from 'lucide-react';
+import { ArrowUpRight, ArrowDownLeft, Wallet, Calendar, Tag, Percent } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
 const transactionSchema = z.object({
@@ -23,6 +24,14 @@ const transactionSchema = z.object({
         .string()
         .min(1, 'Tutar zorunludur')
         .refine((val) => !isNaN(Number(val)) && Number(val) > 0, 'Geçerli bir tutar giriniz'),
+    taxRate: z
+        .string()
+        .optional()
+        .refine((val) => {
+            if (!val || val.trim() === '') return true;
+            const parsed = Number(val);
+            return Number.isInteger(parsed) && parsed >= 0 && parsed <= 100;
+        }, 'KDV oranı 0 ile 100 arasında tam sayı olmalıdır'),
     category: z.string().min(1, 'Kategori seçiniz'),
     description: z.string().optional(),
     transactionDate: z.string().min(1, 'Tarih seçiniz'),
@@ -51,6 +60,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
     onSuccess,
 }) => {
     const formId = useId();
+    const { taxRate: defaultTaxRate } = useTaxRate();
 
     const {
         register,
@@ -58,27 +68,65 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
         watch,
         setValue,
         reset,
-        formState: { errors, isSubmitting },
+        formState: { errors, isSubmitting, isDirty },
     } = useForm<TransactionFormValues>({
         resolver: zodResolver(transactionSchema),
         defaultValues: {
             type: 'INCOME',
+            taxRate: String(defaultTaxRate),
             transactionDate: formatLocalDate(),
             paymentMethod: 'CASH',
         },
     });
 
+    useEffect(() => {
+        if (isOpen && !isDirty) {
+            reset({
+                type: 'INCOME',
+                taxRate: String(defaultTaxRate),
+                transactionDate: formatLocalDate(),
+                paymentMethod: 'CASH',
+                category: '',
+                amount: '',
+                description: '',
+                reference: '',
+            });
+        }
+    }, [isOpen, isDirty, defaultTaxRate, reset]);
+
     // eslint-disable-next-line react-hooks/incompatible-library -- React Hook Form watch fonksiyonu React Compiler ile uyumsuz
     const transactionType = watch('type');
 
+    const handleTypeChange = (nextType: 'INCOME' | 'EXPENSE') => {
+        setValue('type', nextType);
+        setValue('taxRate', nextType === 'INCOME' ? String(defaultTaxRate) : '');
+    };
+
     const onSubmit = async (data: TransactionFormValues) => {
         try {
+            const trimmedTaxRate = data.taxRate?.trim() ?? '';
+            const parsedTaxRate = trimmedTaxRate === '' ? null : Number(trimmedTaxRate);
             await transactionsService.create({
-                ...data,
+                type: data.type,
                 amount: Number(data.amount),
+                taxRate: parsedTaxRate,
+                category: data.category,
+                description: data.description || data.category,
+                transactionDate: data.transactionDate,
+                paymentMethod: data.paymentMethod,
+                reference: data.reference || undefined,
             });
             toast.success('İşlem başarıyla kaydedildi');
-            reset();
+            reset({
+                type: 'INCOME',
+                taxRate: String(defaultTaxRate),
+                transactionDate: formatLocalDate(),
+                paymentMethod: 'CASH',
+                category: '',
+                amount: '',
+                description: '',
+                reference: '',
+            });
             onSuccess();
             onClose();
         } catch (error) {
@@ -131,7 +179,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                     <button
                         type="button"
                         aria-pressed={transactionType === 'INCOME'}
-                        onClick={() => setValue('type', 'INCOME')}
+                        onClick={() => handleTypeChange('INCOME')}
                         className={cn(
                             'min-h-11 flex items-center justify-center gap-2 rounded-lg text-sm font-bold',
                             'motion-safe:transition-all motion-safe:duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40',
@@ -146,7 +194,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                     <button
                         type="button"
                         aria-pressed={transactionType === 'EXPENSE'}
-                        onClick={() => setValue('type', 'EXPENSE')}
+                        onClick={() => handleTypeChange('EXPENSE')}
                         className={cn(
                             'min-h-11 flex items-center justify-center gap-2 rounded-lg text-sm font-bold',
                             'motion-safe:transition-all motion-safe:duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40',
@@ -172,6 +220,16 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                     />
 
                     <Input
+                        label="KDV Oranı (%)"
+                        placeholder={transactionType === 'EXPENSE' ? 'KDV’siz (boş bırakın)' : String(defaultTaxRate)}
+                        inputMode="numeric"
+                        icon={<Percent className="w-4 h-4" />}
+                        error={errors.taxRate?.message}
+                        className="font-mono tabular-nums"
+                        {...register('taxRate')}
+                    />
+
+                    <Input
                         label="İşlem Tarihi"
                         type="date"
                         icon={<Calendar className="w-4 h-4" />}
@@ -193,9 +251,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                         error={errors.paymentMethod?.message}
                         {...register('paymentMethod')}
                     />
-                </div>
 
-                <div className="space-y-4">
                     <Input
                         label="Referans / Belge No"
                         placeholder="İsteğe bağlı..."
@@ -203,7 +259,9 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                         error={errors.reference?.message}
                         {...register('reference')}
                     />
+                </div>
 
+                <div className="space-y-4">
                     <Textarea
                         label="Açıklama"
                         placeholder="İşlem ile ilgili detayları buraya yazabilirsiniz..."

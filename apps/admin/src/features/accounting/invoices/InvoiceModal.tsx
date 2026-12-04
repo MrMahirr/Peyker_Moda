@@ -72,15 +72,17 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ isOpen, onClose, onS
 
     const onSubmit = async (data: InvoiceFormValues) => {
         const currentItems = getValues('items');
-        const submitTotals = calculateInvoiceTotals(
-            currentItems && currentItems.length > 0 ? currentItems : data.items,
-        );
+        const submitItems =
+            currentItems && currentItems.length > 0 ? currentItems : data.items;
         try {
+            // Tutar ve KDV sunucu tarafında satırlardan hesaplanır
             await invoicesService.create({
-                ...data,
-                subtotal: submitTotals.subtotal,
-                tax: submitTotals.tax,
-                total: submitTotals.total,
+                type: data.type,
+                customerName: data.customerName,
+                invoiceNumber: data.invoiceNumber,
+                notes: data.notes,
+                status: data.status,
+                items: submitItems,
             });
             toast.success('Fatura başarıyla oluşturuldu');
             reset({

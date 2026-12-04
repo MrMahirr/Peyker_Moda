@@ -2,17 +2,10 @@ import { useCallback, useEffect, useState } from 'react';
 import { Receipt, Loader2, AlertCircle, RefreshCcw } from 'lucide-react';
 import { toast } from 'sonner';
 import { cashService } from '../services/cash.service';
+import type { VatRateBreakdown, VatReportLine } from '../types';
 import { formatCurrency } from '@/utils/formatters';
 import { Select } from '@/components/ui/Select';
 import { Button } from '@/components/ui/Button';
-import { useTaxRate } from '@/hooks/useTaxRate';
-
-interface VatLine {
-    period: string;
-    salesVat: number;
-    purchaseVat: number;
-    netVat: number;
-}
 
 const YEAR_OPTIONS = [2024, 2025, 2026].map((y) => ({
     value: String(y),
@@ -20,9 +13,9 @@ const YEAR_OPTIONS = [2024, 2025, 2026].map((y) => ({
 }));
 
 export const VatReport = () => {
-    const { taxRate } = useTaxRate();
     const [year, setYear] = useState(new Date().getFullYear());
-    const [lines, setLines] = useState<VatLine[]>([]);
+    const [lines, setLines] = useState<VatReportLine[]>([]);
+    const [breakdown, setBreakdown] = useState<VatRateBreakdown[]>([]);
     const [loading, setLoading] = useState(true);
     const [hasError, setHasError] = useState(false);
 
@@ -30,6 +23,7 @@ export const VatReport = () => {
         try {
             const data = await cashService.getVatReport(targetYear);
             setLines(data.lines || []);
+            setBreakdown(data.breakdown || []);
             setHasError(false);
         } catch {
             setHasError(true);
@@ -78,7 +72,7 @@ export const VatReport = () => {
                     <div className="min-w-0">
                         <h2 className="text-lg sm:text-xl font-bold text-zinc-900">KDV Raporu</h2>
                         <p className="text-xs sm:text-sm text-zinc-500">
-                            Dönemsel KDV hesaplaması (Geçerli KDV oranı: %{taxRate}).
+                            İşlem anındaki KDV oranlarına göre dönemsel KDV hesaplaması.
                         </p>
                     </div>
                 </div>
@@ -136,7 +130,65 @@ export const VatReport = () => {
                         </div>
                     </div>
 
-                    {/* Tablo */}
+                    {/* Oran Bazlı KDV Kırılımı */}
+                    {breakdown.length > 0 && (
+                        <div className="bg-surface rounded-2xl border border-zinc-200/80 shadow-sm overflow-hidden">
+                            <div className="px-4 sm:px-6 py-3 bg-zinc-50/70 border-b border-zinc-200/80">
+                                <h3 className="text-sm font-bold text-zinc-900">
+                                    KDV Oranına Göre Dağılım
+                                </h3>
+                            </div>
+                            <div className="overflow-x-auto">
+                                <table className="w-full min-w-[540px] text-sm">
+                                    <thead>
+                                        <tr className="bg-zinc-50 border-b border-zinc-200/80">
+                                            <th className="text-left px-4 sm:px-6 py-3 font-semibold text-zinc-600">
+                                                KDV Oranı
+                                            </th>
+                                            <th className="text-right px-4 sm:px-6 py-3 font-semibold text-zinc-600 whitespace-nowrap">
+                                                Satış Matrahı
+                                            </th>
+                                            <th className="text-right px-4 sm:px-6 py-3 font-semibold text-zinc-600 whitespace-nowrap">
+                                                Hesaplanan KDV
+                                            </th>
+                                            <th className="text-right px-4 sm:px-6 py-3 font-semibold text-zinc-600 whitespace-nowrap">
+                                                Alış Matrahı
+                                            </th>
+                                            <th className="text-right px-4 sm:px-6 py-3 font-semibold text-zinc-600 whitespace-nowrap">
+                                                İndirilecek KDV
+                                            </th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {breakdown.map((item) => (
+                                            <tr
+                                                key={item.taxRate}
+                                                className="border-b border-zinc-100 hover:bg-zinc-50/70 motion-safe:transition-colors"
+                                            >
+                                                <td className="px-4 sm:px-6 py-3 font-semibold text-zinc-800 whitespace-nowrap">
+                                                    %{item.taxRate}
+                                                </td>
+                                                <td className="px-4 sm:px-6 py-3 text-right font-mono tabular-nums whitespace-nowrap text-zinc-700">
+                                                    {formatCurrency(item.salesBase ?? item.base)}
+                                                </td>
+                                                <td className="px-4 sm:px-6 py-3 text-right font-mono tabular-nums whitespace-nowrap font-semibold text-zinc-900">
+                                                    {formatCurrency(item.salesVat ?? item.vat)}
+                                                </td>
+                                                <td className="px-4 sm:px-6 py-3 text-right font-mono tabular-nums whitespace-nowrap text-zinc-700">
+                                                    {formatCurrency(item.purchaseBase ?? 0)}
+                                                </td>
+                                                <td className="px-4 sm:px-6 py-3 text-right font-mono tabular-nums whitespace-nowrap text-zinc-700">
+                                                    {formatCurrency(item.purchaseVat ?? 0)}
+                                                </td>
+                                            </tr>
+                                        ))}
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    )}
+
+                    {/* Aylık Tablo */}
                     <div className="bg-surface rounded-2xl border border-zinc-200/80 shadow-sm overflow-hidden">
                         {lines.length === 0 ? (
                             <div className="py-12 px-4 text-center text-sm text-zinc-500">

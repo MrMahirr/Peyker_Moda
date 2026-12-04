@@ -1,38 +1,78 @@
+export interface PaymentBuyerParams {
+  id: string;
+  name: string;
+  surname: string;
+  gsmNumber: string;
+  email: string;
+  identityNumber: string;
+  registrationAddress: string;
+  ip: string;
+  city: string;
+  country: string;
+  zipCode?: string;
+}
+
+export interface PaymentAddressParams {
+  contactName: string;
+  city: string;
+  country: string;
+  address: string;
+  zipCode?: string;
+}
+
+export interface PaymentBasketItemParams {
+  id: string;
+  name: string;
+  category1: string;
+  price: number;
+}
+
 export interface PaymentInitializeParams {
   orderId: string;
   price: number;
+  paidPrice: number;
   currency: string;
-  cardHolderName: string;
-  cardNumber: string;
-  expireMonth: string;
-  expireYear: string;
-  cvc: string;
-  customerIp: string;
-  buyerEmail: string;
-  buyerName: string;
+  callbackUrl: string;
+  buyer: PaymentBuyerParams;
+  shippingAddress: PaymentAddressParams;
+  billingAddress: PaymentAddressParams;
+  basketItems?: PaymentBasketItemParams[];
 }
 
 export interface PaymentInitializeResult {
-  transactionId: string;
   status: 'SUCCESS' | 'FAILURE';
-  threeDSecureUrl?: string; // If 3D secure is required
+  token?: string;
+  paymentPageUrl?: string;
+  checkoutFormContent?: string;
+  errorMessage?: string;
   rawResponse?: any;
 }
 
 export interface PaymentCallbackParams {
-  paymentId: string;
-  status: string;
-  conversationId?: string; // orderId
-  params: any; // Raw params from provider
+  token: string;
 }
 
+export interface PaymentCallbackVerificationResult {
+  status: 'SUCCESS' | 'FAILURE';
+  paymentStatus?: string;
+  orderId: string;
+  basketId?: string;
+  conversationId?: string;
+  transactionId: string;
+  paidPrice?: number;
+  currency?: string;
+  errorMessage?: string;
+  rawResponse?: any;
+}
+
+export const PAYMENT_PROVIDER = Symbol('PAYMENT_PROVIDER');
+
 export interface PaymentProvider {
+  isConfigured(): boolean;
   initializePayment(
     params: PaymentInitializeParams,
   ): Promise<PaymentInitializeResult>;
-  handleCallback(params: PaymentCallbackParams): Promise<{
-    status: 'SUCCESS' | 'FAILURE';
-    orderId: string;
-    transactionId: string;
-  }>;
+  handleCallback(
+    params: PaymentCallbackParams,
+  ): Promise<PaymentCallbackVerificationResult>;
 }

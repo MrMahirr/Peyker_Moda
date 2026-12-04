@@ -17,9 +17,11 @@ import {
 import {
   DEFAULT_BUSINESS_TIMEZONE,
   endOfBusinessDay,
+  fromCents,
   startOfBusinessDay,
+  toCents,
 } from '../../common/utils';
-import { DiscountType, Prisma } from '@prisma/client';
+import { DiscountType, OrderStatus, Prisma } from '@prisma/client';
 
 @Injectable()
 export class CampaignsService {
@@ -54,7 +56,8 @@ export class CampaignsService {
   }
 
   /**
-   * Aktif kampanyalar
+   * Aktif otomatik kampanyalar (kodlu kampanyalar hariç tutulur; kodlu kampanyalar
+   * yalnızca sepet/ödeme aşamasında kod girildiğinde uygulanır)
    */
   async getActiveCampaigns() {
     const now = new Date();
@@ -62,6 +65,7 @@ export class CampaignsService {
     return this.prisma.campaign.findMany({
       where: {
         isActive: true,
+        code: null,
         startDate: { lte: now },
         endDate: { gte: now },
       },
@@ -96,10 +100,33 @@ export class CampaignsService {
     }
   }
 
+  private assertValidDiscountValue(
+    discountType: DiscountType,
+    discountValue: number,
+  ) {
+    if (!Number.isFinite(discountValue) || discountValue < 0) {
+      throw new BadRequestException('İndirim değeri negatif olamaz');
+    }
+    if (discountType === DiscountType.PERCENTAGE && discountValue > 100) {
+      throw new BadRequestException('Yüzde indirim oranı 100’den büyük olamaz');
+    }
+  }
+
+  private toStringArray(value: unknown): string[] {
+    if (!Array.isArray(value)) {
+      return [];
+    }
+    return value.filter((item): item is string => typeof item === 'string');
+  }
+
   /**
    * Yeni kampanya oluştur
    */
   async createCampaign(createCampaignDto: CreateCampaignDto) {
+    this.assertValidDiscountValue(
+      createCampaignDto.discountType,
+      createCampaignDto.discountValue,
+    );
     const startDate = startOfBusinessDay(
       createCampaignDto.startDate,
       this.businessTimezone,
@@ -151,6 +178,12 @@ export class CampaignsService {
    */
   async updateCampaign(id: string, updateCampaignDto: UpdateCampaignDto) {
     const existing = await this.findOneCampaign(id);
+
+    const nextDiscountType =
+      updateCampaignDto.discountType ?? existing.discountType;
+    const nextDiscountValue =
+      updateCampaignDto.discountValue ?? Number(existing.discountValue);
+    this.assertValidDiscountValue(nextDiscountType, nextDiscountValue);
 
     const nextStartDate = updateCampaignDto.startDate
       ? startOfBusinessDay(updateCampaignDto.startDate, this.businessTimezone)
@@ -267,6 +300,10 @@ export class CampaignsService {
    * Yeni kupon oluştur
    */
   async createCoupon(createCouponDto: CreateCouponDto) {
+    this.assertValidDiscountValue(
+      createCouponDto.discountType,
+      createCouponDto.discountValue,
+    );
     const startDate = startOfBusinessDay(
       createCouponDto.startDate,
       this.businessTimezone,
@@ -306,6 +343,12 @@ export class CampaignsService {
   async updateCoupon(id: string, updateCouponDto: UpdateCouponDto) {
     const existing = await this.findOneCoupon(id);
 
+    const nextDiscountType =
+      updateCouponDto.discountType ?? existing.discountType;
+    const nextDiscountValue =
+      updateCouponDto.discountValue ?? Number(existing.discountValue);
+    this.assertValidDiscountValue(nextDiscountType, nextDiscountValue);
+
     const data: Prisma.CouponUpdateInput = { ...updateCouponDto };
     if (updateCouponDto.endDate) {
       const nextEndDate = endOfBusinessDay(
@@ -342,17 +385,21 @@ export class CampaignsService {
   }
 
   /**
-   * Kupon doğrula
+   * Kupon veya kodlu kampanya doğrula
    */
-  async validateCoupon(validateDto: ValidateCouponDto) {
+  async validateCoupon(
+    validateDto: ValidateCouponDto,
+    client: Prisma.TransactionClient | PrismaService = this.prisma,
+  ) {
+    const normalizedCode = validateDto.code.trim().toUpperCase();
     let isCampaign = false;
-    let coupon: any = await this.prisma.coupon.findUnique({
-      where: { code: validateDto.code.toUpperCase() },
+    let coupon: any = await client.coupon.findUnique({
+      where: { code: normalizedCode },
     });
 
     if (!coupon) {
-      coupon = await this.prisma.campaign.findUnique({
-        where: { code: validateDto.code.toUpperCase() },
+      coupon = await client.campaign.findUnique({
+        where: { code: normalizedCode },
       });
       if (coupon) isCampaign = true;
     }
@@ -374,26 +421,68 @@ export class CampaignsService {
     }
 
     // Kullanım limiti kontrolü
-    if (coupon.usageLimit && coupon.usageCount >= coupon.usageLimit) {
-      throw new BadRequestException('Bu kupon kullanım limitine ulaştı');
+    if (
+      coupon.usageLimit !== null &&
+      coupon.usageLimit !== undefined &&
+      (coupon.usageCount ?? 0) >= coupon.usageLimit
+    ) {
+      throw new BadRequestException('Kupon kullanım limiti doldu');
     }
+
+    // Kodlu kampanya ürün/kategori kapsamı kontrolü
+    const cartTotalCents = Math.max(0, toCents(Number(validateDto.cartTotal)));
+    let eligibleSubtotalCents = cartTotalCents;
+
+    if (isCampaign) {
+      const productIds = this.toStringArray(coupon.productIds);
+      const categoryIds = this.toStringArray(coupon.categoryIds);
+      const hasScope = productIds.length > 0 || categoryIds.length > 0;
+
+      if (hasScope) {
+        if (!Array.isArray(validateDto.items) || validateDto.items.length === 0) {
+          eligibleSubtotalCents = 0;
+        } else {
+          eligibleSubtotalCents = validateDto.items
+            .filter(
+              (item) =>
+                productIds.includes(item.productId) ||
+                (Boolean(item.categoryId) &&
+                  categoryIds.includes(item.categoryId!)),
+            )
+            .reduce(
+              (sum, item) => sum + Math.max(0, toCents(Number(item.total))),
+              0,
+            );
+          eligibleSubtotalCents = Math.min(eligibleSubtotalCents, cartTotalCents);
+        }
+
+        if (eligibleSubtotalCents <= 0) {
+          throw new BadRequestException(
+            'Bu kampanya kodu sepetinizdeki ürünler için geçerli değil',
+          );
+        }
+      }
+    }
+
+    const eligibleSubtotal = fromCents(eligibleSubtotalCents);
 
     // Minimum sepet tutarı kontrolü
     if (
       coupon.minPurchase &&
-      validateDto.cartTotal < Number(coupon.minPurchase)
+      eligibleSubtotalCents < toCents(Number(coupon.minPurchase))
     ) {
       throw new BadRequestException(
         `Bu kupon için minimum sepet tutarı ${coupon.minPurchase} TL`,
       );
     }
 
-    // Müşteri bazlı kullanım kontrolü
+    // Müşteri bazlı kullanım kontrolü (yalnızca iptal edilmemiş siparişler sayılır)
     if (!isCampaign && validateDto.customerId && coupon.usageLimitPerCustomer) {
-      const customerUsage = await this.prisma.order.count({
+      const customerUsage = await client.order.count({
         where: {
           customerId: validateDto.customerId,
           couponCode: coupon.code,
+          status: { not: OrderStatus.CANCELLED },
         },
       });
 
@@ -402,18 +491,30 @@ export class CampaignsService {
       }
     }
 
-    // İndirim hesapla
-    let discount = 0;
+    // İndirim hesapla (kuruş bazında, uygun ara toplamla sınırlandırılır — asla negatif toplam üretmez)
+    const rawDiscountValue = Number(coupon.discountValue ?? 0);
+    let discountCents = 0;
     if (coupon.discountType === DiscountType.PERCENTAGE) {
-      discount = (validateDto.cartTotal * Number(coupon.discountValue)) / 100;
+      const clampedPct = Math.max(0, Math.min(100, rawDiscountValue));
+      discountCents = Math.round(
+        Number(((eligibleSubtotalCents * clampedPct) / 100).toFixed(6)),
+      );
     } else {
-      discount = Number(coupon.discountValue);
+      discountCents = Math.max(0, toCents(rawDiscountValue));
     }
 
     // Maksimum indirim kontrolü
-    if (coupon.maxDiscount && discount > Number(coupon.maxDiscount)) {
-      discount = Number(coupon.maxDiscount);
+    if (
+      coupon.maxDiscount !== null &&
+      coupon.maxDiscount !== undefined &&
+      discountCents > toCents(Number(coupon.maxDiscount))
+    ) {
+      discountCents = toCents(Number(coupon.maxDiscount));
     }
+
+    // Uygun ara toplamı asla aşma
+    discountCents = Math.max(0, Math.min(discountCents, eligibleSubtotalCents));
+    const discount = fromCents(discountCents);
 
     return {
       valid: true,
@@ -422,43 +523,117 @@ export class CampaignsService {
         discountType: coupon.discountType,
         discountValue: coupon.discountValue,
       },
+      eligibleSubtotal,
       discount,
-      finalTotal: validateDto.cartTotal - discount,
+      finalTotal: fromCents(Math.max(0, cartTotalCents - discountCents)),
     };
   }
 
   /**
-   * Kupon kullan
+   * Kuponu veya kodlu kampanyayı atomik olarak kullan (checkout transaction içinde çağrılır)
    */
   async useCoupon(
     code: string,
     client: Prisma.TransactionClient | PrismaService = this.prisma,
+    customerId?: string,
   ) {
-    let isCampaign = false;
-    let coupon: any = await client.coupon.findUnique({
-      where: { code: code.toUpperCase() },
-    });
+    const normalizedCode = code.trim().toUpperCase();
+    const now = new Date();
+    const txWithRaw = client as Prisma.TransactionClient;
 
-    if (!coupon) {
-      coupon = await client.campaign.findUnique({
-        where: { code: code.toUpperCase() },
-      });
-      if (coupon) isCampaign = true;
+    // Satır kilidi: eşzamanlı checkout işlemlerinde müşteri bazlı ve genel kullanım limit yarışını önle
+    if (typeof txWithRaw.$queryRaw === 'function') {
+      await txWithRaw.$queryRaw`SELECT id FROM coupons WHERE code = ${normalizedCode} FOR UPDATE`;
     }
 
-    if (!coupon) {
+    const coupon = await client.coupon.findUnique({
+      where: { code: normalizedCode },
+    });
+
+    if (coupon) {
+      if (!coupon.isActive) {
+        throw new BadRequestException('Bu kupon aktif değil');
+      }
+
+      if (now < coupon.startDate || now > coupon.endDate) {
+        throw new BadRequestException('Bu kupon geçerli değil');
+      }
+
+      if (customerId && coupon.usageLimitPerCustomer) {
+        const customerUsage = await client.order.count({
+          where: {
+            customerId,
+            couponCode: coupon.code,
+            status: { not: OrderStatus.CANCELLED },
+          },
+        });
+
+        if (customerUsage >= coupon.usageLimitPerCustomer) {
+          throw new BadRequestException('Bu kuponu daha fazla kullanamazsınız');
+        }
+      }
+
+      const usageLimitFieldRef = (
+        client.coupon as unknown as { fields?: { usageLimit?: unknown } }
+      ).fields?.usageLimit;
+
+      const limitClause: Prisma.CouponWhereInput[] =
+        usageLimitFieldRef !== undefined
+          ? [
+              { usageLimit: null },
+              {
+                usageCount: {
+                  lt: usageLimitFieldRef as Prisma.IntFieldRefInput<'Coupon'>,
+                },
+              },
+            ]
+          : coupon.usageLimit !== null && coupon.usageLimit !== undefined
+            ? [
+                { usageLimit: null },
+                { usageCount: { lt: coupon.usageLimit } },
+              ]
+            : [{ usageLimit: null }];
+
+      const updated = await client.coupon.updateMany({
+        where: {
+          code: normalizedCode,
+          isActive: true,
+          startDate: { lte: now },
+          endDate: { gte: now },
+          OR: limitClause,
+        },
+        data: { usageCount: { increment: 1 } },
+      });
+
+      if (updated.count !== 1) {
+        throw new BadRequestException('Kupon kullanım limiti doldu');
+      }
+
+      this.logger.log(`Kupon kullanıldı: ${normalizedCode}`);
+      return { message: 'Kupon kullanıldı' };
+    }
+
+    if (typeof txWithRaw.$queryRaw === 'function') {
+      await txWithRaw.$queryRaw`SELECT id FROM campaigns WHERE code = ${normalizedCode} FOR UPDATE`;
+    }
+
+    const campaign = await client.campaign.findUnique({
+      where: { code: normalizedCode },
+    });
+
+    if (!campaign) {
       throw new NotFoundException('İndirim kodu bulunamadı');
     }
 
-    if (!isCampaign) {
-      await client.coupon.update({
-        where: { id: coupon.id },
-        data: { usageCount: { increment: 1 } },
-      });
+    if (!campaign.isActive) {
+      throw new BadRequestException('Bu kampanya aktif değil');
     }
 
-    this.logger.log(`Kupon kullanıldı: ${code}`);
+    if (now < campaign.startDate || now > campaign.endDate) {
+      throw new BadRequestException('Bu kampanya geçerli değil');
+    }
 
+    this.logger.log(`Kodlu kampanya kullanıldı: ${normalizedCode}`);
     return { message: 'Kupon kullanıldı' };
   }
 }

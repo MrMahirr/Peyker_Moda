@@ -1,4 +1,8 @@
-import type { ReturnSource, ReturnStatus } from '../services/returns.service';
+import type {
+    ReturnPaymentMethod,
+    ReturnSource,
+    ReturnStatus,
+} from '../services/returns.service';
 
 export type ReturnBadgeTone = 'neutral' | 'info' | 'success' | 'warning' | 'error';
 
@@ -8,6 +12,25 @@ export const RETURN_STATUS_OPTIONS: Array<{ value: ReturnStatus | ''; label: str
     { value: 'APPROVED', label: 'Onaylandı' },
     { value: 'COMPLETED', label: 'Tamamlandı' },
     { value: 'REJECTED', label: 'Reddedildi' },
+];
+
+export const RETURN_APPROVAL_STATUS_OPTIONS: Array<{ value: ReturnStatus | ''; label: string }> = [
+    { value: '', label: 'Bekleyen ve Onaylılar' },
+    { value: 'PENDING', label: 'Onay Bekleyenler' },
+    { value: 'APPROVED', label: 'İade Ödemesi Bekleyenler' },
+];
+
+export const RETURN_PAYMENT_METHOD_OPTIONS: Array<{
+    value: ReturnPaymentMethod | '';
+    label: string;
+}> = [
+    { value: '', label: 'Tüm ödeme yöntemleri' },
+    { value: 'CASH', label: 'Nakit' },
+    { value: 'CREDIT_CARD', label: 'Kredi Kartı' },
+    { value: 'DEBIT_CARD', label: 'Banka Kartı' },
+    { value: 'BANK_TRANSFER', label: 'Havale / EFT' },
+    { value: 'STORE_CREDIT', label: 'Mağaza Kredisi' },
+    { value: 'OTHER', label: 'Diğer' },
 ];
 
 export const RETURN_SOURCE_OPTIONS: Array<{ value: ReturnSource | ''; label: string }> = [

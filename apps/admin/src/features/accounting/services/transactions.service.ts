@@ -5,6 +5,8 @@ export interface Transaction {
     type: 'INCOME' | 'EXPENSE';
     category?: string;
     amount: number;
+    taxRate?: number | null;
+    taxAmount?: number | null;
     description?: string;
     reference?: string;
     paymentMethod?: string;

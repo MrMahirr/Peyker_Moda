@@ -1,5 +1,12 @@
 import api from '../../../lib/axios';
-import type { CashRegister, BankAccount, Check, Installment, DuePayment } from '../types';
+import type {
+    CashRegister,
+    BankAccount,
+    Check,
+    Installment,
+    DuePayment,
+    VatReportResponse,
+} from '../types';
 
 export const cashService = {
     // ── Cash Registers ──
@@ -74,7 +81,7 @@ export const cashService = {
     },
 
     // ── VAT Report ──
-    async getVatReport(year: number): Promise<{ lines: { period: string; salesVat: number; purchaseVat: number; netVat: number }[] }> {
+    async getVatReport(year: number): Promise<VatReportResponse> {
         const response = await api.get(`/accounting/reports/vat?year=${year}`);
         return response.data.data;
     },

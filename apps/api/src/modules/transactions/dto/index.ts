@@ -4,6 +4,7 @@ import {
   IsNumber,
   IsInt,
   Min,
+  Max,
   IsEnum,
   IsDateString,
   IsUUID,
@@ -60,6 +61,18 @@ export class CreateTransactionDto {
   @IsString()
   @IsOptional()
   reference?: string;
+
+  @ApiPropertyOptional({
+    example: 20,
+    description:
+      'KDV oranı (0..100 tamsayı). Gelir için varsayılan sistem KDV oranı, gider için KDV hariç (null).',
+    nullable: true,
+  })
+  @IsOptional()
+  @IsInt({ message: 'KDV oranı tam sayı olmalıdır' })
+  @Min(0, { message: 'KDV oranı 0’dan küçük olamaz' })
+  @Max(100, { message: 'KDV oranı 100’den büyük olamaz' })
+  taxRate?: number | null;
 
   @ApiPropertyOptional({ example: 'Ek notlar' })
   @IsString()

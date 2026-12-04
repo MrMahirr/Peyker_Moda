@@ -1,6 +1,12 @@
-import { Injectable, NotFoundException, Logger } from '@nestjs/common';
+import {
+  Injectable,
+  NotFoundException,
+  Logger,
+  Optional,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../../prisma/prisma.service';
+import { TaxSettingsService } from '../settings/tax-settings.service';
 import {
   CreateTransactionDto,
   UpdateTransactionDto,
@@ -8,12 +14,26 @@ import {
   ReportQueryDto,
 } from './dto';
 import {
+  DEFAULT_TAX_RATE,
+  REVENUE_CHARGE_PAYMENT_WHERE,
+  REVENUE_PAYMENT_WHERE,
+  REVENUE_REFUND_PAYMENT_WHERE,
+  extractIncludedVat,
+  fromCents,
+  getConfiguredTaxRate,
   getPaginationParams,
+  isRevenuePaymentMethod,
   createPaginatedResult,
   toBusinessDayRange,
+  toCents,
   DEFAULT_BUSINESS_TIMEZONE,
 } from '../../common/utils';
-import { TransactionType, OrderStatus, PaymentStatus } from '@prisma/client';
+import {
+  TransactionType,
+  OrderStatus,
+  PaymentKind,
+  PaymentStatus,
+} from '@prisma/client';
 
 @Injectable()
 export class TransactionsService {
@@ -22,7 +42,29 @@ export class TransactionsService {
   constructor(
     private prisma: PrismaService,
     private configService: ConfigService,
+    @Optional()
+    private readonly taxSettingsService?: TaxSettingsService,
   ) {}
+
+  private async getCurrentTaxRate(): Promise<number> {
+    if (this.taxSettingsService) {
+      return this.taxSettingsService.getTaxRate();
+    }
+    if (typeof this.prisma.setting?.findUnique === 'function') {
+      return getConfiguredTaxRate(this.prisma, DEFAULT_TAX_RATE);
+    }
+    return DEFAULT_TAX_RATE;
+  }
+
+  private computeTransactionTaxAmount(
+    amount: number,
+    taxRate: number | null | undefined,
+  ): number | null {
+    if (taxRate === null || taxRate === undefined) {
+      return null;
+    }
+    return fromCents(extractIncludedVat(toCents(Number(amount)), taxRate));
+  }
 
   private get businessTimezone(): string {
     return this.configService.get<string>(
@@ -103,9 +145,29 @@ export class TransactionsService {
    * Yeni işlem oluştur
    */
   async create(createTransactionDto: CreateTransactionDto, userId: string) {
+    // INCOME için taxRate gönderilmezse güncel KDV oranı; EXPENSE için varsayılan null (KDV'siz)
+    const effectiveTaxRate: number | null =
+      createTransactionDto.taxRate !== undefined
+        ? createTransactionDto.taxRate
+        : createTransactionDto.type === TransactionType.INCOME
+          ? await this.getCurrentTaxRate()
+          : null;
+    const taxAmount = this.computeTransactionTaxAmount(
+      createTransactionDto.amount,
+      effectiveTaxRate,
+    );
+
     const transaction = await this.prisma.transaction.create({
       data: {
-        ...createTransactionDto,
+        type: createTransactionDto.type,
+        amount: createTransactionDto.amount,
+        description: createTransactionDto.description,
+        category: createTransactionDto.category,
+        paymentMethod: createTransactionDto.paymentMethod,
+        orderId: createTransactionDto.orderId,
+        reference: createTransactionDto.reference,
+        taxRate: effectiveTaxRate,
+        taxAmount,
         transactionDate: createTransactionDto.transactionDate
           ? new Date(createTransactionDto.transactionDate)
           : new Date(),
@@ -119,22 +181,61 @@ export class TransactionsService {
   /**
    * İşlem güncelle
    */
-  async update(id: string, updateTransactionDto: any) {
-    // Using any temporarily if DTO import issue, but should be UpdateTransactionDto
+  async update(id: string, updateTransactionDto: UpdateTransactionDto) {
     const transaction = await this.prisma.transaction.findUnique({
       where: { id },
     });
     if (!transaction) throw new NotFoundException('İşlem bulunamadı');
 
-    if (updateTransactionDto.transactionDate) {
-      updateTransactionDto.transactionDate = new Date(
-        updateTransactionDto.transactionDate,
-      );
-    }
+    const nextAmount =
+      updateTransactionDto.amount !== undefined
+        ? updateTransactionDto.amount
+        : Number(transaction.amount);
+    const nextTaxRate =
+      updateTransactionDto.taxRate !== undefined
+        ? updateTransactionDto.taxRate
+        : transaction.taxRate;
+    const shouldRecomputeTax =
+      updateTransactionDto.amount !== undefined ||
+      updateTransactionDto.taxRate !== undefined;
 
     return this.prisma.transaction.update({
       where: { id },
-      data: updateTransactionDto,
+      data: {
+        ...(updateTransactionDto.type !== undefined
+          ? { type: updateTransactionDto.type }
+          : {}),
+        ...(updateTransactionDto.amount !== undefined
+          ? { amount: updateTransactionDto.amount }
+          : {}),
+        ...(updateTransactionDto.description !== undefined
+          ? { description: updateTransactionDto.description }
+          : {}),
+        ...(updateTransactionDto.category !== undefined
+          ? { category: updateTransactionDto.category }
+          : {}),
+        ...(updateTransactionDto.paymentMethod !== undefined
+          ? { paymentMethod: updateTransactionDto.paymentMethod }
+          : {}),
+        ...(updateTransactionDto.orderId !== undefined
+          ? { orderId: updateTransactionDto.orderId }
+          : {}),
+        ...(updateTransactionDto.reference !== undefined
+          ? { reference: updateTransactionDto.reference }
+          : {}),
+        ...(updateTransactionDto.transactionDate !== undefined
+          ? { transactionDate: new Date(updateTransactionDto.transactionDate) }
+          : {}),
+        ...(shouldRecomputeTax
+          ? {
+              taxRate: nextTaxRate,
+              taxAmount: this.computeTransactionTaxAmount(
+                nextAmount,
+                nextTaxRate,
+              ),
+            }
+          : {}),
+      },
     });
   }
 
@@ -160,32 +261,50 @@ export class TransactionsService {
       this.businessTimezone,
     );
 
-    // Gelir/Gider toplamları
-    const [income, expense, salesFromOrders] = await Promise.all([
-      this.prisma.transaction.aggregate({
-        where: { type: TransactionType.INCOME, transactionDate: dateFilter },
-        _sum: { amount: true },
-        _count: true,
-      }),
-      this.prisma.transaction.aggregate({
-        where: { type: TransactionType.EXPENSE, transactionDate: dateFilter },
-        _sum: { amount: true },
-        _count: true,
-      }),
-      this.prisma.order.aggregate({
-        where: {
-          createdAt: dateFilter,
-          status: { not: OrderStatus.CANCELLED },
-          paymentStatus: PaymentStatus.COMPLETED,
-        },
-        _sum: { totalAmount: true },
-        _count: true,
-      }),
-    ]);
+    // Gelir/Gider toplamları (satışlar = CHARGE COMPLETED - REFUND COMPLETED)
+    const [income, expense, chargePayments, refundPayments] = await Promise.all(
+      [
+        this.prisma.transaction.aggregate({
+          where: {
+            type: TransactionType.INCOME,
+            orderId: null,
+            transactionDate: dateFilter,
+          },
+          _sum: { amount: true },
+          _count: true,
+        }),
+        this.prisma.transaction.aggregate({
+          where: { type: TransactionType.EXPENSE, transactionDate: dateFilter },
+          _sum: { amount: true },
+          _count: true,
+        }),
+        this.prisma.payment.aggregate({
+          where: {
+            createdAt: dateFilter,
+            ...REVENUE_CHARGE_PAYMENT_WHERE,
+          },
+          _sum: { amount: true },
+          _count: true,
+        }),
+        this.prisma.payment.aggregate({
+          where: {
+            createdAt: dateFilter,
+            ...REVENUE_REFUND_PAYMENT_WHERE,
+          },
+          _sum: { amount: true },
+        }),
+      ],
+    );
 
-    const totalIncome =
-      Number(income._sum.amount || 0) +
-      Number(salesFromOrders._sum.totalAmount || 0);
+    const netSales = Number(
+      (
+        Number(chargePayments._sum.amount || 0) -
+        Number(refundPayments._sum.amount || 0)
+      ).toFixed(2),
+    );
+    const totalIncome = Number(
+      (Number(income._sum.amount || 0) + netSales).toFixed(2),
+    );
     const totalExpense = Number(expense._sum.amount || 0);
 
     return {
@@ -195,15 +314,15 @@ export class TransactionsService {
       },
       income: {
         transactions: Number(income._sum.amount || 0),
-        sales: Number(salesFromOrders._sum.totalAmount || 0),
+        sales: netSales,
         total: totalIncome,
-        count: income._count + salesFromOrders._count,
+        count: income._count + chargePayments._count,
       },
       expense: {
         total: totalExpense,
         count: expense._count,
       },
-      netProfit: totalIncome - totalExpense,
+      netProfit: Number((totalIncome - totalExpense).toFixed(2)),
     };
   }
 
@@ -213,66 +332,104 @@ export class TransactionsService {
    */
   async getCashBankBalances() {
     // Nakit (CASH) giriş/çıkış hesaplamaları
-    const [cashTransactionsIncome, cashTransactionsExpense, cashPayments] =
-      await Promise.all([
-        this.prisma.transaction.aggregate({
-          where: { type: TransactionType.INCOME, paymentMethod: 'CASH' },
-          _sum: { amount: true },
-        }),
-        this.prisma.transaction.aggregate({
-          where: { type: TransactionType.EXPENSE, paymentMethod: 'CASH' },
-          _sum: { amount: true },
-        }),
-        this.prisma.payment.aggregate({
-          where: { status: PaymentStatus.COMPLETED, method: 'CASH' },
-          _sum: { amount: true },
-        }),
-      ]);
+    const [
+      cashTransactionsIncome,
+      cashTransactionsExpense,
+      cashChargePayments,
+      cashRefundPayments,
+    ] = await Promise.all([
+      this.prisma.transaction.aggregate({
+        where: {
+          type: TransactionType.INCOME,
+          orderId: null,
+          paymentMethod: 'CASH',
+        },
+        _sum: { amount: true },
+      }),
+      this.prisma.transaction.aggregate({
+        where: { type: TransactionType.EXPENSE, paymentMethod: 'CASH' },
+        _sum: { amount: true },
+      }),
+      this.prisma.payment.aggregate({
+        where: {
+          status: PaymentStatus.COMPLETED,
+          kind: PaymentKind.CHARGE,
+          method: 'CASH',
+        },
+        _sum: { amount: true },
+      }),
+      this.prisma.payment.aggregate({
+        where: {
+          status: PaymentStatus.COMPLETED,
+          kind: PaymentKind.REFUND,
+          method: 'CASH',
+        },
+        _sum: { amount: true },
+      }),
+    ]);
 
     // Banka (Kredi Kartı, Havale vb.) giriş/çıkış hesaplamaları
     const bankMethods = ['CREDIT_CARD', 'DEBIT_CARD', 'BANK_TRANSFER'];
 
-    const [bankTransactionsIncome, bankTransactionsExpense, bankPayments] =
-      await Promise.all([
-        this.prisma.transaction.aggregate({
-          where: {
-            type: TransactionType.INCOME,
-            paymentMethod: { in: bankMethods as any },
-          },
-          _sum: { amount: true },
-        }),
-        this.prisma.transaction.aggregate({
-          where: {
-            type: TransactionType.EXPENSE,
-            paymentMethod: { in: bankMethods as any },
-          },
-          _sum: { amount: true },
-        }),
-        this.prisma.payment.aggregate({
-          where: {
-            status: PaymentStatus.COMPLETED,
-            method: { in: bankMethods as any },
-          },
-          _sum: { amount: true },
-        }),
-      ]);
+    const [
+      bankTransactionsIncome,
+      bankTransactionsExpense,
+      bankChargePayments,
+      bankRefundPayments,
+    ] = await Promise.all([
+      this.prisma.transaction.aggregate({
+        where: {
+          type: TransactionType.INCOME,
+          orderId: null,
+          paymentMethod: { in: bankMethods as any },
+        },
+        _sum: { amount: true },
+      }),
+      this.prisma.transaction.aggregate({
+        where: {
+          type: TransactionType.EXPENSE,
+          paymentMethod: { in: bankMethods as any },
+        },
+        _sum: { amount: true },
+      }),
+      this.prisma.payment.aggregate({
+        where: {
+          status: PaymentStatus.COMPLETED,
+          kind: PaymentKind.CHARGE,
+          method: { in: bankMethods as any },
+        },
+        _sum: { amount: true },
+      }),
+      this.prisma.payment.aggregate({
+        where: {
+          status: PaymentStatus.COMPLETED,
+          kind: PaymentKind.REFUND,
+          method: { in: bankMethods as any },
+        },
+        _sum: { amount: true },
+      }),
+    ]);
 
     const totalCashIncome =
       Number(cashTransactionsIncome._sum.amount || 0) +
-      Number(cashPayments._sum.amount || 0);
-    const totalCashExpense = Number(cashTransactionsExpense._sum.amount || 0);
-    const cashBalance = totalCashIncome - totalCashExpense;
+      Number(cashChargePayments._sum.amount || 0);
+    const totalCashExpense =
+      Number(cashTransactionsExpense._sum.amount || 0) +
+      Number(cashRefundPayments._sum.amount || 0);
+    const cashBalance = Number((totalCashIncome - totalCashExpense).toFixed(2));
 
     const totalBankIncome =
       Number(bankTransactionsIncome._sum.amount || 0) +
-      Number(bankPayments._sum.amount || 0);
-    const totalBankExpense = Number(bankTransactionsExpense._sum.amount || 0);
-    const bankBalance = totalBankIncome - totalBankExpense;
+      Number(bankChargePayments._sum.amount || 0);
+    const totalBankExpense =
+      Number(bankTransactionsExpense._sum.amount || 0) +
+      Number(bankRefundPayments._sum.amount || 0);
+    const bankBalance = Number((totalBankIncome - totalBankExpense).toFixed(2));
 
     return {
       cashBalance,
       bankBalance,
-      totalBalance: cashBalance + bankBalance,
+      totalBalance: Number((cashBalance + bankBalance).toFixed(2)),
     };
   }
 
@@ -438,7 +595,7 @@ export class TransactionsService {
   async getZReport(date: string) {
     const dateFilter = toBusinessDayRange(date, date, this.businessTimezone);
 
-    const [orders, payments, transactions] = await Promise.all([
+    const [orders, paymentGroups, transactions] = await Promise.all([
       // Siparişler
       this.prisma.order.findMany({
         where: {
@@ -452,12 +609,12 @@ export class TransactionsService {
           paymentStatus: true,
         },
       }),
-      // Ödemeler (yöntem bazında)
+      // Ödemeler (yöntem ve CHARGE/REFUND türü bazında, STORE_CREDIT hariç)
       this.prisma.payment.groupBy({
-        by: ['method'],
+        by: ['method', 'kind'],
         where: {
           createdAt: dateFilter,
-          status: PaymentStatus.COMPLETED,
+          ...REVENUE_PAYMENT_WHERE,
         },
         _sum: { amount: true },
         _count: true,
@@ -471,6 +628,7 @@ export class TransactionsService {
           type: true,
           amount: true,
           description: true,
+          orderId: true,
         },
       }),
     ]);
@@ -482,12 +640,38 @@ export class TransactionsService {
       (o) => o.status === OrderStatus.CANCELLED,
     );
 
-    const totalSales = completedOrders.reduce(
-      (sum, o) => sum + Number(o.totalAmount),
-      0,
-    );
+    let grossSales = 0;
+    let totalReturns = 0;
+    const byMethod = new Map<
+      string,
+      { method: string; count: number; amount: number }
+    >();
+
+    for (const p of paymentGroups) {
+      if (!isRevenuePaymentMethod(p.method)) {
+        continue;
+      }
+      const amount = Number(p._sum.amount ?? 0);
+      const entry = byMethod.get(p.method) ?? {
+        method: p.method,
+        count: 0,
+        amount: 0,
+      };
+      if (p.kind === PaymentKind.REFUND) {
+        totalReturns += amount;
+        entry.amount = Number((entry.amount - amount).toFixed(2));
+      } else {
+        grossSales += amount;
+        entry.count += p._count;
+        entry.amount = Number((entry.amount + amount).toFixed(2));
+      }
+      byMethod.set(p.method, entry);
+    }
+
+    const netPaymentSales = Number((grossSales - totalReturns).toFixed(2));
+
     const manualIncome = transactions
-      .filter((t) => t.type === TransactionType.INCOME)
+      .filter((t) => t.type === TransactionType.INCOME && !t.orderId)
       .reduce((sum, t) => sum + Number(t.amount), 0);
     const manualExpense = transactions
       .filter((t) => t.type === TransactionType.EXPENSE)
@@ -501,19 +685,18 @@ export class TransactionsService {
         cancelled: cancelledOrders.length,
       },
       sales: {
-        gross: totalSales,
-        net: totalSales - manualExpense + manualIncome,
+        gross: Number(grossSales.toFixed(2)),
+        returns: Number(totalReturns.toFixed(2)),
+        net: netPaymentSales,
       },
-      paymentMethods: payments.map((p) => ({
-        method: p.method,
-        count: p._count,
-        amount: p._sum.amount || 0,
-      })),
+      paymentMethods: Array.from(byMethod.values()),
       manualTransactions: {
-        income: manualIncome,
-        expense: manualExpense,
+        income: Number(manualIncome.toFixed(2)),
+        expense: Number(manualExpense.toFixed(2)),
       },
-      grandTotal: totalSales + manualIncome - manualExpense,
+      grandTotal: Number(
+        (netPaymentSales + manualIncome - manualExpense).toFixed(2),
+      ),
     };
   }
 

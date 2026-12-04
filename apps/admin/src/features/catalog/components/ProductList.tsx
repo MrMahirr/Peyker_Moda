@@ -136,12 +136,13 @@ export const ProductList = () => {
       header: 'Fiyat',
       cell: ({ row }) => {
         const { basePrice, salePrice } = row.original;
+        const hasSalePrice = Number(salePrice) > 0;
         return (
           <div className="flex flex-col tabular-nums">
             <span className="text-[13px] font-semibold text-zinc-900">
-              {formatCurrency(salePrice || basePrice)}
+              {formatCurrency(hasSalePrice ? salePrice! : basePrice)}
             </span>
-            {salePrice && (
+            {hasSalePrice && (
               <span className="text-[11px] text-zinc-400 line-through font-medium">
                 {formatCurrency(basePrice)}
               </span>

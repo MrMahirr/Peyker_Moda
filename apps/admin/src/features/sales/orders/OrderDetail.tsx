@@ -9,8 +9,9 @@ import { shippingService } from '../../shipping/services/shipping.service';
 import type { Carrier } from '../../shipping/types';
 import { toast } from 'sonner';
 import {
-    ONLINE_STATUS_OPTIONS,
-    POS_STATUS_OPTIONS,
+    getAllowedNextStatuses,
+    getOrderStatusSelectOptions,
+    isOnlinePaymentSatisfiedForFulfillment,
     formatOrderDate,
 } from './orderConstants';
 import { OrderStatusBadge } from './OrderStatusBadge';
@@ -59,15 +60,23 @@ export const OrderDetail = () => {
     };
 
     const handleStatusChange = async (newStatus: string) => {
-        if (!id || !order) return;
+        if (!id || !order || newStatus === order.status) return;
         setUpdating(true);
         try {
             const updated = await ordersService.updateStatus(id, newStatus);
-            setOrder(updated);
+            setOrder((prev) => (prev ? { ...prev, ...updated } : updated));
             toast.success('Sipariş durumu güncellendi');
-        } catch (err) {
+        } catch (err: unknown) {
+            const message =
+                typeof err === 'object' &&
+                err !== null &&
+                'response' in err &&
+                typeof (err as { response?: { data?: { message?: string } } }).response?.data
+                    ?.message === 'string'
+                    ? (err as { response: { data: { message: string } } }).response.data.message
+                    : 'Durum güncellenirken bir hata oluştu';
             console.error('Status update error:', err);
-            toast.error('Durum güncellenirken bir hata oluştu');
+            toast.error(message);
         } finally {
             setUpdating(false);
         }
@@ -81,7 +90,7 @@ export const OrderDetail = () => {
         setUpdating(true);
         try {
             const updated = await ordersService.shipOrder(order.id, payload);
-            setOrder(updated);
+            setOrder((prev) => (prev ? { ...prev, ...updated } : updated));
             toast.success('Sipariş kargoya verildi ve müşteriye bildirildi.');
             return true;
         } catch (err: unknown) {
@@ -160,13 +169,13 @@ export const OrderDetail = () => {
         );
     }
 
-    const statusOptions = order.source === 'POS' ? POS_STATUS_OPTIONS : ONLINE_STATUS_OPTIONS;
-    const isStatusDisabled =
-        updating ||
-        order.status === 'CANCELLED' ||
-        (order.source !== 'POS' && order.status === 'SHIPPED');
+    const allowedNextStatuses = getAllowedNextStatuses(order);
+    const statusOptions = getOrderStatusSelectOptions(order);
+    const isStatusDisabled = updating || allowedNextStatuses.length === 0;
     const canShip =
-        (order.status === 'PROCESSING' || order.status === 'CONFIRMED') && order.source !== 'POS';
+        (order.status === 'PROCESSING' || order.status === 'CONFIRMED') &&
+        order.source !== 'POS' &&
+        isOnlinePaymentSatisfiedForFulfillment(order);
 
     return (
         <div className="space-y-6 min-w-0">

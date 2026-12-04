@@ -1,17 +1,49 @@
-import { Injectable } from '@nestjs/common';
-import { PaymentStatus, TransactionType } from '@prisma/client';
+import { Injectable, Optional } from '@nestjs/common';
+import {
+  OrderStatus,
+  PaymentKind,
+  PaymentStatus,
+  Prisma,
+  ReturnStatus,
+  TransactionType,
+} from '@prisma/client';
+import {
+  REVENUE_CHARGE_PAYMENT_WHERE,
+  REVENUE_PAYMENT_WHERE,
+  REVENUE_REFUND_PAYMENT_WHERE,
+  extractIncludedVat,
+  fromCents,
+  isRevenuePayment,
+  toCents,
+} from '../../common/utils';
 import { PrismaService } from '../../prisma/prisma.service';
 import { TaxSettingsService } from '../settings/tax-settings.service';
 import { AccountingPeriodSummary } from './accounting.types';
-
 import { AccountingStorageService } from './accounting-storage.service';
+
+export interface VatRateBreakdownItem {
+  taxRate: number;
+  base: number;
+  vat: number;
+  salesBase: number;
+  salesVat: number;
+  purchaseBase: number;
+  purchaseVat: number;
+}
+
+const SOLD_ORDER_PAYMENT_STATUSES: PaymentStatus[] = [
+  PaymentStatus.COMPLETED,
+  PaymentStatus.PARTIAL,
+  PaymentStatus.REFUNDED,
+];
 
 @Injectable()
 export class AccountingReportService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly storage: AccountingStorageService,
-    private readonly taxSettingsService: TaxSettingsService,
+    @Optional()
+    private readonly taxSettingsService?: TaxSettingsService,
   ) {}
 
   async getZReport(period: string = 'daily') {
@@ -41,20 +73,63 @@ export class AccountingReportService {
       startDate.setHours(0, 0, 0, 0);
     }
 
-    const dateRange = { gte: startDate, lte: endDate };
-    const taxRate = await this.getTaxRate();
+    // Kasa başlangıç bakiyesi & kapatılmış günlük Z-raporu kontrolü
+    const snapshots = await this.storage.getZReportSnapshots();
+    let startBalance = 0;
 
-    const [transactions, paymentsList] = await Promise.all([
-      this.prisma.transaction.findMany({
-        where: { transactionDate: dateRange },
-      }),
-      this.prisma.payment.findMany({
-        where: {
-          status: 'COMPLETED',
-          createdAt: dateRange,
-        },
-      }),
-    ]);
+    if (period === 'daily') {
+      const todayDateStr = startDate.toISOString().split('T')[0];
+      const existingSnapshot = snapshots.find((s) => s.date === todayDateStr);
+      if (existingSnapshot) {
+        return existingSnapshot;
+      }
+
+      if (snapshots.length > 0) {
+        const lastSnapshot = snapshots[snapshots.length - 1];
+        startBalance = lastSnapshot.cashFlow.safeBalance;
+      }
+    }
+
+    const dateRange = { gte: startDate, lte: endDate };
+
+    const [transactions, paymentsList, soldOrders, refundedReturnItems] =
+      await Promise.all([
+        this.prisma.transaction.findMany({
+          where: { transactionDate: dateRange },
+        }),
+        this.prisma.payment.findMany({
+          where: {
+            ...REVENUE_PAYMENT_WHERE,
+            createdAt: dateRange,
+          },
+        }),
+        this.prisma.order.findMany({
+          where: {
+            createdAt: dateRange,
+            status: { not: OrderStatus.CANCELLED },
+            paymentStatus: { in: SOLD_ORDER_PAYMENT_STATUSES },
+          },
+          select: {
+            totalAmount: true,
+            shippingCost: true,
+            taxRate: true,
+            taxAmount: true,
+          },
+        }),
+        this.prisma.returnItem.findMany({
+          where: {
+            return: {
+              status: ReturnStatus.COMPLETED,
+              completedAt: dateRange,
+            },
+          },
+          select: {
+            taxRate: true,
+            refundAmount: true,
+            refundTaxAmount: true,
+          },
+        }),
+      ]);
 
     let totalSales = 0;
     let totalReturns = 0;
@@ -63,65 +138,64 @@ export class AccountingReportService {
     let other = 0;
     let cashIn = 0;
     let cashOut = 0;
+    let manualIncomeVatCents = 0;
 
-    // 1. İşlemler (Manuel Gelir/Giderler)
+    // 1. Manuel İşlemler (Gelir / Gider) — kategori/açıklama eşleştirmesi yapılmaz
     for (const t of transactions) {
       const amount = Number(t.amount);
-      if (t.type === 'INCOME') {
-        // Eğer siparişe bağlı değilse manuel gelirdir, satışa ekleyelim mi?
-        // Genelde manuel gelirler de kasaya girer. Z-Raporunda gösterelim.
+      if (t.type === TransactionType.INCOME) {
+        if (!t.orderId) {
+          totalSales += amount;
+          cashIn += amount;
+
+          if (t.paymentMethod === 'CASH') cash += amount;
+          else if (t.paymentMethod === 'CREDIT_CARD') creditCard += amount;
+          else other += amount;
+
+          if (t.taxAmount !== null && t.taxAmount !== undefined) {
+            manualIncomeVatCents += toCents(Number(t.taxAmount));
+          }
+        }
+      } else if (t.type === TransactionType.EXPENSE) {
+        cashOut += amount;
+      }
+    }
+
+    // 2. Ödemeler (CHARGE tahsilatlar + REFUND iadeler; STORE_CREDIT gelir/kasa dışı tutulur)
+    const revenuePayments = paymentsList.filter((p) => isRevenuePayment(p));
+    for (const p of revenuePayments) {
+      const amount = Number(p.amount);
+      if (p.kind === PaymentKind.REFUND) {
+        totalReturns += amount;
+        cashOut += amount;
+
+        if (p.method === 'CASH') cash -= amount;
+        else if (p.method === 'CREDIT_CARD') creditCard -= amount;
+        else other -= amount;
+      } else {
         totalSales += amount;
         cashIn += amount;
 
-        if (t.paymentMethod === 'CASH') cash += amount;
-        else if (t.paymentMethod === 'CREDIT_CARD') creditCard += amount;
+        if (p.method === 'CASH') cash += amount;
+        else if (p.method === 'CREDIT_CARD') creditCard += amount;
         else other += amount;
-      } else if (t.type === 'EXPENSE') {
-        cashOut += amount;
-        if (
-          t.category === 'Return' ||
-          t.description?.toLowerCase().includes('iade')
-        ) {
-          totalReturns += amount;
-        }
       }
     }
 
-    // 2. Ödemeler (Gerçek Sipariş / POS Satışları)
-    for (const p of paymentsList) {
-      const amount = Number(p.amount);
-      totalSales += amount;
-      cashIn += amount;
+    const soldOrdersVatCents = soldOrders.reduce(
+      (sum, order) => sum + this.resolveOrderTaxCents(order).taxCents,
+      0,
+    );
+    const returnItemsVatCents = refundedReturnItems.reduce(
+      (sum, item) => sum + this.resolveReturnItemTaxCents(item).taxCents,
+      0,
+    );
 
-      if (p.method === 'CASH') cash += amount;
-      else if (p.method === 'CREDIT_CARD') creditCard += amount;
-      else other += amount;
-    }
-
-    const netSales = totalSales - totalReturns;
-    const totalTax = this.extractVat(totalSales, taxRate);
-
-    // Kasa başlangıç bakiyesi (Önceki günden devreden kasa)
-    const snapshots = await this.storage.getZReportSnapshots();
-    let startBalance = 0;
-
-    if (period === 'daily') {
-      const todayDateStr = startDate.toISOString().split('T')[0];
-      // Bugün için kapanış alınmışsa, onu döndür!
-      const existingSnapshot = snapshots.find((s) => s.date === todayDateStr);
-      if (existingSnapshot) {
-        return existingSnapshot;
-      }
-
-      // Bugün kapanış alınmamışsa, en son kapanmış günün devreden kasasını al
-      if (snapshots.length > 0) {
-        // Zaten sırayla ekleniyor, en sonuncu son eleman.
-        const lastSnapshot = snapshots[snapshots.length - 1];
-        startBalance = lastSnapshot.cashFlow.safeBalance;
-      }
-    }
-
-    const safeBalance = startBalance + cashIn - cashOut;
+    const netSales = this.roundCurrency(totalSales - totalReturns);
+    const totalTax = fromCents(
+      soldOrdersVatCents - returnItemsVatCents + manualIncomeVatCents,
+    );
+    const safeBalance = this.roundCurrency(startBalance + cashIn - cashOut);
 
     let titlePrefix = 'Z';
     if (period === 'weekly') titlePrefix = 'W';
@@ -131,42 +205,39 @@ export class AccountingReportService {
       date: `${startDate.toLocaleDateString('tr-TR')} - ${endDate.toLocaleDateString('tr-TR')}`,
       reportNo: `${titlePrefix}-${new Date().toISOString().split('T')[0].replace(/-/g, '')}`,
       summary: {
-        totalSales,
-        totalReturns,
+        totalSales: this.roundCurrency(totalSales),
+        totalReturns: this.roundCurrency(totalReturns),
         netSales,
-        totalTax: this.roundCurrency(totalTax),
-        transactionCount: transactions.length + paymentsList.length,
+        totalTax,
+        transactionCount: transactions.length + revenuePayments.length,
       },
       payments: {
-        cash,
-        creditCard,
-        other,
+        cash: this.roundCurrency(cash),
+        creditCard: this.roundCurrency(creditCard),
+        other: this.roundCurrency(other),
       },
       cashFlow: {
-        startBalance,
-        cashIn,
-        cashOut,
+        startBalance: this.roundCurrency(startBalance),
+        cashIn: this.roundCurrency(cashIn),
+        cashOut: this.roundCurrency(cashOut),
         safeBalance,
       },
     };
   }
 
   async closeZReport() {
-    // 1. Oku (Günlük rapor)
     const currentReport = await this.getZReport('daily');
     const todayStr = new Date().toISOString().split('T')[0];
 
-    // 2. Snapshotlara ekle
     const snapshots = await this.storage.getZReportSnapshots();
 
-    // Zaten varsa bir daha kapatma
     if (snapshots.some((s) => s.date === todayStr)) {
       return currentReport;
     }
 
     const snapshot = {
       ...currentReport,
-      date: todayStr, // Sadece YYYY-MM-DD olarak kaydet
+      date: todayStr,
       closedAt: new Date().toISOString(),
     };
 
@@ -178,61 +249,177 @@ export class AccountingReportService {
 
   async getVatReport(year: number) {
     const dateRange = this.getYearDateRange(year);
-    const taxRate = await this.getTaxRate();
 
-    const [payments, expenses] = await Promise.all([
-      this.prisma.payment.findMany({
-        where: {
-          status: PaymentStatus.COMPLETED,
-          createdAt: dateRange,
-        },
-        select: {
-          amount: true,
-          createdAt: true,
-        },
-      }),
-      this.prisma.transaction.findMany({
-        where: {
-          type: TransactionType.EXPENSE,
-          transactionDate: dateRange,
-        },
-        select: {
-          amount: true,
-          transactionDate: true,
-        },
-      }),
-    ]);
+    const [soldOrders, refundedReturnItems, manualIncomes, expenses] =
+      await Promise.all([
+        this.prisma.order.findMany({
+          where: {
+            createdAt: dateRange,
+            status: { not: OrderStatus.CANCELLED },
+            paymentStatus: { in: SOLD_ORDER_PAYMENT_STATUSES },
+          },
+          select: {
+            createdAt: true,
+            totalAmount: true,
+            shippingCost: true,
+            taxRate: true,
+            taxAmount: true,
+          },
+        }),
+        this.prisma.returnItem.findMany({
+          where: {
+            return: {
+              status: ReturnStatus.COMPLETED,
+              completedAt: dateRange,
+            },
+          },
+          select: {
+            taxRate: true,
+            refundAmount: true,
+            refundTaxAmount: true,
+            return: {
+              select: {
+                completedAt: true,
+              },
+            },
+          },
+        }),
+        this.prisma.transaction.findMany({
+          where: {
+            type: TransactionType.INCOME,
+            orderId: null,
+            transactionDate: dateRange,
+          },
+          select: {
+            amount: true,
+            taxRate: true,
+            taxAmount: true,
+            transactionDate: true,
+          },
+        }),
+        this.prisma.transaction.findMany({
+          where: {
+            type: TransactionType.EXPENSE,
+            transactionDate: dateRange,
+          },
+          select: {
+            amount: true,
+            taxRate: true,
+            taxAmount: true,
+            transactionDate: true,
+          },
+        }),
+      ]);
 
     const lines = Array.from({ length: 12 }, (_, index) => ({
       period: `${year}-${String(index + 1).padStart(2, '0')}`,
-      salesVat: 0,
-      purchaseVat: 0,
-      netVat: 0,
+      salesVatCents: 0,
+      purchaseVatCents: 0,
     }));
 
-    for (const payment of payments) {
-      const monthIndex = payment.createdAt.getUTCMonth();
-      lines[monthIndex].salesVat += this.extractVat(
-        Number(payment.amount),
-        taxRate,
-      );
+    const breakdownMap = new Map<
+      number,
+      {
+        salesBaseCents: number;
+        salesVatCents: number;
+        purchaseBaseCents: number;
+        purchaseVatCents: number;
+      }
+    >();
+
+    const getBucket = (rate: number) => {
+      const normalizedRate = Math.max(0, Math.round(rate));
+      let bucket = breakdownMap.get(normalizedRate);
+      if (!bucket) {
+        bucket = {
+          salesBaseCents: 0,
+          salesVatCents: 0,
+          purchaseBaseCents: 0,
+          purchaseVatCents: 0,
+        };
+        breakdownMap.set(normalizedRate, bucket);
+      }
+      return bucket;
+    };
+
+    for (const order of soldOrders) {
+      const monthIndex = order.createdAt.getUTCMonth();
+      const { taxRate, goodsGrossCents, taxCents } =
+        this.resolveOrderTaxCents(order);
+      lines[monthIndex].salesVatCents += taxCents;
+
+      const bucket = getBucket(taxRate);
+      bucket.salesVatCents += taxCents;
+      bucket.salesBaseCents += goodsGrossCents - taxCents;
+    }
+
+    for (const item of refundedReturnItems) {
+      if (!item.return.completedAt) {
+        continue;
+      }
+      const monthIndex = item.return.completedAt.getUTCMonth();
+      const { taxRate, grossCents, taxCents } =
+        this.resolveReturnItemTaxCents(item);
+      lines[monthIndex].salesVatCents -= taxCents;
+
+      const bucket = getBucket(taxRate);
+      bucket.salesVatCents -= taxCents;
+      bucket.salesBaseCents -= grossCents - taxCents;
+    }
+
+    for (const income of manualIncomes) {
+      if (income.taxAmount === null || income.taxAmount === undefined) {
+        continue;
+      }
+      const monthIndex = income.transactionDate.getUTCMonth();
+      const taxCents = toCents(Number(income.taxAmount));
+      const grossCents = toCents(Number(income.amount));
+      const rate = income.taxRate ?? 0;
+
+      lines[monthIndex].salesVatCents += taxCents;
+
+      const bucket = getBucket(rate);
+      bucket.salesVatCents += taxCents;
+      bucket.salesBaseCents += grossCents - taxCents;
     }
 
     for (const expense of expenses) {
+      // KDV kaydı olmayan (taxAmount = null) giderler 0 KDV kabul edilir
+      if (expense.taxAmount === null || expense.taxAmount === undefined) {
+        continue;
+      }
       const monthIndex = expense.transactionDate.getUTCMonth();
-      lines[monthIndex].purchaseVat += this.extractVat(
-        Number(expense.amount),
-        taxRate,
-      );
+      const taxCents = toCents(Number(expense.taxAmount));
+      const grossCents = toCents(Number(expense.amount));
+      const rate = expense.taxRate ?? 0;
+
+      lines[monthIndex].purchaseVatCents += taxCents;
+
+      const bucket = getBucket(rate);
+      bucket.purchaseVatCents += taxCents;
+      bucket.purchaseBaseCents += grossCents - taxCents;
     }
+
+    const breakdown: VatRateBreakdownItem[] = Array.from(breakdownMap.entries())
+      .sort(([rateA], [rateB]) => rateA - rateB)
+      .map(([taxRate, bucket]) => ({
+        taxRate,
+        base: fromCents(bucket.salesBaseCents),
+        vat: fromCents(bucket.salesVatCents),
+        salesBase: fromCents(bucket.salesBaseCents),
+        salesVat: fromCents(bucket.salesVatCents),
+        purchaseBase: fromCents(bucket.purchaseBaseCents),
+        purchaseVat: fromCents(bucket.purchaseVatCents),
+      }));
 
     return {
       lines: lines.map((line) => ({
-        ...line,
-        salesVat: this.roundCurrency(line.salesVat),
-        purchaseVat: this.roundCurrency(line.purchaseVat),
-        netVat: this.roundCurrency(line.salesVat - line.purchaseVat),
+        period: line.period,
+        salesVat: fromCents(line.salesVatCents),
+        purchaseVat: fromCents(line.purchaseVatCents),
+        netVat: fromCents(line.salesVatCents - line.purchaseVatCents),
       })),
+      breakdown,
     };
   }
 
@@ -247,7 +434,6 @@ export class AccountingReportService {
     );
 
     if (existingClosedPeriod) {
-      // Eğer kapatılmışsa, dondurulmuş (snapshot) veriyi ve isClosed bayrağını dön
       return {
         ...existingClosedPeriod.summary,
         isClosed: true,
@@ -255,70 +441,174 @@ export class AccountingReportService {
     }
 
     const dateRange = this.getMonthDateRange(year, month);
-    const taxRate = await this.getTaxRate();
 
-    const [incomeAggregate, expenseAggregate, paymentAggregate] =
-      await Promise.all([
-        this.prisma.transaction.aggregate({
-          where: {
-            type: TransactionType.INCOME,
-            orderId: null,
-            transactionDate: dateRange,
+    const [
+      incomeAggregate,
+      expenseAggregate,
+      chargePaymentAggregate,
+      refundPaymentAggregate,
+      soldOrders,
+      refundedReturnItems,
+    ] = await Promise.all([
+      this.prisma.transaction.aggregate({
+        where: {
+          type: TransactionType.INCOME,
+          orderId: null,
+          transactionDate: dateRange,
+        },
+        _sum: {
+          amount: true,
+          taxAmount: true,
+        },
+      }),
+      this.prisma.transaction.aggregate({
+        where: {
+          type: TransactionType.EXPENSE,
+          transactionDate: dateRange,
+        },
+        _sum: {
+          amount: true,
+          taxAmount: true,
+        },
+      }),
+      this.prisma.payment.aggregate({
+        where: {
+          ...REVENUE_CHARGE_PAYMENT_WHERE,
+          createdAt: dateRange,
+        },
+        _sum: {
+          amount: true,
+        },
+      }),
+      this.prisma.payment.aggregate({
+        where: {
+          ...REVENUE_REFUND_PAYMENT_WHERE,
+          createdAt: dateRange,
+        },
+        _sum: {
+          amount: true,
+        },
+      }),
+      this.prisma.order.findMany({
+        where: {
+          createdAt: dateRange,
+          status: { not: OrderStatus.CANCELLED },
+          paymentStatus: { in: SOLD_ORDER_PAYMENT_STATUSES },
+        },
+        select: {
+          totalAmount: true,
+          shippingCost: true,
+          taxRate: true,
+          taxAmount: true,
+        },
+      }),
+      this.prisma.returnItem.findMany({
+        where: {
+          return: {
+            status: ReturnStatus.COMPLETED,
+            completedAt: dateRange,
           },
-          _sum: {
-            amount: true,
-          },
-        }),
-        this.prisma.transaction.aggregate({
-          where: {
-            type: TransactionType.EXPENSE,
-            transactionDate: dateRange,
-          },
-          _sum: {
-            amount: true,
-          },
-        }),
-        this.prisma.payment.aggregate({
-          where: {
-            status: PaymentStatus.COMPLETED,
-            createdAt: dateRange,
-          },
-          _sum: {
-            amount: true,
-          },
-        }),
-      ]);
+        },
+        select: {
+          taxRate: true,
+          refundAmount: true,
+          refundTaxAmount: true,
+        },
+      }),
+    ]);
 
     const transactionIncome = Number(incomeAggregate._sum.amount ?? 0);
     const transactionExpense = Number(expenseAggregate._sum.amount ?? 0);
-    const paymentIncome = Number(paymentAggregate._sum.amount ?? 0);
+    const chargeIncome = Number(chargePaymentAggregate._sum.amount ?? 0);
+    const refundTotal = Number(refundPaymentAggregate._sum.amount ?? 0);
+    const paymentIncome = chargeIncome - refundTotal;
     const totalIncome = transactionIncome + paymentIncome;
     const totalExpense = transactionExpense;
-    const estimatedSalesVat = this.extractVat(paymentIncome, taxRate);
-    const estimatedPurchaseVat = this.extractVat(totalExpense, taxRate);
+
+    const soldOrdersVatCents = soldOrders.reduce(
+      (sum, order) => sum + this.resolveOrderTaxCents(order).taxCents,
+      0,
+    );
+    const returnItemsVatCents = refundedReturnItems.reduce(
+      (sum, item) => sum + this.resolveReturnItemTaxCents(item).taxCents,
+      0,
+    );
+    const manualIncomeVatCents = toCents(
+      Number(incomeAggregate._sum.taxAmount ?? 0),
+    );
+    const salesVat = fromCents(
+      soldOrdersVatCents - returnItemsVatCents + manualIncomeVatCents,
+    );
+    const purchaseVat = Number(expenseAggregate._sum.taxAmount ?? 0);
 
     return {
       period: `${year}-${String(month).padStart(2, '0')}`,
       totalIncome: this.roundCurrency(totalIncome),
       totalExpense: this.roundCurrency(totalExpense),
       netProfit: this.roundCurrency(totalIncome - totalExpense),
-      taxPayable: this.roundCurrency(
-        Math.max(0, estimatedSalesVat - estimatedPurchaseVat),
-      ),
+      taxPayable: this.roundCurrency(Math.max(0, salesVat - purchaseVat)),
       isClosed: false,
     };
   }
 
-  private async getTaxRate() {
-    return this.taxSettingsService.getTaxRate();
-  }
+  private resolveOrderTaxCents(order: {
+    totalAmount?: Prisma.Decimal | number | string | null;
+    shippingCost?: Prisma.Decimal | number | string | null;
+    taxRate?: number | null;
+    taxAmount?: Prisma.Decimal | number | string | null;
+  }): { taxRate: number; goodsGrossCents: number; taxCents: number } {
+    const totalCents = toCents(Number(order.totalAmount ?? 0));
+    const shippingCents = toCents(Number(order.shippingCost ?? 0));
+    const goodsGrossCents = Math.max(0, totalCents - shippingCents);
+    const taxRate = order.taxRate ?? 0;
 
-  private extractVat(grossAmount: number, taxRate: number) {
-    if (taxRate <= 0) {
-      return 0;
+    const hasStoredTaxAmount =
+      order.taxAmount !== null && order.taxAmount !== undefined;
+    const storedTaxCents = hasStoredTaxAmount
+      ? toCents(Number(order.taxAmount))
+      : null;
+
+    if (
+      storedTaxCents !== null &&
+      (storedTaxCents > 0 || taxRate <= 0 || goodsGrossCents === 0)
+    ) {
+      return { taxRate, goodsGrossCents, taxCents: storedTaxCents };
     }
 
-    return grossAmount * (taxRate / (100 + taxRate));
+    // Legacy siparişlerde taxAmount boş/0 ise siparişin saklı taxRate değeriyle ayrıştır
+    return {
+      taxRate,
+      goodsGrossCents,
+      taxCents: extractIncludedVat(goodsGrossCents, taxRate),
+    };
+  }
+
+  private resolveReturnItemTaxCents(item: {
+    taxRate?: number | null;
+    refundAmount?: Prisma.Decimal | number | string | null;
+    refundTaxAmount?: Prisma.Decimal | number | string | null;
+  }): { taxRate: number; grossCents: number; taxCents: number } {
+    const grossCents = Math.max(0, toCents(Number(item.refundAmount ?? 0)));
+    const taxRate = item.taxRate ?? 0;
+
+    const hasStoredTax =
+      item.refundTaxAmount !== null && item.refundTaxAmount !== undefined;
+    const storedTaxCents = hasStoredTax
+      ? toCents(Number(item.refundTaxAmount))
+      : null;
+
+    if (
+      storedTaxCents !== null &&
+      (storedTaxCents > 0 || taxRate <= 0 || grossCents === 0)
+    ) {
+      return { taxRate, grossCents, taxCents: storedTaxCents };
+    }
+
+    return {
+      taxRate,
+      grossCents,
+      taxCents: extractIncludedVat(grossCents, taxRate),
+    };
   }
 
   private roundCurrency(value: number) {

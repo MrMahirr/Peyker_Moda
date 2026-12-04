@@ -7,7 +7,9 @@ import {
   Min,
   IsUUID,
   IsEnum,
+  IsIn,
   IsArray,
+  ArrayMinSize,
   ValidateNested,
   IsBoolean,
 } from 'class-validator';
@@ -20,6 +22,15 @@ import {
   PaymentStatus,
 } from '@prisma/client';
 
+export const ALLOWED_ORDER_SORT_FIELDS = [
+  'createdAt',
+  'totalAmount',
+  'orderNumber',
+  'status',
+] as const;
+
+export type OrderSortField = (typeof ALLOWED_ORDER_SORT_FIELDS)[number];
+
 export class OrderItemDto {
   @ApiProperty({ example: 'variant-uuid', description: 'Varyant ID' })
   @IsUUID()
@@ -29,11 +40,6 @@ export class OrderItemDto {
   @IsInt()
   @Min(1)
   quantity: number;
-
-  @ApiProperty({ example: 199.99, description: 'Birim fiyat' })
-  @IsNumber()
-  @Min(0)
-  unitPrice: number;
 
   @ApiPropertyOptional({ example: 10, description: 'İndirim tutarı' })
   @IsNumber()
@@ -53,6 +59,7 @@ export class CreateOrderDto {
 
   @ApiProperty({ type: [OrderItemDto], description: 'Sipariş kalemleri' })
   @IsArray()
+  @ArrayMinSize(1, { message: 'En az bir sipariş kalemi gereklidir' })
   @ValidateNested({ each: true })
   @Type(() => OrderItemDto)
   items: OrderItemDto[];
@@ -144,29 +151,50 @@ export class OrderQueryDto {
   @IsOptional()
   endDate?: string;
 
-  @ApiPropertyOptional({ example: 'createdAt' })
-  @IsString()
+  @ApiPropertyOptional({
+    example: 'createdAt',
+    enum: ALLOWED_ORDER_SORT_FIELDS,
+  })
+  @IsIn(ALLOWED_ORDER_SORT_FIELDS, {
+    message:
+      'Geçersiz sıralama alanı. İzin verilenler: createdAt, totalAmount, orderNumber, status',
+  })
   @IsOptional()
-  sortBy?: string;
+  sortBy?: OrderSortField;
 
-  @ApiPropertyOptional({ example: 'desc' })
-  @IsString()
+  @ApiPropertyOptional({ example: 'desc', enum: ['asc', 'desc'] })
+  @IsIn(['asc', 'desc'], {
+    message: 'Sıralama yönü asc veya desc olmalıdır',
+  })
   @IsOptional()
   sortOrder?: 'asc' | 'desc';
 }
 
+export const ADD_PAYMENT_METHODS = {
+  CASH: PaymentMethod.CASH,
+  CREDIT_CARD: PaymentMethod.CREDIT_CARD,
+  DEBIT_CARD: PaymentMethod.DEBIT_CARD,
+  BANK_TRANSFER: PaymentMethod.BANK_TRANSFER,
+  OTHER: PaymentMethod.OTHER,
+} as const;
+
+export type AddPaymentMethod =
+  (typeof ADD_PAYMENT_METHODS)[keyof typeof ADD_PAYMENT_METHODS];
+
 export class AddPaymentDto {
   @ApiProperty({
-    enum: PaymentMethod,
+    enum: Object.values(ADD_PAYMENT_METHODS),
     example: 'CASH',
-    description: 'Ödeme yöntemi',
+    description: 'Ödeme yöntemi (STORE_CREDIT hariç)',
   })
-  @IsEnum(PaymentMethod)
-  method: PaymentMethod;
+  @IsEnum(ADD_PAYMENT_METHODS, {
+    message: 'Mağaza kredisi yalnızca değişim akışıyla kullanılabilir',
+  })
+  method: AddPaymentMethod;
 
   @ApiProperty({ example: 500, description: 'Ödeme tutarı' })
   @IsNumber()
-  @Min(0)
+  @Min(0.01, { message: 'Ödeme tutarı 0 TL’den büyük olmalıdır' })
   amount: number;
 
   @ApiPropertyOptional({ example: 'Nakit ödendi', description: 'Ödeme notu' })

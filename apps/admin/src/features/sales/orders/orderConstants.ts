@@ -50,20 +50,72 @@ export const PAYMENT_STATUS_MAP: Record<string, { label: string; variant: BadgeT
     REFUNDED: { label: 'İade', variant: 'neutral' },
 };
 
-export const POS_STATUS_OPTIONS = [
-    { value: 'COMPLETED', label: 'Tamamlandı' },
-    { value: 'RETURNED', label: 'İade Edildi' },
-    { value: 'CANCELLED', label: 'İptal Edildi' },
-];
+const ALLOWED_NEXT_ORDER_STATUSES: Record<Order['status'], Order['status'][]> = {
+    PENDING: ['CONFIRMED'],
+    CONFIRMED: ['PROCESSING'],
+    PROCESSING: ['SHIPPED'],
+    SHIPPED: ['DELIVERED'],
+    DELIVERED: [],
+    COMPLETED: [],
+    CANCELLED: [],
+    RETURNED: [],
+};
 
-export const ONLINE_STATUS_OPTIONS = [
-    { value: 'PENDING', label: 'Beklemede' },
-    { value: 'PROCESSING', label: 'Hazırlanıyor' },
-    { value: 'SHIPPED', label: 'Kargoda' },
-    { value: 'DELIVERED', label: 'Teslim Edildi' },
-    { value: 'CANCELLED', label: 'İptal Edildi' },
-    { value: 'RETURNED', label: 'İade Edildi' },
-];
+const getOriginalOrderPayment = (payments?: OrderPayment[]): OrderPayment | undefined => {
+    if (!payments || payments.length === 0) {
+        return undefined;
+    }
+
+    const allHaveTimestamps = payments.every(
+        (payment) => typeof payment.createdAt === 'string' && payment.createdAt.length > 0,
+    );
+    if (allHaveTimestamps) {
+        return [...payments].sort(
+            (a, b) => new Date(a.createdAt!).getTime() - new Date(b.createdAt!).getTime(),
+        )[0];
+    }
+
+    return payments[0];
+};
+
+export const isOnlinePaymentSatisfiedForFulfillment = (order: Order): boolean => {
+    const isOnlineOrder =
+        order.source === 'ONLINE' ||
+        (order.source === 'POS' && Boolean(order.shippingAddress));
+    if (!isOnlineOrder) {
+        return true;
+    }
+
+    const originalPayment = getOriginalOrderPayment(order.payments);
+    const isCashOnDelivery = originalPayment?.method === 'CASH';
+    if (isCashOnDelivery) {
+        return true;
+    }
+
+    const total = Number(order.totalAmount || 0);
+    const paid = Number(order.paidAmount || 0);
+    return order.paymentStatus === 'COMPLETED' || (total > 0 && paid >= total);
+};
+
+export const getAllowedNextStatuses = (order: Order): Order['status'][] => {
+    const candidates = ALLOWED_NEXT_ORDER_STATUSES[order.status] ?? [];
+    return candidates.filter((nextStatus) => {
+        if (nextStatus === 'SHIPPED' || nextStatus === 'DELIVERED') {
+            return isOnlinePaymentSatisfiedForFulfillment(order);
+        }
+        return true;
+    });
+};
+
+export const getOrderStatusSelectOptions = (order: Order) => {
+    const allowedNext = getAllowedNextStatuses(order);
+    const statuses: Order['status'][] = [order.status, ...allowedNext];
+
+    return statuses.map((status) => ({
+        value: status,
+        label: ORDER_STATUS_MAP[status]?.label ?? status,
+    }));
+};
 
 export const formatOrderDate = (date: string) => {
     return new Date(date).toLocaleDateString('tr-TR', {

@@ -55,7 +55,9 @@ export const ReturnSummaryFooter = ({
         >
           <RotateCcw className="h-4 w-4 shrink-0" />
           <span>
-            {returnType === "REFUND" ? "İadeyi Tamamla" : "Değişimi Başlat"}
+            {returnType === "REFUND"
+              ? "İade Talebi Oluştur"
+              : "Değişim Talebi Oluştur"}
           </span>
         </Button>
       </div>

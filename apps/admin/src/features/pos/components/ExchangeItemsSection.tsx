@@ -26,9 +26,9 @@ export const ExchangeItemsSection = ({
             Değişim Ürün Özeti
           </h4>
           <p className="text-xs font-medium text-zinc-600 mt-0.5 leading-relaxed">
-            Değişimi başlattığınızda seçilen kalemler sepete iade satırı olarak
-            eklenir. Yeni ürünleri POS ürün listesinden sepete ekleyip fark
-            ödemesini alabilirsiniz.
+            Değişim talebi oluşturulduktan sonra İade Onayları ekranından
+            onaylanır. Onaylı değişim iadesini bu ekrandan sepete değişim
+            kredisi olarak ekleyip yalnızca fark tutarını tahsil edebilirsiniz.
           </p>
         </div>
       </div>

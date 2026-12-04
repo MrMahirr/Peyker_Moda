@@ -77,9 +77,10 @@ export class OrdersController {
   @ApiResponse({ status: 201, description: 'Siparis olusturuldu' })
   async create(
     @Body() createOrderDto: CreateOrderDto,
-    @CurrentUser('id') userId: string,
+    @CurrentUser() user: { id: string; roleName?: string; role?: { name?: string } },
   ) {
-    return this.ordersService.create(createOrderDto, userId);
+    const userRole = user?.role?.name || user?.roleName;
+    return this.ordersService.create(createOrderDto, user.id, userRole);
   }
 
   @Patch(':id/status')
@@ -114,9 +115,11 @@ export class OrdersController {
   async cancel(
     @Param('id') id: string,
     @Body('reason') reason: string,
-    @CurrentUser('id') userId: string,
+    @CurrentUser()
+    user: { id: string; roleName?: string; role?: { name?: string } },
   ) {
-    return this.ordersService.cancel(id, reason, userId);
+    const userRole = user?.role?.name || user?.roleName;
+    return this.ordersService.cancel(id, reason, user.id, userRole);
   }
 
   @Post(':id/payments')

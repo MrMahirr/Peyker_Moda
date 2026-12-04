@@ -1,4 +1,5 @@
 import { ConfigService } from '@nestjs/config';
+import { PaymentKind, PaymentMethod, PaymentStatus } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { ReportsService } from './reports.service';
 import { ReportPeriod } from './dto/reports.dto';
@@ -8,6 +9,7 @@ describe('ReportsService', () => {
   let prisma: {
     order: { findMany: jest.Mock };
     orderItem: { findMany: jest.Mock };
+    payment: { findMany: jest.Mock };
   };
   let configService: { get: jest.Mock };
 
@@ -15,6 +17,7 @@ describe('ReportsService', () => {
     prisma = {
       order: { findMany: jest.fn().mockResolvedValue([]) },
       orderItem: { findMany: jest.fn().mockResolvedValue([]) },
+      payment: { findMany: jest.fn().mockResolvedValue([]) },
     };
     configService = {
       get: jest.fn().mockReturnValue(timeZone),
@@ -94,8 +97,8 @@ describe('ReportsService', () => {
     );
   });
 
-  it('buckets daily chartData by business timezone calendar day', async () => {
-    jest.setSystemTime(new Date('2026-05-01T10:00:00.000Z'));
+  it('buckets daily chartData by payment date and subtracts REFUND payments from CHARGE payments', async () => {
+    jest.setSystemTime(new Date('2026-05-02T10:00:00.000Z'));
     prisma.order.findMany.mockResolvedValue([
       {
         createdAt: new Date('2026-04-30T21:30:00.000Z'), // 2026-05-01 00:30 Istanbul
@@ -105,11 +108,61 @@ describe('ReportsService', () => {
         returns: [],
       },
     ]);
+    prisma.payment.findMany.mockResolvedValue([
+      {
+        createdAt: new Date('2026-04-30T21:30:00.000Z'), // 2026-05-01 Istanbul
+        amount: 100,
+        kind: PaymentKind.CHARGE,
+      },
+      {
+        createdAt: new Date('2026-05-01T12:00:00.000Z'), // 2026-05-01 Istanbul
+        amount: 30,
+        kind: PaymentKind.REFUND,
+      },
+    ]);
 
     const result = await service.getSalesStats(ReportPeriod.THIS_MONTH);
 
+    expect(result.totalRevenue).toBe(70);
+    expect(result.netProfit).toBe(30);
     expect(result.chartData).toEqual([
-      { date: '2026-05-01', revenue: 100, profit: 60 },
+      { date: '2026-05-01', revenue: 70, profit: 30 },
     ]);
+  });
+
+  it('excludes STORE_CREDIT from getSalesStats revenue (60 cash + exchange 60 credit + 35 cash => 95)', async () => {
+    jest.setSystemTime(new Date('2026-05-02T10:00:00.000Z'));
+    prisma.payment.findMany.mockResolvedValue([
+      {
+        createdAt: new Date('2026-05-01T10:00:00.000Z'),
+        amount: 60,
+        kind: PaymentKind.CHARGE,
+        method: PaymentMethod.CASH,
+      },
+      {
+        createdAt: new Date('2026-05-01T11:00:00.000Z'),
+        amount: 60,
+        kind: PaymentKind.CHARGE,
+        method: PaymentMethod.STORE_CREDIT,
+      },
+      {
+        createdAt: new Date('2026-05-01T11:00:00.000Z'),
+        amount: 35,
+        kind: PaymentKind.CHARGE,
+        method: PaymentMethod.CASH,
+      },
+    ]);
+
+    const result = await service.getSalesStats(ReportPeriod.THIS_MONTH);
+
+    expect(prisma.payment.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          status: PaymentStatus.COMPLETED,
+          method: { not: PaymentMethod.STORE_CREDIT },
+        }),
+      }),
+    );
+    expect(result.totalRevenue).toBe(95);
   });
 });

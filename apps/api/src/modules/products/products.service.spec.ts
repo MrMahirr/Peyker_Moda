@@ -59,6 +59,7 @@ describe('ProductsService', () => {
       findFirst: jest.fn(),
       findMany: jest.fn(),
       update: jest.fn(),
+      updateMany: jest.fn(),
       delete: jest.fn(),
       create: jest.fn(),
       groupBy: jest.fn(),
@@ -420,6 +421,72 @@ describe('ProductsService', () => {
       await expect(
         service.update('deleted-product-id', { name: 'Updated' }),
       ).rejects.toThrow(NotFoundException);
+    });
+
+    it('should sync variants matching old basePrice to new basePrice in same transaction when variants are not sent (D6)', async () => {
+      mockPrismaService.product.findFirst.mockResolvedValueOnce({
+        ...mockProduct,
+        basePrice: 100,
+      });
+      mockPrismaService.product.update.mockResolvedValueOnce({
+        ...mockProduct,
+        basePrice: 150,
+      });
+      mockPrismaService.variant.updateMany.mockResolvedValueOnce({ count: 2 });
+
+      const result = await service.update('product-id-1', { price: 150 });
+
+      expect(result.basePrice).toBe(150);
+      expect(mockPrismaService.$transaction).toHaveBeenCalledTimes(1);
+      expect(mockPrismaService.variant.updateMany).toHaveBeenCalledWith({
+        where: {
+          productId: 'product-id-1',
+          price: 100,
+        },
+        data: {
+          price: 150,
+        },
+      });
+    });
+
+    it('should update non-override variants to new basePrice while preserving overrides when variants are sent (D6)', async () => {
+      mockPrismaService.product.findFirst.mockResolvedValueOnce({
+        ...mockProduct,
+        basePrice: 100,
+      });
+      mockPrismaService.product.update.mockResolvedValueOnce({
+        ...mockProduct,
+        basePrice: 150,
+      });
+      mockPrismaService.variant.findMany.mockResolvedValueOnce([
+        { id: 'v-std', sku: 'SKU-STD', price: 100, stock: 10 },
+        { id: 'v-ovr', sku: 'SKU-OVR', price: 120, stock: 5 },
+        { id: 'v-explicit', sku: 'SKU-EXP', price: 100, stock: 8 },
+      ]);
+      mockPrismaService.variant.update.mockResolvedValue({});
+
+      await service.update('product-id-1', {
+        price: 150,
+        variants: [
+          { sku: 'SKU-STD', price: 100, stock: 10, size: 'M', color: 'Siyah' },
+          { sku: 'SKU-OVR', price: 120, stock: 5, size: 'XL', color: 'Siyah' },
+          { sku: 'SKU-EXP', price: 135, stock: 8, size: 'L', color: 'Siyah' },
+        ],
+      });
+
+      expect(mockPrismaService.$transaction).toHaveBeenCalledTimes(1);
+      expect(mockPrismaService.variant.update).toHaveBeenNthCalledWith(1, {
+        where: { id: 'v-std' },
+        data: expect.objectContaining({ price: 150 }),
+      });
+      expect(mockPrismaService.variant.update).toHaveBeenNthCalledWith(2, {
+        where: { id: 'v-ovr' },
+        data: expect.objectContaining({ price: 120 }),
+      });
+      expect(mockPrismaService.variant.update).toHaveBeenNthCalledWith(3, {
+        where: { id: 'v-explicit' },
+        data: expect.objectContaining({ price: 135 }),
+      });
     });
   });
 

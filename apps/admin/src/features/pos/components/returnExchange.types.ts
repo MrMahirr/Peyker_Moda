@@ -27,6 +27,14 @@ export interface OrderDetail {
     phone?: string;
   };
   items?: OrderItem[];
+  payments?: Array<{
+    id: string;
+    method: string;
+    kind?: "CHARGE" | "REFUND";
+    status?: string;
+    amount?: number | string;
+    reference?: string | null;
+  }>;
 }
 
 export interface SelectedReturnLine {

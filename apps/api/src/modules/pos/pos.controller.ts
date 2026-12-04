@@ -56,9 +56,10 @@ export class PosController {
   @ApiResponse({ status: 201, description: 'Satış tamamlandı' })
   async processSale(
     @Body() saleDto: PosSaleDto,
-    @CurrentUser('id') userId: string,
+    @CurrentUser() user: { id: string; roleName?: string; role?: { name?: string } },
   ) {
-    return this.posService.processSale(saleDto, userId);
+    const userRole = user?.role?.name || user?.roleName;
+    return this.posService.processSale(saleDto, user.id, userRole);
   }
 
   @Post('hold')
@@ -66,30 +67,45 @@ export class PosController {
   @ApiOperation({ summary: 'Satışı beklet' })
   async holdSale(
     @Body() holdDto: HoldSaleDto,
-    @CurrentUser('id') userId: string,
+    @CurrentUser() user: { id: string; roleName?: string; role?: { name?: string } },
   ) {
-    return this.posService.holdSale(holdDto, userId);
+    const userRole = user?.role?.name || user?.roleName;
+    return this.posService.holdSale(holdDto, user.id, userRole);
   }
 
   @Get('queue')
   @Roles('admin', 'manager', 'staff')
   @ApiOperation({ summary: 'Bekleyen satışlar' })
-  async getHeldSales(@CurrentUser('id') userId: string) {
-    return this.posService.getHeldSales();
+  async getHeldSales(
+    @CurrentUser()
+    user: { id: string; roleName?: string; role?: { name?: string } },
+  ) {
+    const userRole = user?.role?.name || user?.roleName;
+    return this.posService.getHeldSales(user.id, userRole);
   }
 
   @Get('queue/:id')
   @Roles('admin', 'manager', 'staff')
   @ApiOperation({ summary: 'Bekleyen satış detayı' })
-  async getHeldSale(@Param('id') id: string) {
-    return this.posService.getHeldSale(id);
+  async getHeldSale(
+    @Param('id') id: string,
+    @CurrentUser()
+    user: { id: string; roleName?: string; role?: { name?: string } },
+  ) {
+    const userRole = user?.role?.name || user?.roleName;
+    return this.posService.getHeldSale(id, user.id, userRole);
   }
 
   @Delete('queue/:id')
   @Roles('admin', 'manager', 'staff')
   @ApiOperation({ summary: 'Bekleyen satışı iptal et' })
-  async cancelHeldSale(@Param('id') id: string) {
-    return this.posService.cancelHeldSale(id);
+  async cancelHeldSale(
+    @Param('id') id: string,
+    @CurrentUser()
+    user: { id: string; roleName?: string; role?: { name?: string } },
+  ) {
+    const userRole = user?.role?.name || user?.roleName;
+    return this.posService.cancelHeldSale(id, user.id, userRole);
   }
 
   @Get('sessions/current')
@@ -133,7 +149,12 @@ export class PosController {
   @Get('sessions/:id/report')
   @Roles('admin', 'manager', 'staff')
   @ApiOperation({ summary: 'Oturum raporu' })
-  async getSessionReport(@Param('id') id: string) {
-    return this.posService.getSessionReport(id);
+  async getSessionReport(
+    @Param('id') id: string,
+    @CurrentUser()
+    user: { id: string; roleName?: string; role?: { name?: string } },
+  ) {
+    const userRole = user?.role?.name || user?.roleName;
+    return this.posService.getSessionReport(id, user.id, userRole);
   }
 }

@@ -3,13 +3,22 @@ import {
   DEFAULT_JWT_EXPIRES_IN,
   DEFAULT_JWT_REFRESH_EXPIRES_IN,
   DEFAULT_BUSINESS_TIMEZONE,
+  ORDER_RESERVATION_HOURS,
 } from './env.validation';
 
 export default registerAs('app', () => {
+  const port = parseInt(process.env.PORT || '3000', 10);
+
   return {
     nodeEnv: process.env.NODE_ENV || 'development',
-    port: parseInt(process.env.PORT || '3000', 10),
+    port,
     apiPrefix: process.env.API_PREFIX || 'api',
+    apiPublicUrl: (
+      process.env.API_PUBLIC_URL?.trim() || `http://localhost:${port}`
+    ).replace(/\/+$/, ''),
+    storefrontUrl: (
+      process.env.STOREFRONT_URL?.trim() || 'http://localhost:3500'
+    ).replace(/\/+$/, ''),
 
     // CORS
     corsOrigin: process.env.CORS_ORIGIN || 'http://localhost:5173',
@@ -53,5 +62,9 @@ export default registerAs('app', () => {
     // Business / Localization
     businessTimezone:
       process.env.BUSINESS_TIMEZONE || DEFAULT_BUSINESS_TIMEZONE,
+    orderReservationHours:
+      Number(process.env.ORDER_RESERVATION_HOURS) > 0
+        ? Number(process.env.ORDER_RESERVATION_HOURS)
+        : ORDER_RESERVATION_HOURS,
   };
 });

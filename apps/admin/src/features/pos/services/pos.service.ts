@@ -31,7 +31,8 @@ export type PaymentMethod =
   | "CREDIT_CARD"
   | "DEBIT_CARD"
   | "BANK_TRANSFER"
-  | "OTHER";
+  | "OTHER"
+  | "STORE_CREDIT";
 
 export type ReturnStatus = "PENDING" | "APPROVED" | "REJECTED" | "COMPLETED";
 
@@ -39,6 +40,7 @@ export interface CreateReturnDto {
   orderId: string;
   reason: string;
   notes?: string;
+  refundMethod?: PaymentMethod;
   items: {
     orderItemId?: string;
     variantId: string;
@@ -53,13 +55,33 @@ export interface PosReturn {
   status: ReturnStatus;
   reason: string;
   refundAmount: number | string;
+  refundMethod?: PaymentMethod | null;
+  creditedOrderId?: string | null;
   notes?: string | null;
   createdAt: string;
+  order?: {
+    id: string;
+    orderNumber: string;
+    payments?: {
+      id: string;
+      method: PaymentMethod;
+      kind?: "CHARGE" | "REFUND";
+      status?: string;
+      reference?: string | null;
+    }[];
+  } | null;
   items: {
     id: string;
     variantId: string;
     quantity: number;
     reason?: string | null;
+    variant?: {
+      size?: string | null;
+      color?: string | null;
+      product?: {
+        name?: string | null;
+      } | null;
+    } | null;
   }[];
 }
 
@@ -75,7 +97,6 @@ export interface CreateSaleDto {
   items: {
     variantId: string;
     quantity: number;
-    price: number;
     discount?: number;
   }[];
   discountAmount?: number;
@@ -84,18 +105,43 @@ export interface CreateSaleDto {
     method: PaymentMethod;
     amount: number;
   }[];
+  exchangeReturnIds?: string[];
   notes?: string;
+}
+
+export interface SaleReceiptItem {
+  variantId: string;
+  quantity: number;
+  unitPrice: number | string;
+  discount?: number | string;
+  total: number | string;
+  variant?: {
+    size?: string | null;
+    color?: string | null;
+    product?: {
+      name?: string;
+    };
+  };
 }
 
 export interface SaleResult {
   order?: {
     orderNumber?: string;
     barcodeValue?: string;
+    subtotal?: number | string;
+    discountAmount?: number | string;
+    totalAmount?: number | string;
   };
   change?: number;
   receipt?: {
     orderNumber?: string;
     barcodeValue?: string;
+    items?: SaleReceiptItem[];
+    subtotal?: number;
+    discount?: number;
+    total?: number;
+    exchangeCredit?: number;
+    amountDue?: number;
     tendered?: number;
     change?: number;
   };
@@ -172,36 +218,6 @@ export const posService = {
 
   async createReturn(data: CreateReturnDto): Promise<PosReturn> {
     const response = await api.post("/returns", data);
-    return response.data.data;
-  },
-
-  async approveReturn(id: string, notes?: string): Promise<PosReturn> {
-    const response = await api.patch(`/returns/${id}/approve`, {
-      restock: true,
-      notes,
-    });
-    return response.data.data;
-  },
-
-  async completeReturn(id: string, notes?: string): Promise<PosReturn> {
-    const response = await api.patch(`/returns/${id}/complete`, {
-      restock: true,
-      notes,
-    });
-    return response.data.data;
-  },
-
-  async refundReturn(
-    id: string,
-    data: {
-      method: PaymentMethod;
-      amount?: number;
-      reference?: string;
-      notes?: string;
-      restock?: boolean;
-    },
-  ): Promise<PosReturn> {
-    const response = await api.post(`/returns/${id}/refund`, data);
     return response.data.data;
   },
 

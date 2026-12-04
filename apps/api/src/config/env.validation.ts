@@ -6,6 +6,7 @@ const logger = new Logger('EnvValidation');
 
 export const DEFAULT_JWT_EXPIRES_IN = '15m';
 export const DEFAULT_JWT_REFRESH_EXPIRES_IN = '7d';
+export const ORDER_RESERVATION_HOURS = 24;
 export { DEFAULT_BUSINESS_TIMEZONE };
 
 function isValidTimeZone(tz: string): boolean {
@@ -16,6 +17,9 @@ function isValidTimeZone(tz: string): boolean {
     return false;
   }
 }
+
+const emptyStringToUndefined = (val: unknown) =>
+  typeof val === 'string' && val.trim() === '' ? undefined : val;
 
 export const envSchema = z.object({
   NODE_ENV: z
@@ -65,6 +69,16 @@ export const envSchema = z.object({
   // CORS
   CORS_ORIGIN: z.string().default('http://localhost:5173'),
 
+  // Public URLs (payment callbacks & storefront redirects)
+  API_PUBLIC_URL: z.preprocess(
+    emptyStringToUndefined,
+    z.string().url().optional(),
+  ),
+  STOREFRONT_URL: z.preprocess(
+    emptyStringToUndefined,
+    z.string().url().optional(),
+  ),
+
   // Business / Localization
   BUSINESS_TIMEZONE: z
     .string()
@@ -72,6 +86,10 @@ export const envSchema = z.object({
     .refine(isValidTimeZone, {
       message: 'BUSINESS_TIMEZONE must be a valid IANA timezone',
     }),
+  ORDER_RESERVATION_HOURS: z.coerce
+    .number()
+    .positive()
+    .default(ORDER_RESERVATION_HOURS),
 });
 
 export type Env = z.infer<typeof envSchema>;

@@ -31,7 +31,10 @@ const RETURN_STATUS_LABELS: Record<string, string> = {
 export function OrderCard({ order }: OrderCardProps) {
   const [detailOpen, setDetailOpen] = useState(false);
   const [trackingOpen, setTrackingOpen] = useState(false);
-  const { loading: invoiceLoading, openInvoice } = useOrderInvoice(order.id);
+  const { loading: invoiceLoading, downloadInvoice } = useOrderInvoice(
+    order.id,
+    order.orderNumber,
+  );
   const { requestReturn } = useOrderReturn(order);
 
   const handleNotImplemented = () =>
@@ -75,7 +78,7 @@ export function OrderCard({ order }: OrderCardProps) {
             <span className="text-xs font-bold text-stone-400 tracking-wider">
               #{order.orderNumber}
             </span>
-            <InvoiceButton loading={invoiceLoading} onClick={openInvoice} />
+            <InvoiceButton loading={invoiceLoading} onClick={downloadInvoice} />
           </div>
         </div>
 

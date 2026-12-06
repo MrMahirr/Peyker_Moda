@@ -311,10 +311,9 @@ export interface AddressResponse extends ApiRecord {
 
 export type AddressPayload = Partial<AddressResponse> & ApiRecord;
 
-export interface InvoiceResponse extends ApiRecord {
-  success?: boolean;
-  url?: string;
-  message?: string;
+export interface InvoiceDownloadResult {
+  blob: Blob;
+  filename: string;
 }
 
 export interface ReturnResponse extends ApiRecord {

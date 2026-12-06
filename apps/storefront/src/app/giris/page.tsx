@@ -12,6 +12,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { storeApi } from "@/lib/api";
+import { getSafeRedirectPath } from "@/lib/utils/safeRedirect";
 import { toast } from "sonner";
 
 interface GoogleCredentialResponse {
@@ -38,7 +39,18 @@ import { Suspense } from "react";
 function LoginPageContent() {
     const router = useRouter();
     const searchParams = useSearchParams();
-    const returnUrl = searchParams.get('returnUrl');
+    const returnUrl = searchParams.get("returnUrl");
+
+    const resolvePostLoginPath = () => {
+        const storedRedirect =
+            typeof window !== "undefined"
+                ? sessionStorage.getItem("redirectAfterLogin")
+                : null;
+        if (storedRedirect && typeof window !== "undefined") {
+            sessionStorage.removeItem("redirectAfterLogin");
+        }
+        return getSafeRedirectPath(returnUrl || storedRedirect, "/profil");
+    };
     
     const [email, setEmail] = useState("");
     const [password, setPassword] = useState("");
@@ -96,8 +108,9 @@ function LoginPageContent() {
                 localStorage.setItem("accessToken", result.accessToken);
                 localStorage.setItem("user", JSON.stringify(result.user));
                 toast.success("Başarıyla giriş yapıldı!");
+                const safePath = resolvePostLoginPath();
                 setTimeout(() => {
-                    window.location.href = "/profil";
+                    router.replace(safePath);
                 }, 1000);
             }
         } catch (err: unknown) {
@@ -118,8 +131,9 @@ function LoginPageContent() {
                 localStorage.setItem("accessToken", result.accessToken);
                 localStorage.setItem("user", JSON.stringify(result.user));
                 toast.success("Başarıyla giriş yapıldı!");
+                const safePath = resolvePostLoginPath();
                 setTimeout(() => {
-                    window.location.href = returnUrl || "/profil";
+                    router.replace(safePath);
                 }, 1000);
             }
         } catch (err: unknown) {

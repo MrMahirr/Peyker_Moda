@@ -53,6 +53,7 @@ import {
   sanitizeProviderResponse,
   serializeAdminPaymentAttempt,
 } from './payment.types';
+import { parseFrozenContractSnapshot } from '../legal/legal.types';
 import { EmailService } from '../email/email.service';
 import { PaymentSettingsService } from '../settings/payment-settings.service';
 
@@ -1235,6 +1236,7 @@ export class PaymentService {
     orderNumber?: string | null;
     totalAmount: unknown;
     shippingAddress?: unknown;
+    contractSnapshot?: unknown;
     customer?: {
       firstName?: string | null;
       lastName?: string | null;
@@ -1287,7 +1289,12 @@ export class PaymentService {
       const locality = [district, city].filter(Boolean).join('/');
       const shippingAddress = [street, locality].filter(Boolean).join(', ');
 
+      const contractDocuments = parseFrozenContractSnapshot(
+        order.contractSnapshot,
+      )?.documents;
+
       await this.emailService.sendOrderConfirmation(toEmail, {
+        orderId: order.id,
         orderNumber: order.orderNumber || order.id,
         customerName,
         items: (order.items ?? []).map((item) => ({
@@ -1297,6 +1304,7 @@ export class PaymentService {
         })),
         totalAmount: Number(order.totalAmount ?? 0),
         shippingAddress,
+        ...(contractDocuments ? { contractDocuments } : {}),
       });
     } catch (emailError: unknown) {
       this.logger.warn(

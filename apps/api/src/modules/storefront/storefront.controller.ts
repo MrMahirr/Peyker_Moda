@@ -7,6 +7,7 @@ import {
   Patch,
   Param,
   Query,
+  Header,
   Headers,
   UseGuards,
   Req,
@@ -30,6 +31,7 @@ import {
   CustomerLoginDto,
   CustomerRegisterDto,
   GoogleLoginDto,
+  UpdateCustomerProfileDto,
   TrackOrderDto,
   CreateCustomerAddressDto,
   UpdateCustomerAddressDto,
@@ -90,11 +92,19 @@ export class StorefrontController {
   @UseGuards(CustomerJwtAuthGuard)
   @ApiBearerAuth('JWT-customer')
   @ApiOperation({ summary: 'Müşteri Profil Bilgilerini Güncelle' })
-  async updateProfile(@Req() req: any, @Body() body: any) {
+  async updateProfile(@Req() req: any, @Body() body: UpdateCustomerProfileDto) {
     return this.storefrontService.updateCustomerProfile(req.user.id, body);
   }
 
   // ========== HOME / SETTINGS ==========
+
+  @Get('company-info')
+  @PublicStoreReadThrottle
+  @Header('Cache-Control', 'public, max-age=300')
+  @ApiOperation({ summary: 'Şirket künyesi ve güncel yasal metin sürümü' })
+  async getCompanyInfo() {
+    return this.storefrontService.getCompanyInfo();
+  }
 
   @Get('banners')
   @PublicStoreReadThrottle
@@ -291,6 +301,7 @@ export class StorefrontController {
       req.user?.id,
       req.user?.groupId ?? null,
       idempotencyKey,
+      req.ip || req.socket?.remoteAddress,
     );
   }
 
@@ -310,6 +321,14 @@ export class StorefrontController {
   @ApiOperation({ summary: 'Sipariş Ödeme Durumu' })
   async getOrderPaymentStatus(@Req() req: any, @Param('id') orderId: string) {
     return this.storefrontService.getOrderPaymentStatus(req.user.id, orderId);
+  }
+
+  @Get('orders/:id/contract')
+  @UseGuards(CustomerJwtAuthGuard)
+  @ApiBearerAuth('JWT-customer')
+  @ApiOperation({ summary: 'Sipariş Mesafeli Satış Sözleşmesi Kaydı' })
+  async getOrderContract(@Req() req: any, @Param('id') orderId: string) {
+    return this.storefrontService.getOrderContract(req.user.id, orderId);
   }
 
   @Post('orders/track')

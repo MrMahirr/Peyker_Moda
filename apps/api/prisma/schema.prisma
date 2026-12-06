@@ -215,9 +215,13 @@ model Customer {
   gender        Gender?
   loyaltyPoints Int               @default(0)
   loyaltyTierId String?
-  password      String?
-  googleId      String?           @unique
-  addresses     CustomerAddress[]
+  password                String?
+  googleId                String?           @unique
+  kvkkAcknowledgedAt      DateTime?
+  marketingConsent        Boolean           @default(false)
+  marketingConsentAt      DateTime?
+  marketingConsentChannel String?
+  addresses               CustomerAddress[]
   customerNotes CustomerNote[]
   group         CustomerGroup?    @relation(fields: [groupId], references: [id])
   loyaltyTier   LoyaltyTier?      @relation(fields: [loyaltyTierId], references: [id])
@@ -288,9 +292,13 @@ model Order {
   couponCode           String?
   notes                String?
   shippingAddress      Json?
-  cargoTrackingCode    String?
-  cargoProvider        String?
-  createdAt            DateTime      @default(now())
+  cargoTrackingCode      String?
+  cargoProvider          String?
+  legalConsentVersion    String?
+  legalConsentAcceptedAt DateTime?
+  legalConsentIp         String?
+  contractSnapshot       Json?
+  createdAt              DateTime      @default(now())
   updatedAt            DateTime      @updatedAt
   Installment          Installment[]
   invoice              Invoice?

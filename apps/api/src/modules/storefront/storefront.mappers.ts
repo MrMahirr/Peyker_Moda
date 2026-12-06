@@ -7,6 +7,7 @@ import {
   Prisma,
 } from '@prisma/client';
 import { toCents } from '../../common/utils';
+import { hasFrozenContractDocuments } from '../legal/legal.types';
 
 export const MIN_PAYMENT_RETRY_RESERVATION_WINDOW_MS = 5 * 60_000;
 
@@ -56,6 +57,7 @@ export const CUSTOMER_AUTH_SELECT = {
   phone: true,
   isActive: true,
   groupId: true,
+  marketingConsent: true,
 } as const satisfies Prisma.CustomerSelect;
 
 export type AuthenticatedCustomer = Prisma.CustomerGetPayload<{
@@ -68,6 +70,7 @@ export interface PublicCustomer {
   lastName: string;
   email: string | null;
   phone: string | null;
+  marketingConsent: boolean;
 }
 
 /**
@@ -80,6 +83,7 @@ export function toPublicCustomer(customer: {
   lastName: string;
   email?: string | null;
   phone?: string | null;
+  marketingConsent?: boolean | null;
 }): PublicCustomer {
   return {
     id: customer.id,
@@ -87,6 +91,7 @@ export function toPublicCustomer(customer: {
     lastName: customer.lastName,
     email: customer.email ?? null,
     phone: customer.phone ?? null,
+    marketingConsent: Boolean(customer.marketingConsent),
   };
 }
 
@@ -196,6 +201,7 @@ export const STOREFRONT_CUSTOMER_ORDER_SELECT = {
   cargoTrackingCode: true,
   cargoProvider: true,
   reservationExpiresAt: true,
+  contractSnapshot: true,
   createdAt: true,
   updatedAt: true,
   items: {
@@ -500,6 +506,7 @@ export function toStorefrontCustomerOrder(
     cargoTrackingCode?: string | null;
     cargoProvider?: string | null;
     reservationExpiresAt?: Date | string | null;
+    contractSnapshot?: unknown;
     createdAt: Date | string;
     updatedAt?: Date | string;
     items?: Array<{
@@ -547,6 +554,7 @@ export function toStorefrontCustomerOrder(
     cargoProvider: order.cargoProvider ?? null,
     reservationExpiresAt: order.reservationExpiresAt ?? null,
     canRetryPayment: canRetryOrderPayment(order, now),
+    hasContract: hasFrozenContractDocuments(order.contractSnapshot),
     createdAt: order.createdAt,
     updatedAt: order.updatedAt ?? order.createdAt,
     items: (order.items ?? []).map((item) => ({

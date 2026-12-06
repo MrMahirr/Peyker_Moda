@@ -14,6 +14,7 @@ import { SettingsService } from './settings.service';
 import { TaxSettingsService } from './tax-settings.service';
 import { ShippingSettingsService } from './shipping-settings.service';
 import { PaymentSettingsService } from './payment-settings.service';
+import { CompanyInfoService } from './company-info.service';
 import { UpdateSettingsDto, UpdateTaxRateDto } from './dto';
 
 class HeaderRoleJwtAuthGuard implements CanActivate {
@@ -51,6 +52,10 @@ describe('SettingsController (tax endpoints, DTO validation & role guard)', () =
     getSettings: jest.fn(),
     updateSettings: jest.fn(),
   };
+  const mockCompanyInfoService = {
+    getCompanyInfo: jest.fn(),
+    updateCompanyInfo: jest.fn(),
+  };
 
   beforeEach(async () => {
     const module: TestingModule = await Test.createTestingModule({
@@ -65,6 +70,10 @@ describe('SettingsController (tax endpoints, DTO validation & role guard)', () =
         {
           provide: PaymentSettingsService,
           useValue: mockPaymentSettingsService,
+        },
+        {
+          provide: CompanyInfoService,
+          useValue: mockCompanyInfoService,
         },
         RolesGuard,
         Reflector,
@@ -122,6 +131,54 @@ describe('SettingsController (tax endpoints, DTO validation & role guard)', () =
           { key: 'iyzico', label: 'iyzico', configured: true },
         ],
         cardPaymentAvailable: dto.cardEnabled ?? true,
+      }),
+    );
+    mockCompanyInfoService.getCompanyInfo.mockResolvedValue({
+      legalName: 'Peyker Moda Tekstil Ltd. Şti.',
+      tradeName: 'Peyker Moda',
+      mersisNo: '0123456789012345',
+      taxOffice: 'Kadıköy Vergi Dairesi',
+      taxNumber: '1234567890',
+      tradeRegistryNo: '123456-5',
+      address: 'Bağdat Cad. No:123',
+      city: 'İstanbul',
+      district: 'Kadıköy',
+      postalCode: '34710',
+      phone: '+90 216 555 00 00',
+      email: 'info@peykermoda.com',
+      kepAddress: 'peykermoda@hs01.kep.tr',
+      returnAddress: '',
+      customerServiceHours: 'Hafta içi 09:00–18:00',
+      websiteUrl: 'https://peykermoda.com',
+      cargoCompany: 'Yurtiçi Kargo',
+      returnShippingPolicy:
+        'Cayma hakkı kapsamındaki iadelerde anlaşmalı kargo firmamız ile gönderim ücretsizdir.',
+      isComplete: true,
+      missingFields: [],
+    });
+    mockCompanyInfoService.updateCompanyInfo.mockImplementation((dto) =>
+      Promise.resolve({
+        legalName: dto.legalName ?? 'Peyker Moda Tekstil Ltd. Şti.',
+        tradeName: dto.tradeName ?? 'Peyker Moda',
+        mersisNo: dto.mersisNo ?? '0123456789012345',
+        taxOffice: dto.taxOffice ?? 'Kadıköy Vergi Dairesi',
+        taxNumber: dto.taxNumber ?? '1234567890',
+        tradeRegistryNo: dto.tradeRegistryNo ?? '123456-5',
+        address: dto.address ?? 'Bağdat Cad. No:123',
+        city: dto.city ?? 'İstanbul',
+        district: dto.district ?? 'Kadıköy',
+        postalCode: dto.postalCode ?? '34710',
+        phone: dto.phone ?? '+90 216 555 00 00',
+        email: dto.email ?? 'info@peykermoda.com',
+        kepAddress: dto.kepAddress ?? 'peykermoda@hs01.kep.tr',
+        returnAddress: dto.returnAddress ?? '',
+        customerServiceHours:
+          dto.customerServiceHours ?? 'Hafta içi 09:00–18:00',
+        websiteUrl: dto.websiteUrl ?? 'https://peykermoda.com',
+        cargoCompany: dto.cargoCompany ?? 'Yurtiçi Kargo',
+        returnShippingPolicy: dto.returnShippingPolicy ?? '',
+        isComplete: true,
+        missingFields: [],
       }),
     );
   });
@@ -455,5 +512,127 @@ describe('SettingsController (tax endpoints, DTO validation & role guard)', () =
         ).not.toHaveBeenCalled();
       },
     );
+  });
+
+  describe('GET/PATCH /settings/company — role guard & validation', () => {
+    it.each(['admin', 'manager'])(
+      'allows %s to read company info',
+      async (role) => {
+        const res = await request(app.getHttpServer())
+          .get('/settings/company')
+          .set('x-test-role', role)
+          .expect(200);
+
+        expect(res.body.tradeName).toBe('Peyker Moda');
+        expect(res.body.isComplete).toBe(true);
+        expect(mockCompanyInfoService.getCompanyInfo).toHaveBeenCalledTimes(1);
+      },
+    );
+
+    it.each(['staff', 'cashier', 'customer'])(
+      'denies %s from reading company info with 403',
+      async (role) => {
+        await request(app.getHttpServer())
+          .get('/settings/company')
+          .set('x-test-role', role)
+          .expect(403);
+      },
+    );
+
+    it('allows admin to update company info and trims string fields', async () => {
+      const res = await request(app.getHttpServer())
+        .patch('/settings/company')
+        .set('x-test-role', 'admin')
+        .send({
+          legalName: '  Peyker Moda A.Ş.  ',
+          taxNumber: '1234567890',
+          mersisNo: '0123456789012345',
+          email: 'info@peykermoda.com',
+          kepAddress: '',
+        })
+        .expect(200);
+
+      expect(res.body.legalName).toBe('Peyker Moda A.Ş.');
+      expect(mockCompanyInfoService.updateCompanyInfo).toHaveBeenCalledWith({
+        legalName: 'Peyker Moda A.Ş.',
+        taxNumber: '1234567890',
+        mersisNo: '0123456789012345',
+        email: 'info@peykermoda.com',
+        kepAddress: '',
+      });
+    });
+
+    it.each(['manager', 'staff', 'cashier'])(
+      'denies non-admin role %s from PATCH /settings/company',
+      async (role) => {
+        await request(app.getHttpServer())
+          .patch('/settings/company')
+          .set('x-test-role', role)
+          .send({ tradeName: 'Peyker' })
+          .expect(403);
+        expect(mockCompanyInfoService.updateCompanyInfo).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each([
+      ['invalid email', { email: 'not-valid' }],
+      ['invalid kepAddress', { kepAddress: 'bad-kep' }],
+      ['9-digit taxNumber', { taxNumber: '123456789' }],
+      ['15-digit mersisNo', { mersisNo: '123456789012345' }],
+      ['non-string legalName', { legalName: 12345 }],
+      ['non-string email', { email: 12345 }],
+      ['readonly isComplete', { isComplete: true }],
+      ['readonly missingFields', { missingFields: [] }],
+      ['address > 500 chars', { address: 'x'.repeat(501) }],
+      ['tradeName > 200 chars', { tradeName: 'x'.repeat(201) }],
+      ['cargoCompany > 200 chars', { cargoCompany: 'x'.repeat(201) }],
+      [
+        'returnShippingPolicy > 300 chars',
+        { returnShippingPolicy: 'x'.repeat(301) },
+      ],
+      ['angle brackets in legalName', { legalName: 'Peyker <b>Moda</b>' }],
+      ['angle brackets in cargoCompany', { cargoCompany: '<script>' }],
+      [
+        'angle brackets in returnShippingPolicy',
+        { returnShippingPolicy: 'İade > ücretsiz' },
+      ],
+    ])(
+      'rejects invalid PATCH /settings/company (%s) with 400',
+      async (_label, payload) => {
+        await request(app.getHttpServer())
+          .patch('/settings/company')
+          .set('x-test-role', 'admin')
+          .send(payload)
+          .expect(400);
+        expect(mockCompanyInfoService.updateCompanyInfo).not.toHaveBeenCalled();
+      },
+    );
+
+    it('rejects < and > characters with exact Turkish message and accepts cargoCompany/returnShippingPolicy', async () => {
+      const badRes = await request(app.getHttpServer())
+        .patch('/settings/company')
+        .set('x-test-role', 'admin')
+        .send({ legalName: 'Peyker <script> Moda' })
+        .expect(400);
+
+      expect(badRes.body.message).toContain(
+        'Künye alanlarında < ve > karakterleri kullanılamaz.',
+      );
+
+      const okRes = await request(app.getHttpServer())
+        .patch('/settings/company')
+        .set('x-test-role', 'admin')
+        .send({
+          cargoCompany: '  Aras Kargo  ',
+          returnShippingPolicy: '  Anlaşmalı kargo ile iade ücretsizdir.  ',
+        })
+        .expect(200);
+
+      expect(okRes.body.cargoCompany).toBe('Aras Kargo');
+      expect(mockCompanyInfoService.updateCompanyInfo).toHaveBeenCalledWith({
+        cargoCompany: 'Aras Kargo',
+        returnShippingPolicy: 'Anlaşmalı kargo ile iade ücretsizdir.',
+      });
+    });
   });
 });

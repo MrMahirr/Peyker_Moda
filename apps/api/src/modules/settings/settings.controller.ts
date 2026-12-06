@@ -4,7 +4,9 @@ import { SettingsService } from './settings.service';
 import { TaxSettingsService } from './tax-settings.service';
 import { ShippingSettingsService } from './shipping-settings.service';
 import { PaymentSettingsService } from './payment-settings.service';
+import { CompanyInfoService } from './company-info.service';
 import {
+  UpdateCompanyInfoDto,
   UpdatePaymentSettingsDto,
   UpdateSettingsDto,
   UpdateShippingSettingsDto,
@@ -23,6 +25,7 @@ export class SettingsController {
     private readonly taxSettingsService: TaxSettingsService,
     private readonly shippingSettingsService: ShippingSettingsService,
     private readonly paymentSettingsService: PaymentSettingsService,
+    private readonly companyInfoService: CompanyInfoService,
   ) {}
 
   @Get()
@@ -81,5 +84,21 @@ export class SettingsController {
   @ApiOperation({ summary: 'Odeme ayarlarini guncelle (sadece admin)' })
   async updatePaymentSettings(@Body() dto: UpdatePaymentSettingsDto) {
     return this.paymentSettingsService.updateSettings(dto);
+  }
+
+  @Get('company')
+  @Roles('admin', 'manager')
+  @ApiOperation({ summary: 'Sirket kunyesi bilgilerini getir' })
+  async getCompanyInfo() {
+    return this.companyInfoService.getCompanyInfo();
+  }
+
+  @Patch('company')
+  @Roles('admin')
+  @ApiOperation({
+    summary: 'Sirket kunyesi bilgilerini guncelle (sadece admin)',
+  })
+  async updateCompanyInfo(@Body() dto: UpdateCompanyInfoDto) {
+    return this.companyInfoService.updateCompanyInfo(dto);
   }
 }

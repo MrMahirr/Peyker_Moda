@@ -16,10 +16,19 @@ import {
   IsIn,
   IsBoolean,
   IsBooleanString,
+  IsDefined,
+  IsObject,
+  Equals,
 } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional, PartialType } from '@nestjs/swagger';
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import { PaymentMethod } from '@prisma/client';
+import { LEGAL_CONTRACTS_VERSION } from '../../../common/constants/legal.constants';
+
+const PreserveRawInput = () =>
+  Transform(
+    ({ obj, key }) => (obj as Record<string, unknown> | undefined)?.[key],
+  );
 
 export const ALLOWED_CHECKOUT_PAYMENT_METHODS = [
   PaymentMethod.CASH,
@@ -103,6 +112,26 @@ export class ShippingAddressDto {
   postalCode?: string;
 }
 
+export class LegalConsentDto {
+  @ApiProperty({ example: LEGAL_CONTRACTS_VERSION })
+  @PreserveRawInput()
+  @IsString({ message: 'Sözleşme sürümü metin olmalıdır.' })
+  @IsNotEmpty({ message: 'Sözleşme sürümü zorunludur.' })
+  version: string;
+
+  @ApiProperty({ example: true })
+  @PreserveRawInput()
+  @IsBoolean({ message: 'Ön bilgilendirme formunu onaylamalısınız.' })
+  @Equals(true, { message: 'Ön bilgilendirme formunu onaylamalısınız.' })
+  preInformationAccepted: boolean;
+
+  @ApiProperty({ example: true })
+  @PreserveRawInput()
+  @IsBoolean({ message: 'Mesafeli satış sözleşmesini onaylamalısınız.' })
+  @Equals(true, { message: 'Mesafeli satış sözleşmesini onaylamalısınız.' })
+  distanceSalesAccepted: boolean;
+}
+
 export class CheckoutDto {
   @ApiProperty({ type: [CartItemDto] })
   @IsArray()
@@ -147,6 +176,16 @@ export class CheckoutDto {
   @IsNumber({}, { message: 'Beklenen toplam tutar sayısal olmalıdır' })
   @Min(0, { message: 'Beklenen toplam tutar negatif olamaz' })
   expectedTotal?: number;
+
+  @ApiProperty({ type: LegalConsentDto })
+  @IsDefined({
+    message:
+      'Ön bilgilendirme formu ve mesafeli satış sözleşmesini onaylamalısınız.',
+  })
+  @IsObject({ message: 'Yasal onay bilgileri geçersiz.' })
+  @ValidateNested()
+  @Type(() => LegalConsentDto)
+  legalConsent: LegalConsentDto;
 }
 
 // ========== PRODUCT QUERY ==========
@@ -264,12 +303,79 @@ export class CustomerRegisterDto {
   @IsString()
   @MaxLength(128, { message: 'Şifre en fazla 128 karakter olabilir' })
   password: string;
+
+  @ApiProperty({ example: true })
+  @PreserveRawInput()
+  @IsBoolean({
+    message:
+      'Kişisel verilerin işlenmesine ilişkin aydınlatma metnini okuduğunuzu onaylamalısınız.',
+  })
+  @Equals(true, {
+    message:
+      'Kişisel verilerin işlenmesine ilişkin aydınlatma metnini okuduğunuzu onaylamalısınız.',
+  })
+  kvkkAcknowledged: boolean;
+
+  @ApiPropertyOptional({ example: false })
+  @IsOptional()
+  @PreserveRawInput()
+  @IsBoolean({
+    message:
+      'Ticari elektronik ileti izni geçerli bir boolean değer olmalıdır.',
+  })
+  marketingConsent?: boolean;
 }
 
 export class GoogleLoginDto {
   @ApiProperty({ example: 'eyJhbGciOi...' })
   @IsString()
   idToken: string;
+
+  @ApiPropertyOptional({ example: true })
+  @IsOptional()
+  @PreserveRawInput()
+  @IsBoolean({
+    message: 'Aydınlatma metni onayı geçerli bir boolean değer olmalıdır.',
+  })
+  kvkkAcknowledged?: boolean;
+
+  @ApiPropertyOptional({ example: false })
+  @IsOptional()
+  @PreserveRawInput()
+  @IsBoolean({
+    message:
+      'Ticari elektronik ileti izni geçerli bir boolean değer olmalıdır.',
+  })
+  marketingConsent?: boolean;
+}
+
+export class UpdateCustomerProfileDto {
+  @ApiPropertyOptional({ example: 'Ahmet' })
+  @IsOptional()
+  @IsString({ message: 'Ad metin olmalıdır' })
+  @MaxLength(100, { message: 'Ad en fazla 100 karakter olabilir' })
+  firstName?: string;
+
+  @ApiPropertyOptional({ example: 'Yılmaz' })
+  @IsOptional()
+  @IsString({ message: 'Soyad metin olmalıdır' })
+  @MaxLength(100, { message: 'Soyad en fazla 100 karakter olabilir' })
+  lastName?: string;
+
+  @ApiPropertyOptional({ example: '05551234567' })
+  @IsOptional()
+  @IsString({ message: 'Telefon numarası metin olmalıdır' })
+  @MaxLength(20, { message: 'Telefon numarası en fazla 20 karakter olabilir' })
+  phone?: string;
+
+  @ApiPropertyOptional({ example: true })
+  @IsOptional()
+  @PreserveRawInput()
+  @IsBoolean({
+    message:
+      'Ticari elektronik ileti izni geçerli bir boolean değer olmalıdır.',
+  })
+  marketingConsent?: boolean;
 }
 
 export class TrackOrderDto {

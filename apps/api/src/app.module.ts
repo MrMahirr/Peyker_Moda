@@ -54,6 +54,7 @@ import { SuppliersModule } from './modules/suppliers/suppliers.module';
 
 // Faz 9: Storefront
 import { StorefrontModule } from './modules/storefront/storefront.module';
+import { LegalModule } from './modules/legal/legal.module';
 
 // Faz 5.2: Invoices
 import { InvoicesModule } from './modules/invoices/invoices.module';
@@ -156,6 +157,7 @@ import { NotificationsModule } from './modules/notifications/notifications.modul
 
     // Faz 9: Storefront (Public API)
     StorefrontModule,
+    LegalModule,
 
     PaymentModule,
 

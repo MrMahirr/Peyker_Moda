@@ -37,6 +37,16 @@ import {
   ShippingSettingsService,
 } from '../settings/shipping-settings.service';
 import {
+  CompanyInfo,
+  CompanyInfoService,
+  DEFAULT_COMPANY_INFO_FIELDS,
+  assertCompanyInfoCompleteForOrders,
+  buildCompanyInfo,
+} from '../settings/company-info.service';
+import { LEGAL_CONTRACTS_VERSION } from '../../common/constants/legal.constants';
+import { LegalDocumentBuilderService } from '../legal/legal-document-builder.service';
+import { parseFrozenContractSnapshot } from '../legal/legal.types';
+import {
   DEFAULT_TAX_RATE,
   allocateOrderVat,
   computeInclusiveVat,
@@ -137,6 +147,9 @@ export function normalizeGuestIdentity(
 @Injectable()
 export class StorefrontService {
   private readonly logger = new Logger(StorefrontService.name);
+  private readonly fallbackLegalDocumentBuilder =
+    new LegalDocumentBuilderService();
+  private readonly fallbackIncompleteLogAt = new Map<string, number>();
 
   constructor(
     private prisma: PrismaService,
@@ -158,7 +171,15 @@ export class StorefrontService {
     private redisService?: RedisService,
     @Optional()
     private shippingSettingsService?: ShippingSettingsService,
+    @Optional()
+    private companyInfoService?: CompanyInfoService,
+    @Optional()
+    private legalDocumentBuilder?: LegalDocumentBuilderService,
   ) {}
+
+  private getLegalDocumentBuilder(): LegalDocumentBuilderService {
+    return this.legalDocumentBuilder ?? this.fallbackLegalDocumentBuilder;
+  }
 
   private getOrderReservationHours(): number {
     const configured =
@@ -197,6 +218,36 @@ export class StorefrontService {
       standardCost: DEFAULT_SHIPPING_STANDARD_COST,
       freeThreshold: DEFAULT_SHIPPING_FREE_THRESHOLD,
       taxRate: DEFAULT_SHIPPING_TAX_RATE,
+    };
+  }
+
+  private async getCurrentCompanyInfo(): Promise<CompanyInfo> {
+    if (this.companyInfoService) {
+      return this.companyInfoService.getCompanyInfo();
+    }
+    return buildCompanyInfo({ ...DEFAULT_COMPANY_INFO_FIELDS });
+  }
+
+  private ensureCompanyInfoComplete(companyInfo: CompanyInfo): void {
+    if (
+      this.companyInfoService &&
+      typeof this.companyInfoService.assertCompleteForOrders === 'function'
+    ) {
+      this.companyInfoService.assertCompleteForOrders(companyInfo);
+      return;
+    }
+    assertCompanyInfoCompleteForOrders(
+      companyInfo,
+      this.logger,
+      this.fallbackIncompleteLogAt,
+    );
+  }
+
+  async getCompanyInfo(): Promise<CompanyInfo & { legalVersion: string }> {
+    const companyInfo = await this.getCurrentCompanyInfo();
+    return {
+      ...companyInfo,
+      legalVersion: LEGAL_CONTRACTS_VERSION,
     };
   }
 
@@ -252,11 +303,18 @@ export class StorefrontService {
       if (!customer.googleId) {
         customer = await this.prisma.customer.update({
           where: { id: customer.id },
-          data: { googleId },
+          data: {
+            googleId,
+            ...(customer.kvkkAcknowledgedAt == null
+              ? { kvkkAcknowledgedAt: new Date() }
+              : {}),
+          },
         });
       }
     } else {
-      // Create a new customer
+      // Create a new customer (Google butonunda KVKK aydınlatma bilgilendirmesi yapıldığından ilk kayıtta zaman damgası yazılır)
+      const now = new Date();
+      const marketingConsent = dto.marketingConsent === true;
       customer = await this.prisma.customer.create({
         data: {
           email,
@@ -264,6 +322,10 @@ export class StorefrontService {
           firstName,
           lastName,
           isActive: true,
+          kvkkAcknowledgedAt: now,
+          marketingConsent,
+          marketingConsentAt: marketingConsent ? now : null,
+          marketingConsentChannel: marketingConsent ? 'register' : null,
         },
       });
     }
@@ -330,6 +392,12 @@ export class StorefrontService {
   }
 
   async registerCustomer(dto: CustomerRegisterDto) {
+    if (dto.kvkkAcknowledged !== true) {
+      throw new BadRequestException(
+        'Kişisel verilerin işlenmesine ilişkin aydınlatma metnini okuduğunuzu onaylamalısınız.',
+      );
+    }
+
     const existingCustomer = await this.prisma.customer.findFirst({
       where: { email: dto.email },
     });
@@ -339,14 +407,20 @@ export class StorefrontService {
     }
 
     const hashedPassword = await bcrypt.hash(dto.password, 12);
+    const now = new Date();
+    const marketingConsent = dto.marketingConsent === true;
 
-    const customer = await this.prisma.customer.create({
+    await this.prisma.customer.create({
       data: {
         firstName: dto.firstName,
         lastName: dto.lastName,
         email: dto.email,
         phone: dto.phone,
         password: hashedPassword,
+        kvkkAcknowledgedAt: now,
+        marketingConsent,
+        marketingConsentAt: marketingConsent ? now : null,
+        marketingConsentChannel: marketingConsent ? 'register' : null,
       },
     });
 
@@ -842,7 +916,12 @@ export class StorefrontService {
 
   async updateCustomerProfile(
     customerId: string,
-    data: { firstName?: string; lastName?: string; phone?: string },
+    data: {
+      firstName?: string;
+      lastName?: string;
+      phone?: string;
+      marketingConsent?: boolean;
+    },
   ) {
     const customer = await this.prisma.customer.findUnique({
       where: { id: customerId },
@@ -860,6 +939,16 @@ export class StorefrontService {
       }
     }
 
+    const marketingConsentUpdate =
+      data.marketingConsent !== undefined &&
+      data.marketingConsent !== Boolean(customer.marketingConsent)
+        ? {
+            marketingConsent: data.marketingConsent,
+            marketingConsentAt: new Date(),
+            marketingConsentChannel: 'profile' as const,
+          }
+        : {};
+
     const updated = await this.prisma.customer.update({
       where: { id: customerId },
       data: {
@@ -868,6 +957,7 @@ export class StorefrontService {
         lastName:
           data.lastName !== undefined ? data.lastName : customer.lastName,
         phone: data.phone !== undefined ? data.phone : customer.phone,
+        ...marketingConsentUpdate,
       },
     });
 
@@ -1266,6 +1356,63 @@ export class StorefrontService {
     };
   }
 
+  /**
+   * Sepet + kargo + KDV hesabını tek yerde üretir.
+   * Hem checkout hem de POST /store/legal/checkout-preview tarafından ortak kullanılır (DRY).
+   */
+  async calculateCheckoutPricing(params: {
+    items: CartItemDto[];
+    couponCode?: string;
+    customerId?: string;
+    customerGroupId?: string | null;
+    throwOnCouponError?: boolean;
+  }) {
+    const effectiveGroupId = await this.resolveCustomerGroupId(
+      params.customerId,
+      params.customerGroupId,
+    );
+    const shippingSettings = await this.getCurrentShippingSettings();
+
+    const cart = await this.calculateCart(
+      params.items,
+      params.couponCode,
+      effectiveGroupId,
+      params.customerId,
+      {
+        throwOnCouponError: params.throwOnCouponError,
+        shippingSettings,
+      },
+    );
+
+    const currentTaxRate = await this.getCurrentTaxRate();
+
+    // KDV anlık görüntüsü: ürün satırları + kargo KDV'si
+    // İnvariant: sum(line.taxAmount) + shippingTaxAmount === order.taxAmount
+    const vatAllocation = allocateOrderVat(
+      cart.items.map((item) => ({ lineTotalCents: toCents(item.total) })),
+      toCents(cart.discount),
+      currentTaxRate,
+    );
+    const shippingTaxRate = shippingSettings.taxRate;
+    const shippingTaxCents = computeInclusiveVat(
+      toCents(cart.shippingCost),
+      shippingTaxRate,
+    );
+    const shippingTaxAmount = fromCents(shippingTaxCents);
+    const totalOrderTaxAmount = fromCents(
+      vatAllocation.orderTaxCents + shippingTaxCents,
+    );
+
+    return {
+      cart,
+      shippingSettings,
+      vatAllocation,
+      shippingTaxRate,
+      shippingTaxAmount,
+      totalOrderTaxAmount,
+    };
+  }
+
   private extractCouponErrorMessage(error: unknown): string {
     if (error && typeof error === 'object' && 'getResponse' in error) {
       const response = (error as { getResponse: () => unknown }).getResponse();
@@ -1342,6 +1489,35 @@ export class StorefrontService {
     return true;
   }
 
+  private validateCheckoutLegalConsent(
+    legalConsent: CheckoutDto['legalConsent'] | undefined,
+  ): void {
+    if (
+      !legalConsent ||
+      typeof legalConsent !== 'object' ||
+      legalConsent.preInformationAccepted !== true ||
+      legalConsent.distanceSalesAccepted !== true
+    ) {
+      throw new BadRequestException(
+        'Ön bilgilendirme formu ve mesafeli satış sözleşmesini onaylamalısınız.',
+      );
+    }
+
+    if (
+      typeof legalConsent.version !== 'string' ||
+      legalConsent.version.trim() === ''
+    ) {
+      throw new BadRequestException('Sözleşme sürümü zorunludur.');
+    }
+
+    if (legalConsent.version.trim() !== LEGAL_CONTRACTS_VERSION) {
+      throw new ConflictException({
+        code: 'LEGAL_VERSION_CHANGED',
+        message: 'Sözleşme metinleri güncellendi, lütfen yeniden onaylayın.',
+      });
+    }
+  }
+
   /**
    * Checkout (sipariş oluştur)
    */
@@ -1350,7 +1526,13 @@ export class StorefrontService {
     customerId?: string,
     customerGroupId?: string | null,
     rawIdempotencyKey?: string | string[],
+    clientIp?: string,
   ): Promise<CheckoutResponse> {
+    const companyInfo = await this.getCurrentCompanyInfo();
+    this.ensureCompanyInfoComplete(companyInfo);
+
+    this.validateCheckoutLegalConsent(checkoutDto.legalConsent);
+
     const normalizedIdempotencyKey =
       this.validateAndNormalizeIdempotencyKey(rawIdempotencyKey);
     const idempotencyRedisKey = normalizedIdempotencyKey
@@ -1435,8 +1617,10 @@ export class StorefrontService {
     try {
       const result = await this.executeCheckoutCore(
         checkoutDto,
+        companyInfo,
         customerId,
         customerGroupId,
+        clientIp,
       );
 
       if (lockAcquired && idempotencyRedisKey && this.redisService) {
@@ -1482,8 +1666,10 @@ export class StorefrontService {
 
   private async executeCheckoutCore(
     checkoutDto: CheckoutDto,
+    companyInfo: CompanyInfo,
     customerId?: string,
     customerGroupId?: string | null,
+    clientIp?: string,
   ): Promise<CheckoutResponse> {
     if (!OFFLINE_CHECKOUT_PAYMENT_METHODS.has(checkoutDto.paymentMethod)) {
       const paymentConfig = await this.paymentService?.getPaymentConfig();
@@ -1543,16 +1729,21 @@ export class StorefrontService {
       }
     }
 
-    const shippingSettings = await this.getCurrentShippingSettings();
+    const pricing = await this.calculateCheckoutPricing({
+      items: checkoutDto.items,
+      couponCode: checkoutDto.couponCode,
+      customerId: resolvedCustomerIdForCart,
+      customerGroupId: effectiveGroupId,
+      throwOnCouponError: true,
+    });
 
-    // Sepeti hesapla (checkout sırasında geçersiz kupon 400 ile reddedilir)
-    const cart = await this.calculateCart(
-      checkoutDto.items,
-      checkoutDto.couponCode,
-      effectiveGroupId,
-      resolvedCustomerIdForCart,
-      { throwOnCouponError: true, shippingSettings },
-    );
+    const {
+      cart,
+      vatAllocation,
+      shippingTaxRate,
+      shippingTaxAmount,
+      totalOrderTaxAmount,
+    } = pricing;
 
     if (
       checkoutDto.expectedTotal !== undefined &&
@@ -1567,185 +1758,191 @@ export class StorefrontService {
     }
 
     const variantQuantities = this.getCartVariantQuantities(checkoutDto.items);
-    const currentTaxRate = await this.getCurrentTaxRate();
-
-    // KDV anlık görüntüsü: ürün satırları + kargo KDV'si
-    // İnvariant: sum(line.taxAmount) + shippingTaxAmount === order.taxAmount
-    const vatAllocation = allocateOrderVat(
-      cart.items.map((item) => ({ lineTotalCents: toCents(item.total) })),
-      toCents(cart.discount),
-      currentTaxRate,
-    );
-    const shippingTaxRate = shippingSettings.taxRate;
-    const shippingTaxCents = computeInclusiveVat(
-      toCents(cart.shippingCost),
-      shippingTaxRate,
-    );
-    const shippingTaxAmount = fromCents(shippingTaxCents);
-    const totalOrderTaxAmount = fromCents(
-      vatAllocation.orderTaxCents + shippingTaxCents,
-    );
 
     // Kupon kodu yalnızca fiili indirim > 0 olduğunda siparişe kaydedilir ve kullanım sayılır
     const appliedCouponCode =
       cart.discount > 0 && cart.coupon?.code ? cart.coupon.code : null;
 
     // Sipariş numarası
-    const order = await this.prisma.$transaction(async (tx) => {
-      // Kilit sırası: misafir kimlik kilidi → kupon FOR UPDATE kilidi → stok düşümü.
-      // Aynı misafir kimliğiyle eşzamanlı ilk siparişleri sıraya sokarak tek misafir kaydı kullanılmasını sağlar.
-      if (
-        !customerId &&
-        guestIdentity &&
-        (guestIdentity.email || guestIdentity.phone)
-      ) {
-        const txWithRaw = tx as Prisma.TransactionClient;
-        if (typeof txWithRaw.$executeRaw === 'function') {
-          await txWithRaw.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${guestIdentity.lockKey}))`;
+    const { order, contractSnapshot: frozenContractSnapshot } =
+      await this.prisma.$transaction(async (tx) => {
+        // Kilit sırası: misafir kimlik kilidi → kupon FOR UPDATE kilidi → stok düşümü.
+        // Aynı misafir kimliğiyle eşzamanlı ilk siparişleri sıraya sokarak tek misafir kaydı kullanılmasını sağlar.
+        if (
+          !customerId &&
+          guestIdentity &&
+          (guestIdentity.email || guestIdentity.phone)
+        ) {
+          const txWithRaw = tx as Prisma.TransactionClient;
+          if (typeof txWithRaw.$executeRaw === 'function') {
+            await txWithRaw.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${guestIdentity.lockKey}))`;
+          }
         }
-      }
 
-      const orderNumber = await this.generateUniqueOrderNumber(tx);
-      const barcodeValue = await this.generateUniqueBarcodeValue(tx);
+        const orderNumber = await this.generateUniqueOrderNumber(tx);
+        const barcodeValue = await this.generateUniqueBarcodeValue(tx);
 
-      // Müşteri bul veya oluştur (misafir siparişleri yalnızca misafir kayda bağlanır)
-      let customer;
+        // Müşteri bul veya oluştur (misafir siparişleri yalnızca misafir kayda bağlanır)
+        let customer;
 
-      if (customerId) {
-        customer = await tx.customer.findUnique({
-          where: { id: customerId },
-        });
-      } else if (guestIdentity) {
-        if (guestIdentity.phone) {
-          customer = await tx.customer.findFirst({
-            where: {
-              phone: guestIdentity.phone,
-              password: null,
-              googleId: null,
+        if (customerId) {
+          customer = await tx.customer.findUnique({
+            where: { id: customerId },
+          });
+        } else if (guestIdentity) {
+          if (guestIdentity.phone) {
+            customer = await tx.customer.findFirst({
+              where: {
+                phone: guestIdentity.phone,
+                password: null,
+                googleId: null,
+              },
+            });
+          }
+
+          if (!customer && guestIdentity.email) {
+            customer = await tx.customer.findFirst({
+              where: {
+                email: guestIdentity.email,
+                password: null,
+                googleId: null,
+              },
+            });
+          }
+        }
+
+        if (!customer) {
+          const [firstName, ...lastNameParts] =
+            checkoutDto.shippingAddress.fullName.split(' ');
+          customer = await tx.customer.create({
+            data: {
+              firstName,
+              lastName: lastNameParts.join(' ') || '',
+              phone: guestIdentity
+                ? guestIdentity.phone
+                : checkoutDto.shippingAddress.phone,
+              email: guestIdentity
+                ? guestIdentity.email
+                : checkoutDto.shippingAddress.email,
+              address: checkoutDto.shippingAddress.address,
+              city: checkoutDto.shippingAddress.city,
+              district: checkoutDto.shippingAddress.district,
             },
           });
         }
 
-        if (!customer && guestIdentity.email) {
-          customer = await tx.customer.findFirst({
-            where: {
-              email: guestIdentity.email,
-              password: null,
-              googleId: null,
-            },
-          });
-        }
-      }
-
-      if (!customer) {
-        const [firstName, ...lastNameParts] =
-          checkoutDto.shippingAddress.fullName.split(' ');
-        customer = await tx.customer.create({
-          data: {
-            firstName,
-            lastName: lastNameParts.join(' ') || '',
-            phone: guestIdentity
-              ? guestIdentity.phone
-              : checkoutDto.shippingAddress.phone,
-            email: guestIdentity
-              ? guestIdentity.email
-              : checkoutDto.shippingAddress.email,
-            address: checkoutDto.shippingAddress.address,
-            city: checkoutDto.shippingAddress.city,
-            district: checkoutDto.shippingAddress.district,
-          },
-        });
-      }
-
-      // Kupon kullanımını transaction içinde atomik olarak artır ve geçerliliği yeniden doğrula
-      if (appliedCouponCode) {
-        await this.campaignsService.useCoupon(
-          appliedCouponCode,
-          tx,
-          customer.id,
-        );
-      }
-
-      // Kapıda ödeme (CASH) hariç ödenmemiş online siparişler için stok rezervasyon süresi
-      const reservationExpiresAt =
-        checkoutDto.paymentMethod !== PaymentMethod.CASH
-          ? new Date(
-              Date.now() + this.getOrderReservationHours() * 60 * 60 * 1000,
-            )
-          : null;
-
-      // Sipariş oluştur
-      const order = await tx.order.create({
-        data: {
-          orderNumber,
-          barcodeValue,
-          customerId: customer.id,
-          subtotal: cart.subtotal,
-          discountAmount: cart.discount,
-          shippingCost: cart.shippingCost,
-          shippingTaxRate,
-          shippingTaxAmount,
-          totalAmount: cart.total,
-          taxRate: vatAllocation.taxRate,
-          taxAmount: totalOrderTaxAmount,
-          ...(reservationExpiresAt ? { reservationExpiresAt } : {}),
-          couponCode: appliedCouponCode,
-          shippingAddress: checkoutDto.shippingAddress as any,
-          notes: checkoutDto.notes,
-          source: OrderSource.ONLINE,
-          status: OrderStatus.PENDING,
-          paymentStatus: PaymentStatus.PENDING,
-          payments: {
-            create: {
-              amount: cart.total,
-              method: checkoutDto.paymentMethod,
-              kind: PaymentKind.CHARGE,
-              status: PaymentStatus.PENDING,
-            },
-          },
-          items: {
-            create: cart.items.map((item, idx) => ({
-              variantId: item.variantId,
-              quantity: item.quantity,
-              unitPrice: item.unitPrice,
-              total: item.total,
-              taxRate: vatAllocation.lines[idx].taxRate,
-              taxAmount: vatAllocation.lines[idx].taxAmount,
-            })),
-          },
-        },
-        include: {
-          items: true,
-          customer: {
-            select: { firstName: true, lastName: true, phone: true },
-          },
-        },
-      });
-
-      // Stokları düşür
-      for (const [variantId, quantity] of variantQuantities.entries()) {
-        const stockUpdate = await tx.variant.updateMany({
-          where: {
-            id: variantId,
-            isActive: true,
-            stock: { gte: quantity },
-            product: {
-              ...NOT_DELETED,
-              isActive: true,
-            },
-          },
-          data: { stock: { decrement: quantity } },
-        });
-
-        if (stockUpdate.count !== 1) {
-          throw new BadRequestException(
-            `Yetersiz stok veya ürün satışta değil: ${variantId}`,
+        // Kupon kullanımını transaction içinde atomik olarak artır ve geçerliliği yeniden doğrula
+        if (appliedCouponCode) {
+          await this.campaignsService.useCoupon(
+            appliedCouponCode,
+            tx,
+            customer.id,
           );
         }
-      }
 
-      return order;
-    });
+        // Kapıda ödeme (CASH) hariç ödenmemiş online siparişler için stok rezervasyon süresi
+        const reservationExpiresAt =
+          checkoutDto.paymentMethod !== PaymentMethod.CASH
+            ? new Date(
+                Date.now() + this.getOrderReservationHours() * 60 * 60 * 1000,
+              )
+            : null;
+
+        const legalConsentAcceptedAt = new Date();
+        const contractSnapshot =
+          this.getLegalDocumentBuilder().buildFrozenOrderContractSnapshot({
+            version: LEGAL_CONTRACTS_VERSION,
+            acceptedAt: legalConsentAcceptedAt,
+            orderNumber,
+            companyInfo,
+            shippingAddress: checkoutDto.shippingAddress,
+            customerEmail: customer?.email ?? null,
+            items: cart.items,
+            subtotal: cart.subtotal,
+            discountAmount: cart.discount,
+            shippingCost: cart.shippingCost,
+            totalAmount: cart.total,
+            taxAmount: totalOrderTaxAmount,
+            paymentMethod: checkoutDto.paymentMethod,
+          });
+
+        // Sipariş oluştur
+        const order = await tx.order.create({
+          data: {
+            orderNumber,
+            barcodeValue,
+            customerId: customer.id,
+            subtotal: cart.subtotal,
+            discountAmount: cart.discount,
+            shippingCost: cart.shippingCost,
+            shippingTaxRate,
+            shippingTaxAmount,
+            totalAmount: cart.total,
+            taxRate: vatAllocation.taxRate,
+            taxAmount: totalOrderTaxAmount,
+            ...(reservationExpiresAt ? { reservationExpiresAt } : {}),
+            couponCode: appliedCouponCode,
+            shippingAddress: checkoutDto.shippingAddress as any,
+            notes: checkoutDto.notes,
+            legalConsentVersion: LEGAL_CONTRACTS_VERSION,
+            legalConsentAcceptedAt,
+            legalConsentIp: clientIp?.trim() || null,
+            contractSnapshot:
+              contractSnapshot as unknown as Prisma.InputJsonValue,
+            source: OrderSource.ONLINE,
+            status: OrderStatus.PENDING,
+            paymentStatus: PaymentStatus.PENDING,
+            payments: {
+              create: {
+                amount: cart.total,
+                method: checkoutDto.paymentMethod,
+                kind: PaymentKind.CHARGE,
+                status: PaymentStatus.PENDING,
+              },
+            },
+            items: {
+              create: cart.items.map((item, idx) => ({
+                variantId: item.variantId,
+                quantity: item.quantity,
+                unitPrice: item.unitPrice,
+                total: item.total,
+                taxRate: vatAllocation.lines[idx].taxRate,
+                taxAmount: vatAllocation.lines[idx].taxAmount,
+              })),
+            },
+          },
+          include: {
+            items: true,
+            customer: {
+              select: { firstName: true, lastName: true, phone: true },
+            },
+          },
+        });
+
+        // Stokları düşür
+        for (const [variantId, quantity] of variantQuantities.entries()) {
+          const stockUpdate = await tx.variant.updateMany({
+            where: {
+              id: variantId,
+              isActive: true,
+              stock: { gte: quantity },
+              product: {
+                ...NOT_DELETED,
+                isActive: true,
+              },
+            },
+            data: { stock: { decrement: quantity } },
+          });
+
+          if (stockUpdate.count !== 1) {
+            throw new BadRequestException(
+              `Yetersiz stok veya ürün satışta değil: ${variantId}`,
+            );
+          }
+        }
+
+        return { order, contractSnapshot };
+      });
 
     this.logger.log(`Yeni online sipariş: ${order.orderNumber}`);
 
@@ -1755,6 +1952,7 @@ export class StorefrontService {
         const shippingAddr = checkoutDto.shippingAddress;
         if (shippingAddr.email) {
           await this.emailService.sendOrderConfirmation(shippingAddr.email, {
+            orderId: order.id,
             orderNumber: order.orderNumber,
             customerName: shippingAddr.fullName,
             items: cart.items.map((item) => ({
@@ -1764,6 +1962,8 @@ export class StorefrontService {
             })),
             totalAmount: Number(cart.total),
             shippingAddress: `${shippingAddr.address}, ${shippingAddr.district}/${shippingAddr.city}`,
+            companyInfo,
+            contractDocuments: frozenContractSnapshot.documents,
           });
         }
       } catch (emailError: any) {
@@ -1823,6 +2023,40 @@ export class StorefrontService {
     }
 
     return toStorefrontOrderPaymentStatus(order);
+  }
+
+  /**
+   * Müşteri siparişine ait mesafeli satış sözleşmesi anlık görüntüsünü getir (sahiplik kontrollü)
+   */
+  async getOrderContract(customerId: string, orderId: string) {
+    const order = await this.prisma.order.findFirst({
+      where: {
+        customerId,
+        OR: [{ id: orderId }, { orderNumber: orderId }],
+      },
+      select: {
+        orderNumber: true,
+        createdAt: true,
+        contractSnapshot: true,
+      },
+    });
+
+    if (!order) {
+      throw new NotFoundException('Sipariş bulunamadı');
+    }
+
+    const frozen = parseFrozenContractSnapshot(order.contractSnapshot);
+    if (!frozen) {
+      throw new NotFoundException('Bu sipariş için sözleşme kaydı yok.');
+    }
+
+    return {
+      orderNumber: order.orderNumber,
+      createdAt: order.createdAt,
+      version: frozen.version,
+      acceptedAt: frozen.acceptedAt,
+      documents: frozen.documents,
+    };
   }
 
   /**

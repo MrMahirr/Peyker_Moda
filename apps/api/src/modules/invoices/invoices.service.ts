@@ -10,10 +10,15 @@ import { CreateInvoiceDto } from './dto';
 import { InvoiceStatus } from '@prisma/client';
 import {
   DEFAULT_BUSINESS_TIMEZONE,
+  PDF_FONT_BOLD,
+  PDF_FONT_REGULAR,
   allocateProportionally,
   computeInclusiveVat,
   extractIncludedVat,
+  formatMoneyTr,
   fromCents,
+  measurePdfTableRowHeight,
+  registerTurkishPdfFonts,
   toBusinessDayRange,
   toCents,
 } from '../../common/utils';
@@ -731,7 +736,6 @@ export class InvoicesService {
     const safeInvoiceNo = this.sanitizePathSegment(invoice.invoiceNo);
     const fileName = `invoice-${safeInvoiceNo}.pdf`;
     const { uploadDir, filePath } = this.resolveSafeInvoicePdfPath(fileName);
-    const fontsDir = path.join(process.cwd(), 'fonts');
 
     if (!fs.existsSync(uploadDir)) {
       fs.mkdirSync(uploadDir, { recursive: true });
@@ -753,20 +757,7 @@ export class InvoicesService {
     const sPhone = settingsMap['storePhone'] || '+90 (555) 123 45 67';
 
     // Font Kayıtları (Türkçe Karakter Desteği İçin)
-    const regularFontPath = path.join(fontsDir, 'Roboto-Regular.ttf');
-    const boldFontPath = path.join(fontsDir, 'Roboto-Bold.ttf');
-
-    if (fs.existsSync(regularFontPath)) {
-      doc.registerFont('Roboto', regularFontPath);
-    } else {
-      doc.registerFont('Roboto', 'Helvetica'); // Fallback
-    }
-
-    if (fs.existsSync(boldFontPath)) {
-      doc.registerFont('Roboto-Bold', boldFontPath);
-    } else {
-      doc.registerFont('Roboto-Bold', 'Helvetica-Bold'); // Fallback
-    }
+    registerTurkishPdfFonts(doc);
 
     const stream = fs.createWriteStream(filePath);
 
@@ -872,26 +863,55 @@ export class InvoicesService {
 
     // --- TABLO BAŞLIĞI (HEADER) ---
     let currentY = 260;
+    const invoiceMaxY = 700;
+    const invoiceHeaderColumns = [
+      { label: 'Ürün Açıklaması', x: 65, width: 250, align: 'left' as const },
+      { label: 'Miktar', x: 320, width: 40, align: 'center' as const },
+      { label: 'Birim Fiyat', x: 380, width: 70, align: 'right' as const },
+      { label: 'Toplam', x: 460, width: 70, align: 'right' as const },
+    ];
+    const headerFontSize = 10;
+    const headerLineGap = 1.5;
+    const headerMetrics = measurePdfTableRowHeight(
+      doc,
+      invoiceHeaderColumns.map((col) => ({
+        text: col.label,
+        width: col.width,
+      })),
+      {
+        font: PDF_FONT_BOLD,
+        fontSize: headerFontSize,
+        lineGap: headerLineGap,
+        verticalPadding: 14,
+        minHeight: 30,
+      },
+    );
 
-    // Tablo başlık arkaplanı
-    doc.roundedRect(50, currentY, 495, 30, 4).fill(headerBgColor);
+    const drawTableHeader = () => {
+      const headerHeight = headerMetrics.rowHeight;
+      doc.roundedRect(50, currentY, 495, headerHeight, 4).fill(headerBgColor);
 
-    doc.fillColor(primaryColor).font('Roboto-Bold').fontSize(10);
-    // Pixel-perfect hizalamalar (Y koordinatına +10 vererek tam ortaya alıyoruz)
-    doc.text('Ürün Açıklaması', 65, currentY + 10);
-    doc.text('Miktar', 320, currentY + 10, { width: 40, align: 'center' });
-    doc.text('Birim Fiyat', 380, currentY + 10, { width: 70, align: 'right' });
-    doc.text('Toplam', 460, currentY + 10, { width: 70, align: 'right' });
+      doc.fillColor(primaryColor).font(PDF_FONT_BOLD).fontSize(headerFontSize);
+      invoiceHeaderColumns.forEach((col, colIdx) => {
+        const cellHeight = headerMetrics.cellHeights[colIdx] ?? 0;
+        const textY = currentY + Math.max(0, (headerHeight - cellHeight) / 2);
+        doc.text(col.label, col.x, textY, {
+          width: col.width,
+          align: col.align,
+          lineGap: headerLineGap,
+        });
+      });
 
-    currentY += 35; // Tablo gövdesine geçiş
+      currentY += headerHeight + 5; // Tablo gövdesine geçiş
+    };
+
+    drawTableHeader();
 
     // --- KALEMLER (ITEMS) ---
-    // Türkçe sayı formatı fonksiyonu
-    const formatMoney = (val: number) =>
-      new Intl.NumberFormat('tr-TR', {
-        style: 'currency',
-        currency: 'TRY',
-      }).format(val);
+    const formatMoney = formatMoneyTr;
+    const rowFontSize = 10;
+    const rowLineGap = 1.5;
+    const rowVerticalPadding = 10;
 
     const drawRow = (
       name: string,
@@ -900,33 +920,65 @@ export class InvoicesService {
       total: number,
       index: number,
     ) => {
-      // Şeritli arkaplan (Zebra striping)
-      if (index % 2 === 0) {
-        doc.rect(50, currentY - 5, 495, 25).fill(lightGray);
-      }
+      const qtyText = qty.toString();
+      const priceText = formatMoney(price);
+      const totalText = formatMoney(total);
 
-      doc.font('Roboto').fontSize(10).fillColor(secondaryColor);
-      doc.text(name, 65, currentY, { width: 250, height: 15, ellipsis: true });
-      doc.font('Roboto-Bold').fillColor(primaryColor);
-      doc.text(qty.toString(), 320, currentY, { width: 40, align: 'center' });
-      doc.font('Roboto').fillColor(secondaryColor);
-      doc.text(formatMoney(price), 380, currentY, {
-        width: 70,
-        align: 'right',
-      });
-      doc.font('Roboto-Bold').fillColor(primaryColor);
-      doc.text(formatMoney(total), 460, currentY, {
-        width: 70,
-        align: 'right',
-      });
+      const rowMetrics = measurePdfTableRowHeight(
+        doc,
+        [
+          { text: name, width: 250, font: PDF_FONT_REGULAR },
+          { text: qtyText, width: 40, font: PDF_FONT_BOLD },
+          { text: priceText, width: 70, font: PDF_FONT_REGULAR },
+          { text: totalText, width: 70, font: PDF_FONT_BOLD },
+        ],
+        {
+          font: PDF_FONT_REGULAR,
+          fontSize: rowFontSize,
+          lineGap: rowLineGap,
+          verticalPadding: rowVerticalPadding,
+          minHeight: 24,
+        },
+      );
 
-      currentY += 20;
-
-      // Eğer sayfa sonuna geldiyse yeni sayfa ekle
-      if (currentY > 700) {
+      // Eğer sayfa sonuna geldiyse yeni sayfa ekle ve başlığı yeniden çiz
+      if (currentY + rowMetrics.rowHeight > invoiceMaxY) {
         doc.addPage();
         currentY = 50;
+        drawTableHeader();
       }
+
+      // Şeritli arkaplan (Zebra striping)
+      if (index % 2 === 0) {
+        doc.rect(50, currentY, 495, rowMetrics.rowHeight).fill(lightGray);
+      }
+
+      const textY = currentY + rowVerticalPadding / 2;
+      doc
+        .font(PDF_FONT_REGULAR)
+        .fontSize(rowFontSize)
+        .fillColor(secondaryColor);
+      doc.text(name, 65, textY, { width: 250, lineGap: rowLineGap });
+      doc.font(PDF_FONT_BOLD).fillColor(primaryColor);
+      doc.text(qtyText, 320, textY, {
+        width: 40,
+        align: 'center',
+        lineGap: rowLineGap,
+      });
+      doc.font(PDF_FONT_REGULAR).fillColor(secondaryColor);
+      doc.text(priceText, 380, textY, {
+        width: 70,
+        align: 'right',
+        lineGap: rowLineGap,
+      });
+      doc.font(PDF_FONT_BOLD).fillColor(primaryColor);
+      doc.text(totalText, 460, textY, {
+        width: 70,
+        align: 'right',
+        lineGap: rowLineGap,
+      });
+
+      currentY += rowMetrics.rowHeight;
     };
 
     const pdfLines = this.resolvePdfInvoiceLines(invoice);
@@ -1175,12 +1227,21 @@ export class InvoicesService {
       fs.mkdirSync(uploadDir, { recursive: true });
     }
 
+    // Font Kayıtları (Türkçe Karakter Desteği İçin)
+    registerTurkishPdfFonts(doc);
+
     const stream = fs.createWriteStream(filePath);
 
     doc.pipe(stream);
 
-    doc.fontSize(20).text('Peyker Moda', { align: 'center' });
-    doc.fontSize(12).text('İade Faturası', { align: 'center' });
+    doc
+      .font(PDF_FONT_BOLD)
+      .fontSize(20)
+      .text('Peyker Moda', { align: 'center' });
+    doc
+      .font(PDF_FONT_REGULAR)
+      .fontSize(12)
+      .text('İade Faturası', { align: 'center' });
     doc.moveDown();
 
     doc.fontSize(10).text(`İade Fatura No: IADE-${orderNumber}`);
@@ -1205,7 +1266,7 @@ export class InvoicesService {
     doc.moveDown();
 
     doc
-      .font('Helvetica-Bold')
+      .font(PDF_FONT_BOLD)
       .fontSize(12)
       .text(
         `İade Edilecek Toplam Tutar: ${Number(order.totalAmount).toFixed(2)} TL`,

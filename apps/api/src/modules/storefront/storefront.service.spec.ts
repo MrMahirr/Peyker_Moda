@@ -30,6 +30,10 @@ import {
   DEFAULT_SHIPPING_TAX_RATE,
   ShippingSettingsService,
 } from '../settings/shipping-settings.service';
+import {
+  CompanyInfoService,
+  buildCompanyInfo,
+} from '../settings/company-info.service';
 import { StorefrontController } from './storefront.controller';
 import { CustomerJwtStrategy } from './strategies/customer-jwt.strategy';
 import {
@@ -58,6 +62,13 @@ import {
 } from '../price-lists/price-lists.types';
 import { PaymentService } from '../payment/payment.service';
 import { RedisService } from '../../redis/redis.service';
+import { LEGAL_CONTRACTS_VERSION } from '../../common/constants/legal.constants';
+
+const VALID_LEGAL_CONSENT = {
+  version: LEGAL_CONTRACTS_VERSION,
+  preInformationAccepted: true,
+  distanceSalesAccepted: true,
+};
 
 describe('StorefrontService - listing/detail/cart/checkout pricing, group price lists & card guard', () => {
   let service: StorefrontService;
@@ -218,6 +229,32 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
       getPaymentConfig: jest.fn().mockReturnValue({ cardPaymentEnabled: true }),
     };
 
+    const completeCompanyInfo = buildCompanyInfo({
+      legalName: 'Peyker Moda Tekstil Ltd. Şti.',
+      tradeName: 'Peyker Moda',
+      mersisNo: '0123456789012345',
+      taxOffice: 'Kadıköy Vergi Dairesi',
+      taxNumber: '1234567890',
+      tradeRegistryNo: '123456-5',
+      address: 'Bağdat Cad. No:123',
+      city: 'İstanbul',
+      district: 'Kadıköy',
+      postalCode: '34710',
+      phone: '+90 216 555 00 00',
+      email: 'info@peykermoda.com',
+      kepAddress: '',
+      returnAddress: '',
+      customerServiceHours: 'Hafta içi 09:00–18:00',
+      websiteUrl: 'https://peykermoda.com',
+      cargoCompany: 'Yurtiçi Kargo',
+      returnShippingPolicy:
+        'Anlaşmalı kargo firmamız ile iade gönderimi ücretsizdir.',
+    });
+    const companyInfoService = {
+      getCompanyInfo: jest.fn().mockResolvedValue(completeCompanyInfo),
+      assertCompleteForOrders: jest.fn(),
+    };
+
     service = new StorefrontService(
       prisma as unknown as PrismaService,
       campaignsService as unknown as CampaignsService,
@@ -234,6 +271,7 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
       taxSettingsService as unknown as TaxSettingsService,
       undefined,
       shippingSettingsService as unknown as ShippingSettingsService,
+      companyInfoService as unknown as CompanyInfoService,
     );
   });
 
@@ -332,6 +370,7 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
         city: 'İstanbul',
       },
       paymentMethod: PaymentMethod.CASH,
+      legalConsent: VALID_LEGAL_CONSENT,
     });
 
     const listingDisplayed =
@@ -652,6 +691,7 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
             city: 'İstanbul',
           },
           paymentMethod: PaymentMethod.CASH,
+          legalConsent: VALID_LEGAL_CONSENT,
         },
         'cust-vip-1',
         'group-vip',
@@ -694,6 +734,7 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
             city: 'İstanbul',
           },
           paymentMethod: PaymentMethod.CASH,
+          legalConsent: VALID_LEGAL_CONSENT,
         },
         'cust-vip-1',
       );
@@ -717,6 +758,7 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
         address: 'Moda Cd.',
         city: 'İstanbul',
       },
+      legalConsent: VALID_LEGAL_CONSENT,
     };
 
     it('rejects CREDIT_CARD checkout with 400 "Kartla ödeme şu anda kullanılamıyor" when provider is not configured', async () => {
@@ -1189,6 +1231,7 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
           city: 'Istanbul',
           district: 'Kadikoy',
         },
+        legalConsent: VALID_LEGAL_CONSENT,
       });
       const after = Date.now();
 
@@ -1216,6 +1259,7 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
           city: 'Istanbul',
           district: 'Kadikoy',
         },
+        legalConsent: VALID_LEGAL_CONSENT,
       });
       const codData = tx.order.create.mock.calls[1][0].data;
       expect(codData.reservationExpiresAt).toBeUndefined();
@@ -1238,6 +1282,7 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
           city: 'Ankara',
           district: 'Cankaya',
         },
+        legalConsent: VALID_LEGAL_CONSENT,
       });
 
       // Pre-cart lookup only matches guest-only customers
@@ -1335,6 +1380,7 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
           city: 'Istanbul',
           district: 'Kadikoy',
         },
+        legalConsent: VALID_LEGAL_CONSENT,
       });
 
       // Advisory lock called with normalised key
@@ -1389,6 +1435,7 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
             city: 'Istanbul',
             district: 'Kadikoy',
           },
+          legalConsent: VALID_LEGAL_CONSENT,
         },
         'auth-cust-1',
       );
@@ -1454,6 +1501,7 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
         lastName: 'Yılmaz',
         email: 'ayse@example.com',
         phone: '05551234567',
+        marketingConsent: false,
       });
       expect(profile).not.toHaveProperty('password');
       expect(profile).not.toHaveProperty('googleId');
@@ -1492,6 +1540,7 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
         lastName: 'Yılmaz',
         email: 'ayse@example.com',
         phone: '05551234567',
+        marketingConsent: false,
       });
     });
 
@@ -1616,6 +1665,7 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
             city: 'İstanbul',
           },
           paymentMethod: PaymentMethod.CASH,
+          legalConsent: VALID_LEGAL_CONSENT,
         }),
       ).rejects.toThrow(
         new BadRequestException('Ürün şu an satışta değil: Aktif Ürün'),
@@ -1653,6 +1703,7 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
             city: 'İstanbul',
           },
           paymentMethod: PaymentMethod.CASH,
+          legalConsent: VALID_LEGAL_CONSENT,
         }),
       ).rejects.toThrow(
         new BadRequestException(
@@ -1875,6 +1926,7 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
           lastName: 'Kaya',
           email: 'verified@example.com',
           phone: null,
+          marketingConsent: false,
         });
         expect(res.user).not.toHaveProperty('password');
         expect(res.user).not.toHaveProperty('notes');
@@ -2011,6 +2063,7 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
           shippingAddress: validAddress,
           paymentMethod: PaymentMethod.BANK_TRANSFER,
           notes: 'Kapıya bırakın',
+          legalConsent: VALID_LEGAL_CONSENT,
         },
         { type: 'body', metatype: CheckoutDto },
       );
@@ -2140,6 +2193,27 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
       const emailMock = opts?.emailService ?? {
         sendOrderConfirmation: jest.fn().mockResolvedValue(true),
       };
+      const completeCompanyInfo = buildCompanyInfo({
+        legalName: 'Peyker Moda Tekstil Ltd. Şti.',
+        tradeName: 'Peyker Moda',
+        mersisNo: '0123456789012345',
+        taxOffice: 'Kadıköy Vergi Dairesi',
+        taxNumber: '1234567890',
+        tradeRegistryNo: '123456-5',
+        address: 'Bağdat Cad. No:123',
+        city: 'İstanbul',
+        district: 'Kadıköy',
+        postalCode: '34710',
+        phone: '+90 216 555 00 00',
+        email: 'info@peykermoda.com',
+        kepAddress: '',
+        returnAddress: '',
+        customerServiceHours: 'Hafta içi 09:00–18:00',
+        websiteUrl: 'https://peykermoda.com',
+        cargoCompany: 'Yurtiçi Kargo',
+        returnShippingPolicy:
+          'Anlaşmalı kargo firmamız ile iade gönderimi ücretsizdir.',
+      });
       const svc = new StorefrontService(
         prisma as unknown as PrismaService,
         campaignsService as unknown as CampaignsService,
@@ -2155,6 +2229,11 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
         paymentService as unknown as PaymentService,
         taxSettingsService as unknown as TaxSettingsService,
         opts?.redisService as unknown as RedisService | undefined,
+        undefined,
+        {
+          getCompanyInfo: jest.fn().mockResolvedValue(completeCompanyInfo),
+          assertCompleteForOrders: jest.fn(),
+        } as unknown as CompanyInfoService,
       );
       return { svc, emailMock };
     };
@@ -2525,6 +2604,7 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
             shippingAddress: validShippingAddress,
             paymentMethod: PaymentMethod.CASH,
             expectedTotal: 550,
+            legalConsent: VALID_LEGAL_CONSENT,
           },
           'cust-1',
         );
@@ -2546,6 +2626,7 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
           shippingAddress: validShippingAddress,
           paymentMethod: PaymentMethod.CASH,
           expectedTotal: 600.005,
+          legalConsent: VALID_LEGAL_CONSENT,
         },
         'cust-1',
       );
@@ -2610,6 +2691,7 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
         items: [{ variantId: 'var-1', quantity: 1 }],
         shippingAddress: validShippingAddress,
         paymentMethod: PaymentMethod.CASH,
+        legalConsent: VALID_LEGAL_CONSENT,
       };
 
       // 1) İlk istek sipariş oluşturur ve yanıtı 24 saat (86400s) cache'ler
@@ -2687,6 +2769,7 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
           items: [{ variantId: 'var-1', quantity: 1 }],
           shippingAddress: validShippingAddress,
           paymentMethod: PaymentMethod.CREDIT_CARD,
+          legalConsent: VALID_LEGAL_CONSENT,
         },
         'cust-1',
       );
@@ -2698,6 +2781,7 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
           items: [{ variantId: 'var-1', quantity: 1 }],
           shippingAddress: validShippingAddress,
           paymentMethod: PaymentMethod.CASH,
+          legalConsent: VALID_LEGAL_CONSENT,
         },
         'cust-1',
       );
@@ -2709,6 +2793,7 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
           items: [{ variantId: 'var-1', quantity: 1 }],
           shippingAddress: validShippingAddress,
           paymentMethod: PaymentMethod.BANK_TRANSFER,
+          legalConsent: VALID_LEGAL_CONSENT,
         },
         'cust-1',
       );
@@ -2735,6 +2820,7 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
               phone: '02121234567',
             },
             paymentMethod: PaymentMethod.CREDIT_CARD,
+            legalConsent: VALID_LEGAL_CONSENT,
           },
           'cust-1',
         ),
@@ -2754,6 +2840,7 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
             phone: '02121234567',
           },
           paymentMethod: PaymentMethod.CASH,
+          legalConsent: VALID_LEGAL_CONSENT,
         },
         'cust-1',
       );
@@ -2864,6 +2951,7 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
         items: [{ variantId: 'var-1', quantity: 1 }],
         shippingAddress: validShippingAddress,
         paymentMethod: PaymentMethod.CASH,
+        legalConsent: VALID_LEGAL_CONSENT,
       };
 
       // 1) İlk yazım hata verirse bir kez daha dener ve başarılı olursa error loglamaz

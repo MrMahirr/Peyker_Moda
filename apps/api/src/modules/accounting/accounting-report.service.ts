@@ -8,12 +8,18 @@ import {
   TransactionType,
 } from '@prisma/client';
 import {
+  DEFAULT_BUSINESS_TIMEZONE,
   REVENUE_CHARGE_PAYMENT_WHERE,
   REVENUE_PAYMENT_WHERE,
   REVENUE_REFUND_PAYMENT_WHERE,
+  endOfBusinessDay,
   extractIncludedVat,
+  formatBusinessDate,
   fromCents,
   isRevenuePayment,
+  startOfBusinessDay,
+  startOfBusinessMonth,
+  startOfBusinessWeek,
   toCents,
 } from '../../common/utils';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -47,30 +53,24 @@ export class AccountingReportService {
   ) {}
 
   async getZReport(period: string = 'daily') {
-    const today = new Date();
+    const now = new Date();
+    const todayBusinessDate = this.getBusinessDateKey(now);
+    const endDate = endOfBusinessDay(
+      todayBusinessDate,
+      DEFAULT_BUSINESS_TIMEZONE,
+    );
     let startDate: Date;
-    const endDate = new Date(today);
-    endDate.setHours(23, 59, 59, 999);
 
     if (period === 'weekly') {
-      startDate = new Date(today);
-      const day = startDate.getDay() || 7;
-      startDate.setDate(startDate.getDate() - (day - 1));
-      startDate.setHours(0, 0, 0, 0);
+      startDate = startOfBusinessWeek(now, DEFAULT_BUSINESS_TIMEZONE);
     } else if (period === 'monthly') {
-      startDate = new Date(
-        today.getFullYear(),
-        today.getMonth(),
-        1,
-        0,
-        0,
-        0,
-        0,
-      );
+      startDate = startOfBusinessMonth(now, DEFAULT_BUSINESS_TIMEZONE);
     } else {
       // daily
-      startDate = new Date(today);
-      startDate.setHours(0, 0, 0, 0);
+      startDate = startOfBusinessDay(
+        todayBusinessDate,
+        DEFAULT_BUSINESS_TIMEZONE,
+      );
     }
 
     // Kasa başlangıç bakiyesi & kapatılmış günlük Z-raporu kontrolü
@@ -78,8 +78,9 @@ export class AccountingReportService {
     let startBalance = 0;
 
     if (period === 'daily') {
-      const todayDateStr = startDate.toISOString().split('T')[0];
-      const existingSnapshot = snapshots.find((s) => s.date === todayDateStr);
+      const existingSnapshot = snapshots.find(
+        (s) => s.date === todayBusinessDate,
+      );
       if (existingSnapshot) {
         return existingSnapshot;
       }
@@ -201,9 +202,14 @@ export class AccountingReportService {
     if (period === 'weekly') titlePrefix = 'W';
     if (period === 'monthly') titlePrefix = 'M';
 
+    const startBusinessDate =
+      period === 'daily'
+        ? todayBusinessDate
+        : this.getBusinessDateKey(startDate);
+
     return {
-      date: `${startDate.toLocaleDateString('tr-TR')} - ${endDate.toLocaleDateString('tr-TR')}`,
-      reportNo: `${titlePrefix}-${new Date().toISOString().split('T')[0].replace(/-/g, '')}`,
+      date: `${this.formatDisplayDate(startBusinessDate)} - ${this.formatDisplayDate(todayBusinessDate)}`,
+      reportNo: `${titlePrefix}-${todayBusinessDate.replace(/-/g, '')}`,
       summary: {
         totalSales: this.roundCurrency(totalSales),
         totalReturns: this.roundCurrency(totalReturns),
@@ -227,18 +233,19 @@ export class AccountingReportService {
 
   async closeZReport() {
     const currentReport = await this.getZReport('daily');
-    const todayStr = new Date().toISOString().split('T')[0];
+    const now = new Date();
+    const todayBusinessDate = this.getBusinessDateKey(now);
 
     const snapshots = await this.storage.getZReportSnapshots();
 
-    if (snapshots.some((s) => s.date === todayStr)) {
+    if (snapshots.some((s) => s.date === todayBusinessDate)) {
       return currentReport;
     }
 
     const snapshot = {
       ...currentReport,
-      date: todayStr,
-      closedAt: new Date().toISOString(),
+      date: todayBusinessDate,
+      closedAt: now.toISOString(),
     };
 
     snapshots.push(snapshot);
@@ -609,6 +616,15 @@ export class AccountingReportService {
       grossCents,
       taxCents: extractIncludedVat(grossCents, taxRate),
     };
+  }
+
+  private getBusinessDateKey(date: Date = new Date()): string {
+    return formatBusinessDate(date, DEFAULT_BUSINESS_TIMEZONE);
+  }
+
+  private formatDisplayDate(businessDate: string): string {
+    const [year, month, day] = businessDate.split('-');
+    return `${day}.${month}.${year}`;
   }
 
   private roundCurrency(value: number) {

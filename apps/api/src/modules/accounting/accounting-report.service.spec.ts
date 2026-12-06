@@ -5,6 +5,7 @@ import {
   ReturnStatus,
   TransactionType,
 } from '@prisma/client';
+import { formatBusinessDate } from '../../common/utils';
 import { PrismaService } from '../../prisma/prisma.service';
 import { TaxSettingsService } from '../settings/tax-settings.service';
 import { AccountingReportService } from './accounting-report.service';
@@ -22,8 +23,13 @@ describe('AccountingReportService (stored VAT snapshots & REFUND payments)', () 
   };
   let storage: {
     getZReportSnapshots: jest.Mock;
+    saveZReportSnapshots: jest.Mock;
     getClosedPeriods: jest.Mock;
   };
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
 
   beforeEach(() => {
     prisma = {
@@ -47,6 +53,7 @@ describe('AccountingReportService (stored VAT snapshots & REFUND payments)', () 
     };
     storage = {
       getZReportSnapshots: jest.fn().mockResolvedValue([]),
+      saveZReportSnapshots: jest.fn().mockResolvedValue(undefined),
       getClosedPeriods: jest.fn().mockResolvedValue([]),
     };
 
@@ -106,7 +113,7 @@ describe('AccountingReportService (stored VAT snapshots & REFUND payments)', () 
   });
 
   it('returns stored closed Z report snapshot unchanged', async () => {
-    const todayStr = new Date().toISOString().split('T')[0];
+    const todayStr = formatBusinessDate(new Date());
     const snapshot = {
       date: todayStr,
       reportNo: 'Z-SNAPSHOT',
@@ -364,5 +371,116 @@ describe('AccountingReportService (stored VAT snapshots & REFUND payments)', () 
         }),
       }),
     );
+  });
+
+  it('uses Europe/Istanbul business date for Z report snapshot lookup across UTC midnight (21:30Z = 00:30 TR next day)', async () => {
+    jest.useFakeTimers().setSystemTime(new Date('2026-12-06T21:30:00.000Z'));
+
+    const prevDaySnapshot = {
+      date: '2026-12-06',
+      reportNo: 'Z-20261206',
+      closedAt: '2026-12-06T20:50:00.000Z',
+      summary: {
+        totalSales: 100,
+        totalReturns: 0,
+        netSales: 100,
+        totalTax: 16.67,
+        transactionCount: 1,
+      },
+      payments: { cash: 100, creditCard: 0, other: 0 },
+      cashFlow: { startBalance: 0, cashIn: 100, cashOut: 0, safeBalance: 100 },
+    };
+    const nextDaySnapshot = {
+      date: '2026-12-07',
+      reportNo: 'Z-20261207',
+      closedAt: '2026-12-06T21:20:00.000Z',
+      summary: {
+        totalSales: 250,
+        totalReturns: 0,
+        netSales: 250,
+        totalTax: 41.67,
+        transactionCount: 2,
+      },
+      payments: { cash: 250, creditCard: 0, other: 0 },
+      cashFlow: {
+        startBalance: 100,
+        cashIn: 250,
+        cashOut: 0,
+        safeBalance: 350,
+      },
+    };
+
+    // Only previous-day snapshot exists: must NOT return 2026-12-06 snapshot
+    storage.getZReportSnapshots.mockResolvedValueOnce([prevDaySnapshot]);
+    const liveReport = await service.getZReport('daily');
+    expect(liveReport).not.toEqual(prevDaySnapshot);
+    expect(liveReport.date).toBe('07.12.2026 - 07.12.2026');
+    expect(liveReport.reportNo).toBe('Z-20261207');
+    expect(liveReport.cashFlow.startBalance).toBe(100);
+
+    // Both snapshots exist: must return 2026-12-07 snapshot
+    prisma.payment.findMany.mockClear();
+    storage.getZReportSnapshots.mockResolvedValueOnce([
+      prevDaySnapshot,
+      nextDaySnapshot,
+    ]);
+    const matchedSnapshot = await service.getZReport('daily');
+    expect(matchedSnapshot).toEqual(nextDaySnapshot);
+    expect(prisma.payment.findMany).not.toHaveBeenCalled();
+  });
+
+  it('saves closed Z report snapshot with Europe/Istanbul business date across UTC midnight', async () => {
+    jest.useFakeTimers().setSystemTime(new Date('2026-12-06T21:30:00.000Z'));
+
+    const saved = await service.closeZReport();
+
+    expect(saved.date).toBe('2026-12-07');
+    expect(saved.reportNo).toBe('Z-20261207');
+    expect(storage.saveZReportSnapshots).toHaveBeenCalledTimes(1);
+    expect(storage.saveZReportSnapshots).toHaveBeenCalledWith([
+      expect.objectContaining({
+        date: '2026-12-07',
+        reportNo: 'Z-20261207',
+        closedAt: '2026-12-06T21:30:00.000Z',
+      }),
+    ]);
+  });
+
+  it('queries daily Z report using Europe/Istanbul business day boundaries in UTC', async () => {
+    jest.useFakeTimers().setSystemTime(new Date('2026-12-06T12:00:00.000Z'));
+
+    const report = await service.getZReport('daily');
+
+    const expectedRange = {
+      gte: new Date('2026-12-05T21:00:00.000Z'),
+      lte: new Date('2026-12-06T20:59:59.999Z'),
+    };
+
+    expect(prisma.transaction.findMany).toHaveBeenCalledWith({
+      where: { transactionDate: expectedRange },
+    });
+    expect(prisma.payment.findMany).toHaveBeenCalledWith({
+      where: expect.objectContaining({
+        createdAt: expectedRange,
+      }),
+    });
+    expect(prisma.order.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          createdAt: expectedRange,
+        }),
+      }),
+    );
+    expect(prisma.returnItem.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          return: expect.objectContaining({
+            completedAt: expectedRange,
+          }),
+        },
+      }),
+    );
+    expect(report.date).toBe('06.12.2026 - 06.12.2026');
+    expect(report.reportNo).toBe('Z-20261206');
   });
 });

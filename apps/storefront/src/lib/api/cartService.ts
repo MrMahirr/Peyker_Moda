@@ -6,7 +6,35 @@ import {
   ShippingInfo,
 } from "./types";
 
+export async function getShippingInfoServer(): Promise<ShippingInfo | null> {
+  try {
+    const response = await fetch(`${API_BASE_URL}/store/shipping-info`, {
+      next: { revalidate: 300 },
+    });
+    if (!response.ok) {
+      return null;
+    }
+    const data = await response.json();
+    const payload = data?.data ?? data;
+    const freeShippingThreshold = Number(payload?.freeShippingThreshold);
+    const shippingCost = Number(payload?.shippingCost);
+    if (
+      !Number.isFinite(freeShippingThreshold) ||
+      !Number.isFinite(shippingCost)
+    ) {
+      return null;
+    }
+    return {
+      freeShippingThreshold,
+      shippingCost,
+    };
+  } catch {
+    return null;
+  }
+}
+
 export const cartService = {
+  getShippingInfoServer,
   async getShippingInfo(): Promise<ShippingInfo | null> {
     try {
       const response = await fetch(`${API_BASE_URL}/store/shipping-info`, {

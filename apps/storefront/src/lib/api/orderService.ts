@@ -6,9 +6,11 @@ import {
   redirectToLogin,
 } from "./authStorage";
 import { API_BASE_URL } from "./config";
+import { getOrderContract as fetchOrderContract } from "./legalService";
 import {
   InvoiceDownloadResult,
   Order,
+  OrderContractResponse,
   PaymentState,
   PaymentStatusInfo,
   ReturnRequestPayload,
@@ -218,5 +220,11 @@ export const orderService = {
     );
 
     return { blob, filename };
+  },
+
+  async getOrderContract(
+    orderId: string,
+  ): Promise<OrderContractResponse | null> {
+    return fetchOrderContract(orderId);
   },
 };

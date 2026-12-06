@@ -51,6 +51,7 @@ export interface Order {
   cargoProvider?: string;
   cargoLink?: string;
   canRetryPayment?: boolean;
+  hasContract: boolean;
   reservationExpiresAt?: string | null;
   returnInfo?: OrderReturnInfo;
   items: OrderItem[];

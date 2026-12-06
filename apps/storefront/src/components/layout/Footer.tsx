@@ -1,24 +1,39 @@
-import Link from 'next/link';
-import { SOCIAL_LINKS } from '@/lib/constants';
+"use client";
 
-export default function Footer() {
+import { useCompanyInfo } from "@/components/providers/CompanyInfoProvider";
+import type { CompanyInfoResponse } from "@/lib/api/types";
+import { FooterBrandSection } from "./footer/FooterBrandSection";
+import { FooterCompanyBar } from "./footer/FooterCompanyBar";
+import { FooterLinkColumns } from "./footer/FooterLinkColumns";
+import { PaymentLogosBar } from "./footer/PaymentLogosBar";
+
+interface FooterProps {
+  company?: CompanyInfoResponse;
+}
+
+export default function Footer({ company: companyProp }: FooterProps = {}) {
+  const { company: contextCompany } = useCompanyInfo();
+  const company = companyProp ?? contextCompany;
+  const currentYear = new Date().getFullYear();
+
   return (
-    <footer className="bg-stone-900 text-white py-16">
-      <div className="container mx-auto px-4 md:px-8 text-center">
-        <h2 className="text-2xl font-serif font-bold tracking-tight bg-gradient-to-r from-amber-200 via-yellow-400 to-amber-500 bg-clip-text text-transparent mb-6 inline-block">
-          PEYKER MODA
-        </h2>
-        <p className="text-stone-400 mb-8 font-light max-w-md mx-auto">
-          Zarafet ve modernliği buluşturan tasarımlarla kendi stil hikayeni yaz.
-        </p>
-        <div className="flex justify-center gap-6 text-stone-400 mb-8">
-          {SOCIAL_LINKS.map((link) => (
-            <Link key={link.platform} href={link.url} target="_blank" rel="noopener noreferrer" className="hover:text-amber-400 transition-colors">
-              {link.label}
-            </Link>
-          ))}
+    <footer className="no-print border-t border-stone-800 bg-stone-900 text-stone-100">
+      <div className="container mx-auto max-w-7xl px-4 pt-14 pb-10 md:px-8 md:pt-16">
+        <div className="grid grid-cols-1 gap-10 pb-12 lg:grid-cols-[minmax(0,1.05fr)_minmax(0,1.95fr)] lg:gap-12">
+          <FooterBrandSection tradeName={company.tradeName} />
+          <FooterLinkColumns />
         </div>
-        <p className="text-stone-500 text-sm">&copy; 2025 Peyker Moda. Tüm hakları saklıdır.</p>
+
+        <FooterCompanyBar company={company} />
+
+        <div className="flex flex-col items-start justify-between gap-5 border-t border-stone-800/90 pt-6 md:flex-row md:items-center">
+          <p className="text-xs text-stone-400">
+            &copy; {currentYear} {company.tradeName || "Peyker Moda"}. Tüm hakları
+            saklıdır.
+          </p>
+
+          <PaymentLogosBar />
+        </div>
       </div>
     </footer>
   );

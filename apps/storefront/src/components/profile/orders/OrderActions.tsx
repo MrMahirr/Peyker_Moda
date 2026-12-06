@@ -1,4 +1,5 @@
-import { CreditCard, Loader2, Truck } from "lucide-react";
+import Link from "next/link";
+import { CreditCard, FileText, Loader2, Truck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { isOrderReturnEligible } from "@/lib/orders/orderStatus";
 import { Order } from "./types";
@@ -75,6 +76,18 @@ export function OrderActions({
           onClick={onTrackingClick}
         >
           <Truck className="h-4 w-4" aria-hidden="true" /> Kargo Takip
+        </Button>
+      )}
+      {order.hasContract && (
+        <Button
+          asChild
+          variant="outline"
+          className="min-h-[44px] flex-1 gap-2 border-stone-200 text-stone-700 hover:border-amber-500/70 hover:text-stone-950 md:flex-none"
+        >
+          <Link href={`/profil/siparisler/${order.id}/sozlesme`}>
+            <FileText className="h-4 w-4 text-amber-700" aria-hidden="true" />
+            Sözleşmeyi Görüntüle
+          </Link>
         </Button>
       )}
       {isReturnEligible ? (

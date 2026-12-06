@@ -1,6 +1,7 @@
 export const dynamic = 'force-dynamic';
 import { Metadata } from 'next';
 import { storeApi } from '@/lib/api';
+import { serializeJsonLd } from '@/lib/seo/serializeJsonLd';
 import { resolveProductImages } from '@/lib/utils';
 
 type Props = {
@@ -59,7 +60,7 @@ export default async function ProductLayout({ children, params }: Props) {
   const resolvedParams = await params;
   const product = await storeApi.getProductBySlug(resolvedParams.slug);
 
-  let jsonLd = null;
+  let jsonLd: Record<string, unknown> | null = null;
 
   if (product) {
     const resolvedImages = resolveProductImages(product.images);
@@ -92,7 +93,7 @@ export default async function ProductLayout({ children, params }: Props) {
       {jsonLd && (
         <script
           type="application/ld+json"
-          dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
+          dangerouslySetInnerHTML={{ __html: serializeJsonLd(jsonLd) }}
         />
       )}
       {children}

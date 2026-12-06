@@ -19,6 +19,7 @@ import {
   createPaginatedResult,
   generateBarcode,
   toCents,
+  orderMediaByIds,
 } from '../../common/utils';
 import { LOW_STOCK_THRESHOLD, NOT_DELETED } from './products.constants';
 
@@ -94,6 +95,37 @@ export class ProductsService {
     variants: Array<{ stock: number }>,
   ): number {
     return variants.reduce((sum, v) => sum + Math.max(v.stock, 0), 0);
+  }
+
+  private async resolveOrderedProductMedia(
+    mediaIds: string[],
+    context: { productId?: string; productName?: string },
+  ): Promise<Array<{ id: string; url: string; alt: string | null }>> {
+    if (mediaIds.length === 0) {
+      return [];
+    }
+
+    const uniqueIds = Array.from(new Set(mediaIds));
+    const mediaRows = await this.prisma.media.findMany({
+      where: { id: { in: uniqueIds } },
+      select: { id: true, url: true, alt: true },
+    });
+
+    const { ordered, missingIds } = orderMediaByIds(mediaIds, mediaRows);
+
+    if (missingIds.length > 0) {
+      const productLabel = [
+        context.productId ? `id=${context.productId}` : null,
+        context.productName ? `ad="${context.productName}"` : null,
+      ]
+        .filter(Boolean)
+        .join(', ');
+      this.logger.warn(
+        `Ürün görselleri çözümlenirken bulunamayan medya kayıtları atlandı (${productLabel || 'yeni ürün'}): ${missingIds.join(', ')}`,
+      );
+    }
+
+    return ordered;
   }
 
   private mapProductWithStock<
@@ -506,13 +538,11 @@ export class ProductsService {
     const { price, comparePrice, variants, mediaIds, ...rest } =
       createProductDto;
 
-    let mediaData: any[] = [];
-    if (mediaIds && mediaIds.length > 0) {
-      mediaData = await this.prisma.media.findMany({
-        where: { id: { in: mediaIds } },
-        select: { id: true, url: true, alt: true },
-      });
-    }
+    const mediaData = mediaIds?.length
+      ? await this.resolveOrderedProductMedia(mediaIds, {
+          productName: createProductDto.name,
+        })
+      : [];
 
     const processedVariants: any[] = [];
     if (variants?.length) {
@@ -609,19 +639,17 @@ export class ProductsService {
           .filter(Boolean);
       }
 
-      // Yeni media datalarını çek
-      let newMediaData: any[] = [];
-      if (mediaIds.length > 0) {
-        newMediaData = await this.prisma.media.findMany({
-          where: { id: { in: mediaIds } },
-          select: { id: true, url: true, alt: true },
-        });
-      }
+      // Yeni media datalarını istenen sırayla çek
+      const newMediaData = await this.resolveOrderedProductMedia(mediaIds, {
+        productId: id,
+        productName: updateProductDto.name ?? existingProduct.name,
+      });
       data.images = newMediaData as any; // Cast to any to bypass Prisma Json strict typing
 
       // Artık kullanılmayan (silinen) resimleri S3'ten uçur
-      const removedMediaIds = oldMediaIds.filter(
-        (oldId) => !mediaIds.includes(oldId),
+      const incomingMediaIdSet = new Set(mediaIds);
+      const removedMediaIds = Array.from(new Set(oldMediaIds)).filter(
+        (oldId) => !incomingMediaIdSet.has(oldId),
       );
       for (const removedId of removedMediaIds) {
         // UploadService hatayı yutmayabilir, DB transaction vs için senkron bekle ya da fire and forget yap

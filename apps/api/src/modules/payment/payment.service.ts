@@ -37,14 +37,24 @@ import {
   IyzicoPaymentProvider,
   parseEnabledInstallments,
 } from './providers/iyzico.payment.provider';
-import { PaymentCallbackDto } from './dto';
+import { PaymentAttemptsQueryDto, PaymentCallbackDto } from './dto';
 import {
+  createPaginatedResult,
   fromCents,
+  getPaginationParams,
   normalizeTurkishMobilePhone,
+  PaginatedResult,
   toCents,
 } from '../../common/utils';
-import { sanitizeProviderResponse } from './payment.types';
+import {
+  ADMIN_PAYMENT_ATTEMPT_SELECT,
+  AdminPaymentAttemptWithOrderItem,
+  resolveAdminOrderCustomerName,
+  sanitizeProviderResponse,
+  serializeAdminPaymentAttempt,
+} from './payment.types';
 import { EmailService } from '../email/email.service';
+import { PaymentSettingsService } from '../settings/payment-settings.service';
 
 const STAFF_ROLES = new Set(['admin', 'manager', 'staff']);
 const EXPECTED_CURRENCY = 'TRY';
@@ -171,14 +181,88 @@ export class PaymentService {
     private readonly configService?: ConfigService,
     @Optional()
     private readonly emailService?: EmailService,
+    @Optional()
+    private readonly paymentSettingsService?: PaymentSettingsService,
   ) {
     this.provider = provider ?? new IyzicoPaymentProvider();
   }
 
-  getPaymentConfig(): { cardPaymentEnabled: boolean } {
+  async getPaymentConfig(): Promise<{ cardPaymentEnabled: boolean }> {
+    if (this.paymentSettingsService) {
+      const settings = await this.paymentSettingsService.getSettings();
+      return {
+        cardPaymentEnabled: settings.cardPaymentAvailable,
+      };
+    }
+
     return {
       cardPaymentEnabled: this.provider.isConfigured(),
     };
+  }
+
+  async listAttempts(
+    query: PaymentAttemptsQueryDto,
+  ): Promise<PaginatedResult<AdminPaymentAttemptWithOrderItem>> {
+    const { page, limit, skip } = getPaginationParams({
+      page: query.page,
+      limit: query.limit ?? 20,
+    });
+
+    const where: Prisma.PaymentAttemptWhereInput = query.status
+      ? { status: query.status }
+      : {
+          status: {
+            in: [
+              PaymentAttemptStatus.REFUND_REQUIRED,
+              PaymentAttemptStatus.REFUND_IN_PROGRESS,
+            ],
+          },
+        };
+
+    const [attempts, total] = await Promise.all([
+      this.prisma.paymentAttempt.findMany({
+        where,
+        skip,
+        take: limit,
+        orderBy: { createdAt: 'desc' },
+        select: {
+          ...ADMIN_PAYMENT_ATTEMPT_SELECT,
+          order: {
+            select: {
+              id: true,
+              orderNumber: true,
+              totalAmount: true,
+              status: true,
+              paymentStatus: true,
+              shippingAddress: true,
+              customer: {
+                select: {
+                  firstName: true,
+                  lastName: true,
+                },
+              },
+            },
+          },
+        },
+      }),
+      this.prisma.paymentAttempt.count({ where }),
+    ]);
+
+    const data: AdminPaymentAttemptWithOrderItem[] = attempts.map(
+      (attempt) => ({
+        ...serializeAdminPaymentAttempt(attempt),
+        order: {
+          id: attempt.order.id,
+          orderNumber: attempt.order.orderNumber,
+          totalAmount: Number(attempt.order.totalAmount),
+          status: attempt.order.status,
+          paymentStatus: attempt.order.paymentStatus,
+          customerName: resolveAdminOrderCustomerName(attempt.order),
+        },
+      }),
+    );
+
+    return createPaginatedResult(data, total, page, limit);
   }
 
   private assertProviderConfigured(): void {
@@ -418,7 +502,10 @@ export class PaymentService {
     ip: string,
     actor: PaymentActor,
   ): Promise<CheckoutFormInitResponse> {
-    this.assertProviderConfigured();
+    const { cardPaymentEnabled } = await this.getPaymentConfig();
+    if (!cardPaymentEnabled) {
+      throw new BadRequestException('Kartla ödeme şu anda kullanılamıyor');
+    }
 
     const order = await this.prisma.order.findUnique({
       where: { id: orderId },

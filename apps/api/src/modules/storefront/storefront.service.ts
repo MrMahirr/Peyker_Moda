@@ -30,8 +30,16 @@ import { CreateCustomerReturnDto } from '../returns/dto';
 import { HydratedReturn, ReturnsService } from '../returns/returns.service';
 import { TaxSettingsService } from '../settings/tax-settings.service';
 import {
+  DEFAULT_SHIPPING_FREE_THRESHOLD,
+  DEFAULT_SHIPPING_STANDARD_COST,
+  DEFAULT_SHIPPING_TAX_RATE,
+  ShippingSettings,
+  ShippingSettingsService,
+} from '../settings/shipping-settings.service';
+import {
   DEFAULT_TAX_RATE,
   allocateOrderVat,
+  computeInclusiveVat,
   getConfiguredTaxRate,
   getPaginationParams,
   createPaginatedResult,
@@ -54,8 +62,6 @@ import {
 } from '@prisma/client';
 import { PageHeaderStorageService } from '../banners/page-header.storage.service';
 
-export const FREE_SHIPPING_THRESHOLD = 500;
-export const STANDARD_SHIPPING_COST = 29.99;
 export const CHECKOUT_IDEMPOTENCY_TTL_SECONDS = 24 * 60 * 60;
 export const CHECKOUT_IDEMPOTENCY_LOCK_TTL_SECONDS = 60;
 const CHECKOUT_TOTAL_TOLERANCE = 0.009;
@@ -150,6 +156,8 @@ export class StorefrontService {
     private taxSettingsService?: TaxSettingsService,
     @Optional()
     private redisService?: RedisService,
+    @Optional()
+    private shippingSettingsService?: ShippingSettingsService,
   ) {}
 
   private getOrderReservationHours(): number {
@@ -179,6 +187,17 @@ export class StorefrontService {
       return getConfiguredTaxRate(this.prisma, DEFAULT_TAX_RATE);
     }
     return DEFAULT_TAX_RATE;
+  }
+
+  private async getCurrentShippingSettings(): Promise<ShippingSettings> {
+    if (this.shippingSettingsService) {
+      return this.shippingSettingsService.getSettings();
+    }
+    return {
+      standardCost: DEFAULT_SHIPPING_STANDARD_COST,
+      freeThreshold: DEFAULT_SHIPPING_FREE_THRESHOLD,
+      taxRate: DEFAULT_SHIPPING_TAX_RATE,
+    };
   }
 
   // ========== AUTHENTICATION ==========
@@ -1081,10 +1100,11 @@ export class StorefrontService {
 
   // ========== CART & CHECKOUT ==========
 
-  getShippingInfo() {
+  async getShippingInfo() {
+    const shippingSettings = await this.getCurrentShippingSettings();
     return {
-      freeShippingThreshold: FREE_SHIPPING_THRESHOLD,
-      shippingCost: STANDARD_SHIPPING_COST,
+      freeShippingThreshold: shippingSettings.freeThreshold,
+      shippingCost: shippingSettings.standardCost,
     };
   }
 
@@ -1098,7 +1118,10 @@ export class StorefrontService {
     couponCode?: string,
     customerGroupId?: string | null,
     customerId?: string,
-    options?: { throwOnCouponError?: boolean },
+    options?: {
+      throwOnCouponError?: boolean;
+      shippingSettings?: ShippingSettings;
+    },
   ) {
     let subtotalCents = 0;
     const cartItems: any[] = [];
@@ -1216,11 +1239,14 @@ export class StorefrontService {
 
     const discount = fromCents(discountCents);
     // Ücretsiz kargo eşiği indirim sonrası ürün ara toplamı (subtotal - discount) üzerinden hesaplanır
-    const shippingInfo = this.getShippingInfo();
+    const shippingSettings =
+      options?.shippingSettings ?? (await this.getCurrentShippingSettings());
     const discountedSubtotalCents = Math.max(0, subtotalCents - discountCents);
-    const thresholdCents = toCents(shippingInfo.freeShippingThreshold);
+    const thresholdCents = toCents(shippingSettings.freeThreshold);
     const shippingCost =
-      discountedSubtotalCents >= thresholdCents ? 0 : shippingInfo.shippingCost;
+      discountedSubtotalCents >= thresholdCents
+        ? 0
+        : shippingSettings.standardCost;
     const total = fromCents(
       Math.max(0, discountedSubtotalCents + toCents(shippingCost)),
     );
@@ -1233,7 +1259,7 @@ export class StorefrontService {
       couponError,
       shippingCost,
       total,
-      freeShippingThreshold: shippingInfo.freeShippingThreshold,
+      freeShippingThreshold: shippingSettings.freeThreshold,
       remainingForFreeShipping: fromCents(
         Math.max(0, thresholdCents - discountedSubtotalCents),
       ),
@@ -1459,11 +1485,11 @@ export class StorefrontService {
     customerId?: string,
     customerGroupId?: string | null,
   ): Promise<CheckoutResponse> {
-    if (
-      !OFFLINE_CHECKOUT_PAYMENT_METHODS.has(checkoutDto.paymentMethod) &&
-      !this.paymentService?.getPaymentConfig().cardPaymentEnabled
-    ) {
-      throw new BadRequestException('Kartla ödeme şu an kullanılamıyor');
+    if (!OFFLINE_CHECKOUT_PAYMENT_METHODS.has(checkoutDto.paymentMethod)) {
+      const paymentConfig = await this.paymentService?.getPaymentConfig();
+      if (!paymentConfig?.cardPaymentEnabled) {
+        throw new BadRequestException('Kartla ödeme şu anda kullanılamıyor');
+      }
     }
 
     if (
@@ -1517,13 +1543,15 @@ export class StorefrontService {
       }
     }
 
+    const shippingSettings = await this.getCurrentShippingSettings();
+
     // Sepeti hesapla (checkout sırasında geçersiz kupon 400 ile reddedilir)
     const cart = await this.calculateCart(
       checkoutDto.items,
       checkoutDto.couponCode,
       effectiveGroupId,
       resolvedCustomerIdForCart,
-      { throwOnCouponError: true },
+      { throwOnCouponError: true, shippingSettings },
     );
 
     if (
@@ -1541,11 +1569,21 @@ export class StorefrontService {
     const variantQuantities = this.getCartVariantQuantities(checkoutDto.items);
     const currentTaxRate = await this.getCurrentTaxRate();
 
-    // KDV anlık görüntüsü (sipariş indirimi/kupon satırlara orantılı dağıtılır; kargo KDV hesabına DAHİL EDİLMEZ)
+    // KDV anlık görüntüsü: ürün satırları + kargo KDV'si
+    // İnvariant: sum(line.taxAmount) + shippingTaxAmount === order.taxAmount
     const vatAllocation = allocateOrderVat(
       cart.items.map((item) => ({ lineTotalCents: toCents(item.total) })),
       toCents(cart.discount),
       currentTaxRate,
+    );
+    const shippingTaxRate = shippingSettings.taxRate;
+    const shippingTaxCents = computeInclusiveVat(
+      toCents(cart.shippingCost),
+      shippingTaxRate,
+    );
+    const shippingTaxAmount = fromCents(shippingTaxCents);
+    const totalOrderTaxAmount = fromCents(
+      vatAllocation.orderTaxCents + shippingTaxCents,
     );
 
     // Kupon kodu yalnızca fiili indirim > 0 olduğunda siparişe kaydedilir ve kullanım sayılır
@@ -1645,9 +1683,11 @@ export class StorefrontService {
           subtotal: cart.subtotal,
           discountAmount: cart.discount,
           shippingCost: cart.shippingCost,
+          shippingTaxRate,
+          shippingTaxAmount,
           totalAmount: cart.total,
           taxRate: vatAllocation.taxRate,
-          taxAmount: vatAllocation.orderTaxAmount,
+          taxAmount: totalOrderTaxAmount,
           ...(reservationExpiresAt ? { reservationExpiresAt } : {}),
           couponCode: appliedCouponCode,
           shippingAddress: checkoutDto.shippingAddress as any,

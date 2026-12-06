@@ -48,6 +48,10 @@ import { CargoService } from '../cargo/cargo.service';
 import { EmailService } from '../email/email.service';
 import { TaxSettingsService } from '../settings/tax-settings.service';
 import { PaymentService } from '../payment/payment.service';
+import {
+  ADMIN_PAYMENT_ATTEMPT_SELECT,
+  serializeAdminPaymentAttempt,
+} from '../payment/payment.types';
 import { NOT_DELETED } from '../products/products.constants';
 
 const ALLOWED_ORDER_STATUS_TRANSITIONS: Record<
@@ -349,6 +353,10 @@ export class OrdersService {
         payments: {
           orderBy: { createdAt: 'desc' },
         },
+        paymentAttempts: {
+          orderBy: { createdAt: 'desc' },
+          select: ADMIN_PAYMENT_ATTEMPT_SELECT,
+        },
       },
     });
 
@@ -356,7 +364,13 @@ export class OrdersService {
       throw new NotFoundException('Sipariş bulunamadı');
     }
 
-    return order;
+    return {
+      ...order,
+      shippingTaxAmount: Number(order.shippingTaxAmount ?? 0),
+      paymentAttempts: (order.paymentAttempts ?? []).map(
+        serializeAdminPaymentAttempt,
+      ),
+    };
   }
 
   /**

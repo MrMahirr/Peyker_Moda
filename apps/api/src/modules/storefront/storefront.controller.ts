@@ -254,7 +254,7 @@ export class StorefrontController {
   @Get('shipping-info')
   @PublicStoreReadThrottle
   @ApiOperation({ summary: 'Kargo ücreti ve ücretsiz kargo eşik bilgisi' })
-  getShippingInfo() {
+  async getShippingInfo() {
     return this.storefrontService.getShippingInfo();
   }
 

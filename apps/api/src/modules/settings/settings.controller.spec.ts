@@ -12,6 +12,8 @@ import { JwtAuthGuard, RolesGuard } from '../../common/guards';
 import { SettingsController } from './settings.controller';
 import { SettingsService } from './settings.service';
 import { TaxSettingsService } from './tax-settings.service';
+import { ShippingSettingsService } from './shipping-settings.service';
+import { PaymentSettingsService } from './payment-settings.service';
 import { UpdateSettingsDto, UpdateTaxRateDto } from './dto';
 
 class HeaderRoleJwtAuthGuard implements CanActivate {
@@ -41,6 +43,14 @@ describe('SettingsController (tax endpoints, DTO validation & role guard)', () =
     getTaxRate: jest.fn(),
     setTaxRate: jest.fn(),
   };
+  const mockShippingSettingsService = {
+    getSettings: jest.fn(),
+    updateSettings: jest.fn(),
+  };
+  const mockPaymentSettingsService = {
+    getSettings: jest.fn(),
+    updateSettings: jest.fn(),
+  };
 
   beforeEach(async () => {
     const module: TestingModule = await Test.createTestingModule({
@@ -48,6 +58,14 @@ describe('SettingsController (tax endpoints, DTO validation & role guard)', () =
       providers: [
         { provide: SettingsService, useValue: mockSettingsService },
         { provide: TaxSettingsService, useValue: mockTaxSettingsService },
+        {
+          provide: ShippingSettingsService,
+          useValue: mockShippingSettingsService,
+        },
+        {
+          provide: PaymentSettingsService,
+          useValue: mockPaymentSettingsService,
+        },
         RolesGuard,
         Reflector,
       ],
@@ -76,6 +94,36 @@ describe('SettingsController (tax endpoints, DTO validation & role guard)', () =
       Promise.resolve(rate),
     );
     mockSettingsService.updateSettings.mockResolvedValue({ id: 'default' });
+    mockShippingSettingsService.getSettings.mockResolvedValue({
+      standardCost: 29.99,
+      freeThreshold: 500,
+      taxRate: 20,
+    });
+    mockShippingSettingsService.updateSettings.mockImplementation((dto) =>
+      Promise.resolve({
+        standardCost: dto.standardCost ?? 29.99,
+        freeThreshold: dto.freeThreshold ?? 500,
+        taxRate: dto.taxRate ?? 20,
+      }),
+    );
+    mockPaymentSettingsService.getSettings.mockResolvedValue({
+      cardEnabled: true,
+      activeProvider: 'iyzico',
+      availableProviders: [
+        { key: 'iyzico', label: 'iyzico', configured: true },
+      ],
+      cardPaymentAvailable: true,
+    });
+    mockPaymentSettingsService.updateSettings.mockImplementation((dto) =>
+      Promise.resolve({
+        cardEnabled: dto.cardEnabled ?? true,
+        activeProvider: dto.activeProvider ?? 'iyzico',
+        availableProviders: [
+          { key: 'iyzico', label: 'iyzico', configured: true },
+        ],
+        cardPaymentAvailable: dto.cardEnabled ?? true,
+      }),
+    );
   });
 
   afterEach(async () => {
@@ -141,7 +189,11 @@ describe('SettingsController (tax endpoints, DTO validation & role guard)', () =
         getClass: () => SettingsController,
         switchToHttp: () => ({
           getRequest: () => ({
-            user: { id: 'u2', email: 'manager@peyker.com', role: { name: 'manager' } },
+            user: {
+              id: 'u2',
+              email: 'manager@peyker.com',
+              role: { name: 'manager' },
+            },
           }),
         }),
       } as unknown as ExecutionContext;
@@ -151,15 +203,18 @@ describe('SettingsController (tax endpoints, DTO validation & role guard)', () =
   });
 
   describe('PATCH /settings/tax — DTO validation', () => {
-    it.each([0, 1, 10, 20, 100])('accepts valid integer taxRate=%d', async (rate) => {
-      const res = await request(app.getHttpServer())
-        .patch('/settings/tax')
-        .set('x-test-role', 'admin')
-        .send({ taxRate: rate })
-        .expect(200);
+    it.each([0, 1, 10, 20, 100])(
+      'accepts valid integer taxRate=%d',
+      async (rate) => {
+        const res = await request(app.getHttpServer())
+          .patch('/settings/tax')
+          .set('x-test-role', 'admin')
+          .send({ taxRate: rate })
+          .expect(200);
 
-      expect(res.body).toEqual({ taxRate: rate });
-    });
+        expect(res.body).toEqual({ taxRate: rate });
+      },
+    );
 
     it.each([
       ['negative value', { taxRate: -1 }],
@@ -186,7 +241,10 @@ describe('SettingsController (tax endpoints, DTO validation & role guard)', () =
       });
 
       await expect(
-        pipe.transform({ taxRate: 18.5 }, { type: 'body', metatype: UpdateTaxRateDto }),
+        pipe.transform(
+          { taxRate: 18.5 },
+          { type: 'body', metatype: UpdateTaxRateDto },
+        ),
       ).rejects.toThrow(BadRequestException);
     });
   });
@@ -231,5 +289,171 @@ describe('SettingsController (tax endpoints, DTO validation & role guard)', () =
         ),
       ).rejects.toThrow(BadRequestException);
     });
+  });
+
+  describe('GET/PATCH /settings/shipping — role guard & validation', () => {
+    it.each(['admin', 'manager', 'staff'])(
+      'allows %s to read shipping settings',
+      async (role) => {
+        const res = await request(app.getHttpServer())
+          .get('/settings/shipping')
+          .set('x-test-role', role)
+          .expect(200);
+
+        expect(res.body).toEqual({
+          standardCost: 29.99,
+          freeThreshold: 500,
+          taxRate: 20,
+        });
+        expect(mockShippingSettingsService.getSettings).toHaveBeenCalledTimes(
+          1,
+        );
+      },
+    );
+
+    it.each(['cashier', 'customer'])(
+      'denies %s from reading shipping settings with 403',
+      async (role) => {
+        await request(app.getHttpServer())
+          .get('/settings/shipping')
+          .set('x-test-role', role)
+          .expect(403);
+      },
+    );
+
+    it('allows admin to update shipping settings with valid values', async () => {
+      const res = await request(app.getHttpServer())
+        .patch('/settings/shipping')
+        .set('x-test-role', 'admin')
+        .send({ standardCost: 49.9, freeThreshold: 750, taxRate: 10 })
+        .expect(200);
+
+      expect(res.body).toEqual({
+        standardCost: 49.9,
+        freeThreshold: 750,
+        taxRate: 10,
+      });
+      expect(mockShippingSettingsService.updateSettings).toHaveBeenCalledWith({
+        standardCost: 49.9,
+        freeThreshold: 750,
+        taxRate: 10,
+      });
+    });
+
+    it.each(['manager', 'staff', 'cashier'])(
+      'denies non-admin role %s from PATCH /settings/shipping',
+      async (role) => {
+        await request(app.getHttpServer())
+          .patch('/settings/shipping')
+          .set('x-test-role', role)
+          .send({ standardCost: 40 })
+          .expect(403);
+        expect(
+          mockShippingSettingsService.updateSettings,
+        ).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each([
+      ['negative standardCost', { standardCost: -1 }],
+      ['standardCost > 10000', { standardCost: 10001 }],
+      ['negative freeThreshold', { freeThreshold: -10 }],
+      ['freeThreshold > 1000000', { freeThreshold: 1000001 }],
+      ['unsupported taxRate 18', { taxRate: 18 }],
+      ['unsupported taxRate 8', { taxRate: 8 }],
+      ['non-numeric standardCost', { standardCost: 'abc' }],
+      ['unknown property', { standardCost: 30, extra: 1 }],
+    ])(
+      'rejects invalid PATCH /settings/shipping (%s) with 400',
+      async (_label, payload) => {
+        await request(app.getHttpServer())
+          .patch('/settings/shipping')
+          .set('x-test-role', 'admin')
+          .send(payload)
+          .expect(400);
+        expect(
+          mockShippingSettingsService.updateSettings,
+        ).not.toHaveBeenCalled();
+      },
+    );
+  });
+
+  describe('GET/PATCH /settings/payment — role guard & validation', () => {
+    it.each(['admin', 'manager'])(
+      'allows %s to read payment settings',
+      async (role) => {
+        const res = await request(app.getHttpServer())
+          .get('/settings/payment')
+          .set('x-test-role', role)
+          .expect(200);
+
+        expect(res.body).toEqual({
+          cardEnabled: true,
+          activeProvider: 'iyzico',
+          availableProviders: [
+            { key: 'iyzico', label: 'iyzico', configured: true },
+          ],
+          cardPaymentAvailable: true,
+        });
+      },
+    );
+
+    it.each(['staff', 'cashier', 'customer'])(
+      'denies %s from reading payment settings with 403',
+      async (role) => {
+        await request(app.getHttpServer())
+          .get('/settings/payment')
+          .set('x-test-role', role)
+          .expect(403);
+      },
+    );
+
+    it('allows admin to update payment settings', async () => {
+      const res = await request(app.getHttpServer())
+        .patch('/settings/payment')
+        .set('x-test-role', 'admin')
+        .send({ cardEnabled: false, activeProvider: 'iyzico' })
+        .expect(200);
+
+      expect(res.body.cardEnabled).toBe(false);
+      expect(res.body.cardPaymentAvailable).toBe(false);
+      expect(mockPaymentSettingsService.updateSettings).toHaveBeenCalledWith({
+        cardEnabled: false,
+        activeProvider: 'iyzico',
+      });
+    });
+
+    it.each(['manager', 'staff'])(
+      'denies non-admin role %s from PATCH /settings/payment',
+      async (role) => {
+        await request(app.getHttpServer())
+          .patch('/settings/payment')
+          .set('x-test-role', role)
+          .send({ cardEnabled: false })
+          .expect(403);
+        expect(
+          mockPaymentSettingsService.updateSettings,
+        ).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each([
+      ['string false for cardEnabled', { cardEnabled: 'false' }],
+      ['number for cardEnabled', { cardEnabled: 1 }],
+      ['unsupported provider', { activeProvider: 'stripe' }],
+      ['unknown field', { cardEnabled: true, apiKey: 'secret' }],
+    ])(
+      'rejects invalid PATCH /settings/payment (%s) with 400',
+      async (_label, payload) => {
+        await request(app.getHttpServer())
+          .patch('/settings/payment')
+          .set('x-test-role', 'admin')
+          .send(payload)
+          .expect(400);
+        expect(
+          mockPaymentSettingsService.updateSettings,
+        ).not.toHaveBeenCalled();
+      },
+    );
   });
 });

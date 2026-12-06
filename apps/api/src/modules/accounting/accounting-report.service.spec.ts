@@ -483,4 +483,88 @@ describe('AccountingReportService (stored VAT snapshots & REFUND payments)', () 
     expect(report.date).toBe('06.12.2026 - 06.12.2026');
     expect(report.reportNo).toBe('Z-20261206');
   });
+
+  it('includes shipping VAT in VAT report rate breakdown under shippingTaxRate and excludes legacy orders with null shippingTaxRate', async () => {
+    prisma.order.findMany.mockResolvedValue([
+      // New order: goods 110 TL @ 10% (base 100, vat 10) + shipping 30 TL @ 20% (base 25, vat 5) -> order.taxAmount = 15
+      {
+        createdAt: new Date('2026-06-10T10:00:00Z'),
+        totalAmount: 140,
+        shippingCost: 30,
+        shippingTaxRate: 20,
+        shippingTaxAmount: 5,
+        taxRate: 10,
+        taxAmount: 15,
+      },
+      // Legacy order: goods 110 TL @ 10% (base 100, vat 10) + shipping 29.99 TL (shippingTaxRate=null, 0 VAT) -> order.taxAmount = 10
+      {
+        createdAt: new Date('2026-06-12T10:00:00Z'),
+        totalAmount: 139.99,
+        shippingCost: 29.99,
+        shippingTaxRate: null,
+        shippingTaxAmount: 0,
+        taxRate: 10,
+        taxAmount: 10,
+      },
+    ]);
+    prisma.transaction.findMany
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([]);
+
+    const vatReport = await service.getVatReport(2026);
+    const june = vatReport.lines[5];
+    expect(june.period).toBe('2026-06');
+    // salesVat = 15 + 10 = 25
+    expect(june.salesVat).toBe(25);
+    expect(vatReport.breakdown).toEqual([
+      {
+        taxRate: 10,
+        base: 200, // 100 + 100
+        vat: 20, // 10 + 10
+        salesBase: 200,
+        salesVat: 20,
+        purchaseBase: 0,
+        purchaseVat: 0,
+      },
+      {
+        taxRate: 20,
+        base: 25, // 30 - 5
+        vat: 5,
+        salesBase: 25,
+        salesVat: 5,
+        purchaseBase: 0,
+        purchaseVat: 0,
+      },
+    ]);
+  });
+
+  it('includes stored shipping VAT in Z report totalTax and period summary taxPayable', async () => {
+    prisma.payment.findMany.mockResolvedValue([
+      {
+        amount: 140,
+        method: PaymentMethod.CREDIT_CARD,
+        kind: PaymentKind.CHARGE,
+        createdAt: new Date('2026-06-10T10:00:00Z'),
+      },
+    ]);
+    prisma.order.findMany.mockResolvedValue([
+      {
+        totalAmount: 140,
+        shippingCost: 30,
+        shippingTaxRate: 20,
+        shippingTaxAmount: 5,
+        taxRate: 10,
+        taxAmount: 15,
+      },
+    ]);
+
+    const zReport = await service.getZReport('daily');
+    expect(zReport.summary.totalTax).toBe(15);
+
+    prisma.payment.aggregate
+      .mockResolvedValueOnce({ _sum: { amount: 140 } })
+      .mockResolvedValueOnce({ _sum: { amount: 0 } });
+    const summary = await service.getPeriodSummary(2026, 6);
+    expect(summary.taxPayable).toBe(15);
+  });
 });

@@ -7,6 +7,7 @@ import {
 import {
   OrderSource,
   OrderStatus,
+  PaymentAttemptStatus,
   PaymentKind,
   PaymentMethod,
   PaymentStatus,
@@ -1988,6 +1989,108 @@ describe('OrdersService (C2, H1, H2)', () => {
         'admin',
         { providerRefundConfirmed: true },
       );
+    });
+
+    it('F1d - findOne returns shippingTaxAmount as number and sanitized paymentAttempts ordered newest-first', async () => {
+      const older = new Date('2026-12-06T09:00:00.000Z');
+      const newer = new Date('2026-12-06T09:15:00.000Z');
+
+      prisma.order.findUnique.mockResolvedValueOnce({
+        id: 'ord-detail-1',
+        orderNumber: 'PM-20261206-99999',
+        shippingCost: '29.99',
+        shippingTaxAmount: '5.00',
+        shippingTaxRate: '20.00',
+        totalAmount: '509.99',
+        items: [],
+        payments: [],
+        paymentAttempts: [
+          {
+            id: 'att-new',
+            provider: 'iyzico',
+            status: PaymentAttemptStatus.REFUND_REQUIRED,
+            price: '509.99',
+            paidPrice: '509.99',
+            installment: 1,
+            providerPaymentId: 'iyz-pay-new',
+            errorMessage: 'Zaman aşımı',
+            createdAt: newer,
+            updatedAt: newer,
+            rawResponse: { cardToken: 'secret' },
+            token: 'tok-secret',
+            itemTransactions: [{ id: 'itx-1' }],
+          },
+          {
+            id: 'att-old',
+            provider: 'iyzico',
+            status: PaymentAttemptStatus.FAILED,
+            price: '509.99',
+            paidPrice: null,
+            installment: null,
+            providerPaymentId: null,
+            errorMessage: 'Yetersiz bakiye',
+            createdAt: older,
+            updatedAt: older,
+          },
+        ],
+      });
+
+      const detail = await service.findOne('ord-detail-1');
+
+      expect(prisma.order.findUnique).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: 'ord-detail-1' },
+          include: expect.objectContaining({
+            paymentAttempts: {
+              orderBy: { createdAt: 'desc' },
+              select: {
+                id: true,
+                provider: true,
+                status: true,
+                price: true,
+                paidPrice: true,
+                installment: true,
+                providerPaymentId: true,
+                errorMessage: true,
+                createdAt: true,
+                updatedAt: true,
+              },
+            },
+          }),
+        }),
+      );
+      expect(detail.shippingTaxAmount).toBe(5);
+      expect(detail.paymentAttempts).toEqual([
+        {
+          id: 'att-new',
+          provider: 'iyzico',
+          status: PaymentAttemptStatus.REFUND_REQUIRED,
+          price: 509.99,
+          paidPrice: 509.99,
+          installment: 1,
+          providerPaymentId: 'iyz-pay-new',
+          errorMessage: 'Zaman aşımı',
+          createdAt: newer.toISOString(),
+          updatedAt: newer.toISOString(),
+        },
+        {
+          id: 'att-old',
+          provider: 'iyzico',
+          status: PaymentAttemptStatus.FAILED,
+          price: 509.99,
+          paidPrice: null,
+          installment: null,
+          providerPaymentId: null,
+          errorMessage: 'Yetersiz bakiye',
+          createdAt: older.toISOString(),
+          updatedAt: older.toISOString(),
+        },
+      ]);
+      expect((detail.paymentAttempts[0] as any).rawResponse).toBeUndefined();
+      expect((detail.paymentAttempts[0] as any).token).toBeUndefined();
+      expect(
+        (detail.paymentAttempts[0] as any).itemTransactions,
+      ).toBeUndefined();
     });
   });
 });

@@ -20,12 +20,16 @@ import {
   PaymentStatus,
 } from '@prisma/client';
 import {
-  FREE_SHIPPING_THRESHOLD,
   ORDER_RESERVATION_HOURS,
-  STANDARD_SHIPPING_COST,
   StorefrontService,
   normalizeGuestIdentity,
 } from './storefront.service';
+import {
+  DEFAULT_SHIPPING_FREE_THRESHOLD,
+  DEFAULT_SHIPPING_STANDARD_COST,
+  DEFAULT_SHIPPING_TAX_RATE,
+  ShippingSettingsService,
+} from '../settings/shipping-settings.service';
 import { StorefrontController } from './storefront.controller';
 import { CustomerJwtStrategy } from './strategies/customer-jwt.strategy';
 import {
@@ -100,6 +104,7 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
   let configService: { get: jest.Mock };
   let invoicesService: { create: jest.Mock; getPdfPath: jest.Mock };
   let taxSettingsService: { getTaxRate: jest.Mock };
+  let shippingSettingsService: { getSettings: jest.Mock };
   let campaignsService: {
     getActiveCampaigns: jest.Mock;
     validateCoupon: jest.Mock;
@@ -194,6 +199,13 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
     taxSettingsService = {
       getTaxRate: jest.fn().mockResolvedValue(20),
     };
+    shippingSettingsService = {
+      getSettings: jest.fn().mockResolvedValue({
+        standardCost: DEFAULT_SHIPPING_STANDARD_COST,
+        freeThreshold: DEFAULT_SHIPPING_FREE_THRESHOLD,
+        taxRate: DEFAULT_SHIPPING_TAX_RATE,
+      }),
+    };
     campaignsService = {
       getActiveCampaigns: jest.fn().mockResolvedValue([]),
       validateCoupon: jest.fn(),
@@ -220,6 +232,8 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
       {} as any,
       paymentService as unknown as PaymentService,
       taxSettingsService as unknown as TaxSettingsService,
+      undefined,
+      shippingSettingsService as unknown as ShippingSettingsService,
     );
   });
 
@@ -705,8 +719,8 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
       },
     };
 
-    it('rejects CREDIT_CARD checkout with 400 "Kartla ödeme şu an kullanılamıyor" when provider is not configured', async () => {
-      paymentService.getPaymentConfig.mockReturnValue({
+    it('rejects CREDIT_CARD checkout with 400 "Kartla ödeme şu anda kullanılamıyor" when provider is not configured', async () => {
+      paymentService.getPaymentConfig.mockResolvedValue({
         cardPaymentEnabled: false,
       });
 
@@ -716,7 +730,7 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
           paymentMethod: PaymentMethod.CREDIT_CARD,
         }),
       ).rejects.toThrow(
-        new BadRequestException('Kartla ödeme şu an kullanılamıyor'),
+        new BadRequestException('Kartla ödeme şu anda kullanılamıyor'),
       );
 
       expect(prisma.$transaction).not.toHaveBeenCalled();
@@ -767,7 +781,7 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
     });
 
     it('rejects DEBIT_CARD and OTHER checkout when provider is not configured (D4)', async () => {
-      paymentService.getPaymentConfig.mockReturnValue({
+      paymentService.getPaymentConfig.mockResolvedValue({
         cardPaymentEnabled: false,
       });
 
@@ -778,7 +792,7 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
             paymentMethod: method,
           }),
         ).rejects.toThrow(
-          new BadRequestException('Kartla ödeme şu an kullanılamıyor'),
+          new BadRequestException('Kartla ödeme şu anda kullanılamıyor'),
         );
       }
 
@@ -807,7 +821,12 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
       expect(prisma.$transaction).toHaveBeenCalledTimes(1);
     });
 
-    it('exposes shipping info from single constant source matching calculateCart (D3)', async () => {
+    it('exposes shipping info from ShippingSettingsService matching calculateCart (D3, F1d)', async () => {
+      shippingSettingsService.getSettings.mockResolvedValue({
+        standardCost: 49.9,
+        freeThreshold: 750,
+        taxRate: 10,
+      });
       setupProductMocks({
         id: 'prod-ship',
         name: 'Eşarp',
@@ -817,22 +836,23 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
         categoryId: 'cat-1',
       });
 
-      const shippingInfo = service.getShippingInfo();
+      const shippingInfo = await service.getShippingInfo();
       const cart = await service.calculateCart([
         { variantId: 'var-1', quantity: 1 },
       ]);
 
       expect(shippingInfo).toEqual({
-        freeShippingThreshold: FREE_SHIPPING_THRESHOLD,
-        shippingCost: STANDARD_SHIPPING_COST,
+        freeShippingThreshold: 750,
+        shippingCost: 49.9,
       });
       expect(cart.freeShippingThreshold).toBe(
         shippingInfo.freeShippingThreshold,
       );
       expect(cart.shippingCost).toBe(shippingInfo.shippingCost);
+      expect(cart.remainingForFreeShipping).toBe(650);
     });
 
-    it('uses (subtotal - discount) for free-shipping threshold, snapshots VAT excluding shipping, resolves guest customer & stores couponCode only when discount > 0', async () => {
+    it('uses (subtotal - discount) for free-shipping threshold, snapshots goods + shipping VAT (sum(line.taxAmount) + shippingTaxAmount === order.taxAmount), resolves guest customer & stores couponCode only when discount > 0', async () => {
       taxSettingsService.getTaxRate.mockResolvedValue(20);
       prisma.customer.findFirst.mockResolvedValue({ id: 'guest-cust-1' });
       setupProductMocks({
@@ -855,7 +875,9 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
       });
 
       // Subtotal 540 - discount 60 = 480 (< 500 free shipping threshold) -> shippingCost = 29.99, total = 509.99
-      // Goods net = 480 -> VAT @ 20% = 80.00 (shipping 29.99 excluded from VAT)
+      // Goods net = 480 -> VAT @ 20% = 80.00
+      // Shipping = 29.99 -> VAT @ 20% = round(2999 - 2999/1.2) = 500 cents = 5.00
+      // Order taxAmount = 80.00 + 5.00 = 85.00
       await service.checkout({
         ...baseCheckoutDto,
         couponCode: 'IND60',
@@ -878,14 +900,78 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
         'cust-1',
       );
       const createdOrderData = tx.order.create.mock.calls[0][0].data;
-      expect(createdOrderData.shippingCost).toBe(STANDARD_SHIPPING_COST);
+      expect(createdOrderData.shippingCost).toBe(
+        DEFAULT_SHIPPING_STANDARD_COST,
+      );
+      expect(createdOrderData.shippingTaxRate).toBe(20);
+      expect(createdOrderData.shippingTaxAmount).toBe(5);
       expect(createdOrderData.totalAmount).toBe(509.99);
       expect(createdOrderData.taxRate).toBe(20);
-      expect(createdOrderData.taxAmount).toBe(80);
+      expect(createdOrderData.taxAmount).toBe(85);
       expect(createdOrderData.items.create[0].taxRate).toBe(20);
       expect(createdOrderData.items.create[0].taxAmount).toBe(80);
+      const lineTaxSum = createdOrderData.items.create.reduce(
+        (sum: number, item: { taxAmount: number }) => sum + item.taxAmount,
+        0,
+      );
+      expect(lineTaxSum + createdOrderData.shippingTaxAmount).toBe(
+        createdOrderData.taxAmount,
+      );
       expect(createdOrderData.couponCode).toBe('IND60');
       expect(createdOrderData.payments.create.kind).toBe(PaymentKind.CHARGE);
+    });
+
+    it('sets shippingTaxAmount=0 when order qualifies for free shipping and applies custom shipping taxRate otherwise', async () => {
+      taxSettingsService.getTaxRate.mockResolvedValue(10);
+      shippingSettingsService.getSettings.mockResolvedValue({
+        standardCost: 55,
+        freeThreshold: 500,
+        taxRate: 10,
+      });
+      setupProductMocks({
+        id: 'prod-custom-ship',
+        name: 'Tunik',
+        slug: 'tunik',
+        basePrice: 110,
+        salePrice: null,
+        categoryId: 'cat-1',
+      });
+
+      await service.checkout({
+        ...baseCheckoutDto,
+        paymentMethod: PaymentMethod.CASH,
+      });
+
+      const paidShippingOrder = tx.order.create.mock.calls[0][0].data;
+      // Goods 110 @ 10% -> VAT 10; Shipping 55 @ 10% -> VAT 5; total tax = 15
+      expect(paidShippingOrder.shippingCost).toBe(55);
+      expect(paidShippingOrder.shippingTaxRate).toBe(10);
+      expect(paidShippingOrder.shippingTaxAmount).toBe(5);
+      expect(paidShippingOrder.taxAmount).toBe(15);
+      expect(paidShippingOrder.items.create[0].taxAmount).toBe(10);
+
+      // Now test free shipping (subtotal 660 >= 500)
+      tx.order.create.mockClear();
+      setupProductMocks({
+        id: 'prod-free-ship',
+        name: 'Kaban',
+        slug: 'kaban',
+        basePrice: 660,
+        salePrice: null,
+        categoryId: 'cat-1',
+      });
+
+      await service.checkout({
+        ...baseCheckoutDto,
+        paymentMethod: PaymentMethod.CASH,
+      });
+
+      const freeShippingOrder = tx.order.create.mock.calls[0][0].data;
+      expect(freeShippingOrder.shippingCost).toBe(0);
+      expect(freeShippingOrder.shippingTaxRate).toBe(10);
+      expect(freeShippingOrder.shippingTaxAmount).toBe(0);
+      expect(freeShippingOrder.taxAmount).toBe(60);
+      expect(freeShippingOrder.items.create[0].taxAmount).toBe(60);
     });
 
     it('throws 400 with validation message on checkout when couponCode validation fails, while cart preview returns couponError silently', async () => {

@@ -12,6 +12,7 @@ import {
   REVENUE_CHARGE_PAYMENT_WHERE,
   REVENUE_PAYMENT_WHERE,
   REVENUE_REFUND_PAYMENT_WHERE,
+  computeInclusiveVat,
   endOfBusinessDay,
   extractIncludedVat,
   formatBusinessDate,
@@ -113,6 +114,8 @@ export class AccountingReportService {
           select: {
             totalAmount: true,
             shippingCost: true,
+            shippingTaxAmount: true,
+            shippingTaxRate: true,
             taxRate: true,
             taxAmount: true,
           },
@@ -184,7 +187,7 @@ export class AccountingReportService {
     }
 
     const soldOrdersVatCents = soldOrders.reduce(
-      (sum, order) => sum + this.resolveOrderTaxCents(order).taxCents,
+      (sum, order) => sum + this.resolveOrderTaxBreakdown(order).totalTaxCents,
       0,
     );
     const returnItemsVatCents = refundedReturnItems.reduce(
@@ -269,6 +272,8 @@ export class AccountingReportService {
             createdAt: true,
             totalAmount: true,
             shippingCost: true,
+            shippingTaxAmount: true,
+            shippingTaxRate: true,
             taxRate: true,
             taxAmount: true,
           },
@@ -351,13 +356,26 @@ export class AccountingReportService {
 
     for (const order of soldOrders) {
       const monthIndex = order.createdAt.getUTCMonth();
-      const { taxRate, goodsGrossCents, taxCents } =
-        this.resolveOrderTaxCents(order);
-      lines[monthIndex].salesVatCents += taxCents;
+      const {
+        goodsTaxRate,
+        goodsGrossCents,
+        goodsTaxCents,
+        shippingTaxRate,
+        shippingGrossCents,
+        shippingTaxCents,
+        totalTaxCents,
+      } = this.resolveOrderTaxBreakdown(order);
+      lines[monthIndex].salesVatCents += totalTaxCents;
 
-      const bucket = getBucket(taxRate);
-      bucket.salesVatCents += taxCents;
-      bucket.salesBaseCents += goodsGrossCents - taxCents;
+      const goodsBucket = getBucket(goodsTaxRate);
+      goodsBucket.salesVatCents += goodsTaxCents;
+      goodsBucket.salesBaseCents += goodsGrossCents - goodsTaxCents;
+
+      if (shippingGrossCents > 0 && shippingTaxRate !== null) {
+        const shippingBucket = getBucket(shippingTaxRate);
+        shippingBucket.salesVatCents += shippingTaxCents;
+        shippingBucket.salesBaseCents += shippingGrossCents - shippingTaxCents;
+      }
     }
 
     for (const item of refundedReturnItems) {
@@ -505,6 +523,8 @@ export class AccountingReportService {
         select: {
           totalAmount: true,
           shippingCost: true,
+          shippingTaxAmount: true,
+          shippingTaxRate: true,
           taxRate: true,
           taxAmount: true,
         },
@@ -533,7 +553,7 @@ export class AccountingReportService {
     const totalExpense = transactionExpense;
 
     const soldOrdersVatCents = soldOrders.reduce(
-      (sum, order) => sum + this.resolveOrderTaxCents(order).taxCents,
+      (sum, order) => sum + this.resolveOrderTaxBreakdown(order).totalTaxCents,
       0,
     );
     const returnItemsVatCents = refundedReturnItems.reduce(
@@ -558,35 +578,82 @@ export class AccountingReportService {
     };
   }
 
-  private resolveOrderTaxCents(order: {
+  private resolveOrderTaxBreakdown(order: {
     totalAmount?: Prisma.Decimal | number | string | null;
     shippingCost?: Prisma.Decimal | number | string | null;
+    shippingTaxAmount?: Prisma.Decimal | number | string | null;
+    shippingTaxRate?: Prisma.Decimal | number | string | null;
     taxRate?: number | null;
     taxAmount?: Prisma.Decimal | number | string | null;
-  }): { taxRate: number; goodsGrossCents: number; taxCents: number } {
+  }): {
+    goodsTaxRate: number;
+    goodsGrossCents: number;
+    goodsTaxCents: number;
+    shippingTaxRate: number | null;
+    shippingGrossCents: number;
+    shippingTaxCents: number;
+    totalTaxCents: number;
+  } {
     const totalCents = toCents(Number(order.totalAmount ?? 0));
-    const shippingCents = toCents(Number(order.shippingCost ?? 0));
-    const goodsGrossCents = Math.max(0, totalCents - shippingCents);
-    const taxRate = order.taxRate ?? 0;
+    const shippingGrossCents = Math.max(
+      0,
+      toCents(Number(order.shippingCost ?? 0)),
+    );
+    const goodsGrossCents = Math.max(0, totalCents - shippingGrossCents);
+    const goodsTaxRate = order.taxRate ?? 0;
+
+    const hasShippingTaxRate =
+      order.shippingTaxRate !== null && order.shippingTaxRate !== undefined;
+    const parsedShippingTaxRate = hasShippingTaxRate
+      ? Number(order.shippingTaxRate)
+      : null;
+    const storedShippingTaxCents =
+      order.shippingTaxAmount !== null && order.shippingTaxAmount !== undefined
+        ? Math.max(0, toCents(Number(order.shippingTaxAmount)))
+        : 0;
+
+    let shippingTaxRate: number | null = parsedShippingTaxRate;
+    let shippingTaxCents = 0;
+
+    if (shippingGrossCents > 0 && parsedShippingTaxRate !== null) {
+      shippingTaxCents =
+        storedShippingTaxCents > 0 || parsedShippingTaxRate <= 0
+          ? storedShippingTaxCents
+          : computeInclusiveVat(shippingGrossCents, parsedShippingTaxRate);
+    } else if (storedShippingTaxCents > 0) {
+      shippingTaxCents = storedShippingTaxCents;
+      shippingTaxRate = goodsTaxRate;
+    }
 
     const hasStoredTaxAmount =
       order.taxAmount !== null && order.taxAmount !== undefined;
     const storedTaxCents = hasStoredTaxAmount
       ? toCents(Number(order.taxAmount))
       : null;
+    const storedGoodsTaxCents =
+      storedTaxCents !== null
+        ? Math.max(0, storedTaxCents - shippingTaxCents)
+        : null;
 
+    let goodsTaxCents: number;
     if (
-      storedTaxCents !== null &&
-      (storedTaxCents > 0 || taxRate <= 0 || goodsGrossCents === 0)
+      storedGoodsTaxCents !== null &&
+      (storedGoodsTaxCents > 0 || goodsTaxRate <= 0 || goodsGrossCents === 0)
     ) {
-      return { taxRate, goodsGrossCents, taxCents: storedTaxCents };
+      goodsTaxCents = storedGoodsTaxCents;
+    } else {
+      // Legacy siparişlerde taxAmount boş/0 ise siparişin saklı taxRate değeriyle ayrıştır
+      goodsTaxCents = extractIncludedVat(goodsGrossCents, goodsTaxRate);
     }
 
-    // Legacy siparişlerde taxAmount boş/0 ise siparişin saklı taxRate değeriyle ayrıştır
     return {
-      taxRate,
+      goodsTaxRate,
       goodsGrossCents,
-      taxCents: extractIncludedVat(goodsGrossCents, taxRate),
+      goodsTaxCents,
+      shippingTaxRate,
+      shippingGrossCents,
+      shippingTaxCents,
+      totalTaxCents: goodsTaxCents + shippingTaxCents,
     };
   }
 

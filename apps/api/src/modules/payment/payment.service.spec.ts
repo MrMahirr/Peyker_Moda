@@ -18,10 +18,17 @@ import {
 } from '@prisma/client';
 import type { Request, Response } from 'express';
 import { PrismaService } from '../../prisma/prisma.service';
-import { InitializePaymentDto, PaymentCallbackDto } from './dto';
+import {
+  InitializePaymentDto,
+  PaymentAttemptsQueryDto,
+  PaymentCallbackDto,
+} from './dto';
 import { PaymentController } from './payment.controller';
 import { PaymentWebhookController } from './payment-webhook.controller';
 import { PaymentService } from './payment.service';
+import { PaymentSettingsService } from '../settings/payment-settings.service';
+import { RolesGuard } from '../../common/guards';
+import { Reflector } from '@nestjs/core';
 import { PaymentCallbackExceptionFilter } from './filters/payment-callback-exception.filter';
 import {
   computeIyzicoRetrieveSignature,
@@ -51,6 +58,7 @@ describe('PaymentService, PaymentController & IyzicoPaymentProvider (C1, L5, D2)
       findUnique: jest.Mock;
       findFirst: jest.Mock;
       findMany: jest.Mock;
+      count: jest.Mock;
       update: jest.Mock;
       updateMany: jest.Mock;
     };
@@ -87,6 +95,7 @@ describe('PaymentService, PaymentController & IyzicoPaymentProvider (C1, L5, D2)
         findUnique: jest.fn().mockResolvedValue(null),
         findFirst: jest.fn().mockResolvedValue(null),
         findMany: jest.fn().mockResolvedValue([]),
+        count: jest.fn().mockResolvedValue(0),
         update: jest.fn().mockResolvedValue({}),
         updateMany: jest.fn().mockResolvedValue({ count: 1 }),
       },
@@ -881,12 +890,16 @@ describe('PaymentService, PaymentController & IyzicoPaymentProvider (C1, L5, D2)
   });
 
   describe('#3, #5, #8 - payment config, concurrent cancel refund guard & callback redirects', () => {
-    it('GET /payments/config reports cardPaymentEnabled based on provider configuration', () => {
+    it('GET /payments/config reports cardPaymentEnabled based on provider configuration', async () => {
       provider.isConfigured.mockReturnValue(true);
-      expect(controller.getConfig()).toEqual({ cardPaymentEnabled: true });
+      await expect(controller.getConfig()).resolves.toEqual({
+        cardPaymentEnabled: true,
+      });
 
       provider.isConfigured.mockReturnValue(false);
-      expect(controller.getConfig()).toEqual({ cardPaymentEnabled: false });
+      await expect(controller.getConfig()).resolves.toEqual({
+        cardPaymentEnabled: false,
+      });
     });
 
     it('env validation allows empty strings for API_PUBLIC_URL and STOREFRONT_URL (docker-compose optional vars)', () => {
@@ -3408,6 +3421,179 @@ describe('PaymentService, PaymentController & IyzicoPaymentProvider (C1, L5, D2)
       expect(warnSpy).toHaveBeenCalledWith(
         expect.stringContaining('SMTP timeout'),
       );
+    });
+  });
+
+  describe('F1d - PaymentSettingsService integration & GET /payments/attempts', () => {
+    it('uses PaymentSettingsService.cardPaymentAvailable in getPaymentConfig and rejects initializePayment with 400 when disabled', async () => {
+      const paymentSettingsMock = {
+        getSettings: jest.fn().mockResolvedValue({
+          cardEnabled: false,
+          activeProvider: 'iyzico',
+          availableProviders: [
+            { key: 'iyzico', label: 'iyzico', configured: true },
+          ],
+          cardPaymentAvailable: false,
+        }),
+      };
+
+      const gatedService = new PaymentService(
+        prisma as unknown as PrismaService,
+        provider,
+        configService as unknown as ConfigService,
+        undefined,
+        paymentSettingsMock as unknown as PaymentSettingsService,
+      );
+
+      await expect(gatedService.getPaymentConfig()).resolves.toEqual({
+        cardPaymentEnabled: false,
+      });
+
+      await expect(
+        gatedService.initializePayment('order-1', '127.0.0.1', {
+          id: 'cust-1',
+        }),
+      ).rejects.toThrow(
+        new BadRequestException('Kartla ödeme şu anda kullanılamıyor'),
+      );
+      expect(prisma.order.findUnique).not.toHaveBeenCalled();
+    });
+
+    it('listAttempts defaults to REFUND_REQUIRED + REFUND_IN_PROGRESS, paginates, and strips sensitive fields', async () => {
+      const createdAt = new Date('2026-12-06T10:00:00.000Z');
+      const updatedAt = new Date('2026-12-06T10:05:00.000Z');
+      prisma.paymentAttempt.findMany.mockResolvedValueOnce([
+        {
+          id: 'att-refund-1',
+          provider: 'iyzico',
+          status: PaymentAttemptStatus.REFUND_REQUIRED,
+          price: '250.50',
+          paidPrice: '250.50',
+          installment: 3,
+          providerPaymentId: 'iyz-pay-77',
+          errorMessage: 'Sağlayıcı yanıtı belirsiz',
+          createdAt,
+          updatedAt,
+          rawResponse: { secret: 'must-not-leak' },
+          token: 'secret-token',
+          itemTransactions: [{ paymentTransactionId: 'tx-1' }],
+          order: {
+            id: 'ord-1',
+            orderNumber: 'PM-20261206-00001',
+            totalAmount: '250.50',
+            status: OrderStatus.CONFIRMED,
+            paymentStatus: PaymentStatus.COMPLETED,
+            shippingAddress: null,
+            customer: { firstName: 'Ayşe', lastName: 'Yılmaz' },
+          },
+        },
+      ]);
+      prisma.paymentAttempt.count.mockResolvedValueOnce(1);
+
+      const res = await controller.listAttempts({ page: 1, limit: 20 });
+
+      expect(prisma.paymentAttempt.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            status: {
+              in: [
+                PaymentAttemptStatus.REFUND_REQUIRED,
+                PaymentAttemptStatus.REFUND_IN_PROGRESS,
+              ],
+            },
+          },
+          skip: 0,
+          take: 20,
+          orderBy: { createdAt: 'desc' },
+        }),
+      );
+      expect(res).toEqual({
+        data: [
+          {
+            id: 'att-refund-1',
+            provider: 'iyzico',
+            status: PaymentAttemptStatus.REFUND_REQUIRED,
+            price: 250.5,
+            paidPrice: 250.5,
+            installment: 3,
+            providerPaymentId: 'iyz-pay-77',
+            errorMessage: 'Sağlayıcı yanıtı belirsiz',
+            createdAt: createdAt.toISOString(),
+            updatedAt: updatedAt.toISOString(),
+            order: {
+              id: 'ord-1',
+              orderNumber: 'PM-20261206-00001',
+              totalAmount: 250.5,
+              status: OrderStatus.CONFIRMED,
+              paymentStatus: PaymentStatus.COMPLETED,
+              customerName: 'Ayşe Yılmaz',
+            },
+          },
+        ],
+        meta: {
+          total: 1,
+          page: 1,
+          limit: 20,
+          totalPages: 1,
+          hasNextPage: false,
+          hasPreviousPage: false,
+        },
+      });
+      expect((res.data[0] as any).rawResponse).toBeUndefined();
+      expect((res.data[0] as any).token).toBeUndefined();
+      expect((res.data[0] as any).itemTransactions).toBeUndefined();
+    });
+
+    it('listAttempts filters by explicit status and enforces admin/manager roles via RolesGuard', async () => {
+      prisma.paymentAttempt.findMany.mockResolvedValueOnce([]);
+      prisma.paymentAttempt.count.mockResolvedValueOnce(0);
+
+      await service.listAttempts({
+        status: PaymentAttemptStatus.FAILED,
+        page: 2,
+        limit: 10,
+      });
+
+      expect(prisma.paymentAttempt.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { status: PaymentAttemptStatus.FAILED },
+          skip: 10,
+          take: 10,
+        }),
+      );
+
+      const pipe = new ValidationPipe({
+        whitelist: true,
+        forbidNonWhitelisted: true,
+        transform: true,
+        transformOptions: { enableImplicitConversion: true },
+      });
+      await expect(
+        pipe.transform(
+          { status: 'NOT_A_REAL_STATUS' },
+          { type: 'query', metatype: PaymentAttemptsQueryDto },
+        ),
+      ).rejects.toThrow(BadRequestException);
+
+      const rolesGuard = new RolesGuard(new Reflector());
+      const handler = Object.getOwnPropertyDescriptor(
+        PaymentController.prototype,
+        'listAttempts',
+      )?.value;
+      const makeCtx = (roleName: string) =>
+        ({
+          getHandler: () => handler,
+          getClass: () => PaymentController,
+          switchToHttp: () => ({
+            getRequest: () => ({
+              user: { id: 'u1', role: { name: roleName } },
+            }),
+          }),
+        }) as any;
+
+      expect(rolesGuard.canActivate(makeCtx('admin'))).toBe(true);
+      expect(rolesGuard.canActivate(makeCtx('manager'))).toBe(true);
+      expect(rolesGuard.canActivate(makeCtx('staff'))).toBe(false);
     });
   });
 });

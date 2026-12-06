@@ -11,9 +11,11 @@ import {
 } from './providers/iyzico.payment.provider';
 import { PaymentAuthGuard } from './guards/payment-auth.guard';
 import { PaymentCallbackExceptionFilter } from './filters/payment-callback-exception.filter';
+import { SettingsModule } from '../settings/settings.module';
 
 @Global()
 @Module({
+  imports: [SettingsModule],
   controllers: [PaymentController, PaymentWebhookController],
   providers: [
     PaymentService,
@@ -48,6 +50,6 @@ import { PaymentCallbackExceptionFilter } from './filters/payment-callback-excep
       },
     },
   ],
-  exports: [PaymentService],
+  exports: [PaymentService, PAYMENT_PROVIDER],
 })
 export class PaymentModule {}

@@ -10,6 +10,8 @@ import { toast } from 'sonner';
 import { PageHeader } from '@/components/shared/PageHeader';
 import { SettingsTabs } from '../components/SettingsTabs';
 import { TaxSettingsCard } from './TaxSettingsCard';
+import { ShippingSettingsCard } from './ShippingSettingsCard';
+import { PaymentSettingsCard } from './PaymentSettingsCard';
 
 type UploadedImageItem = string | { url?: string };
 
@@ -227,6 +229,8 @@ export const StoreSettings = () => {
             )}
 
             <TaxSettingsCard />
+            <ShippingSettingsCard />
+            <PaymentSettingsCard />
         </div>
     );
 };

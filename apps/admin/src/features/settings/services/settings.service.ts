@@ -2,6 +2,47 @@ import api from '@/lib/axios';
 
 export const DEFAULT_TAX_RATE = 20;
 
+export const DEFAULT_SHIPPING_SETTINGS = {
+    standardCost: 29.99,
+    freeThreshold: 500,
+    taxRate: 20,
+} as const;
+
+export const SHIPPING_TAX_RATE_OPTIONS = [0, 1, 10, 20] as const;
+export type ShippingTaxRate = (typeof SHIPPING_TAX_RATE_OPTIONS)[number];
+
+export interface ShippingSettings {
+    standardCost: number;
+    freeThreshold: number;
+    taxRate: number;
+}
+
+export interface UpdateShippingSettingsDto {
+    standardCost?: number;
+    freeThreshold?: number;
+    taxRate?: ShippingTaxRate;
+}
+
+export type PaymentProviderKey = 'iyzico';
+
+export interface PaymentProviderInfo {
+    key: PaymentProviderKey;
+    label: string;
+    configured: boolean;
+}
+
+export interface PaymentSettings {
+    cardEnabled: boolean;
+    activeProvider: PaymentProviderKey;
+    availableProviders: PaymentProviderInfo[];
+    cardPaymentAvailable: boolean;
+}
+
+export interface UpdatePaymentSettingsDto {
+    cardEnabled?: boolean;
+    activeProvider?: PaymentProviderKey;
+}
+
 export interface TaxRateResponse {
     taxRate: number;
 }
@@ -52,6 +93,26 @@ export const settingsService = {
     async updateTaxRate(taxRate: number): Promise<TaxRateResponse> {
         const response = await api.patch('/settings/tax', { taxRate });
         return (response.data?.data ?? response.data) as TaxRateResponse;
+    },
+
+    async getShippingSettings(): Promise<ShippingSettings> {
+        const response = await api.get('/settings/shipping');
+        return (response.data?.data ?? response.data) as ShippingSettings;
+    },
+
+    async updateShippingSettings(data: UpdateShippingSettingsDto): Promise<ShippingSettings> {
+        const response = await api.patch('/settings/shipping', data);
+        return (response.data?.data ?? response.data) as ShippingSettings;
+    },
+
+    async getPaymentSettings(): Promise<PaymentSettings> {
+        const response = await api.get('/settings/payment');
+        return (response.data?.data ?? response.data) as PaymentSettings;
+    },
+
+    async updatePaymentSettings(data: UpdatePaymentSettingsDto): Promise<PaymentSettings> {
+        const response = await api.patch('/settings/payment', data);
+        return (response.data?.data ?? response.data) as PaymentSettings;
     },
 
     async getSettings(): Promise<StoreSettings> {

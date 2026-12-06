@@ -1,4 +1,5 @@
 import { CreditCard, Truck, User } from 'lucide-react';
+import { Badge } from '@/components/ui/Badge';
 import { Card } from '@/components/ui/Card';
 import type { Order, OrderShippingAddress } from '../services/orders.service';
 import { getPaymentMethodLabel } from './orderConstants';
@@ -18,6 +19,11 @@ interface OrderSidebarCardsProps {
 }
 
 export const OrderSidebarCards = ({ order }: OrderSidebarCardsProps) => {
+    const paymentAttempts = order.paymentAttempts ?? [];
+    const hasRefundRequired = paymentAttempts.some(
+        (attempt) => attempt.status === 'REFUND_REQUIRED',
+    );
+
     return (
         <div className="space-y-5 min-w-0">
             <Card padding={false} className="p-4 sm:p-6">
@@ -71,6 +77,21 @@ export const OrderSidebarCards = ({ order }: OrderSidebarCardsProps) => {
                             <span className="font-medium text-zinc-800">
                                 {getPaymentMethodLabel(order.payments[0].method)}
                             </span>
+                        </div>
+                    )}
+                    {paymentAttempts.length > 0 && (
+                        <div className="flex items-center justify-between gap-2 pt-1 border-t border-zinc-100">
+                            <span className="text-zinc-500">Ödeme Denemesi</span>
+                            <div className="flex items-center gap-1.5">
+                                {hasRefundRequired && (
+                                    <Badge variant="error" dot>
+                                        İade gerekli
+                                    </Badge>
+                                )}
+                                <span className="font-medium text-zinc-800 tabular-nums">
+                                    {paymentAttempts.length}
+                                </span>
+                            </div>
                         </div>
                     )}
                 </div>

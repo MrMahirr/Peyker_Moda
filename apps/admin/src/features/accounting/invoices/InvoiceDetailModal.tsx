@@ -247,36 +247,61 @@ export const InvoiceDetailModal = ({
                                         </tr>
                                     </thead>
                                     <tbody className="divide-y divide-zinc-100 text-sm">
-                                        {detail.lines.map((line, index) => (
-                                            <tr key={`${line.name}-${index}`} className="bg-white">
-                                                <td className="py-3 px-3 sm:px-4">
-                                                    <p className="font-semibold text-zinc-900">
-                                                        {line.name}
-                                                    </p>
-                                                    {(line.variant || line.taxRate !== undefined) && (
-                                                        <p className="text-xs text-zinc-500 mt-0.5">
-                                                            {[
-                                                                line.variant,
-                                                                line.taxRate !== undefined
-                                                                    ? `KDV %${line.taxRate}`
-                                                                    : null,
-                                                            ]
-                                                                .filter(Boolean)
-                                                                .join(' • ')}
+                                        {detail.lines.map((line, index) => {
+                                            const isNegative = line.total < 0;
+                                            const displayUnitPrice =
+                                                isNegative && line.unitPrice > 0
+                                                    ? -line.unitPrice
+                                                    : line.unitPrice;
+                                            return (
+                                                <tr key={`${line.name}-${index}`} className="bg-white">
+                                                    <td className="py-3 px-3 sm:px-4">
+                                                        <p
+                                                            className={
+                                                                isNegative
+                                                                    ? 'font-semibold text-emerald-600'
+                                                                    : 'font-semibold text-zinc-900'
+                                                            }
+                                                        >
+                                                            {line.name}
                                                         </p>
-                                                    )}
-                                                </td>
-                                                <td className="py-3 px-3 text-center font-mono text-xs sm:text-sm font-semibold text-zinc-700 tabular-nums whitespace-nowrap">
-                                                    {line.quantity}
-                                                </td>
-                                                <td className="py-3 px-3 text-right font-mono text-xs sm:text-sm text-zinc-600 tabular-nums whitespace-nowrap">
-                                                    {formatCurrency(line.unitPrice)}
-                                                </td>
-                                                <td className="py-3 px-3 sm:px-4 text-right font-mono text-xs sm:text-sm font-bold text-zinc-900 tabular-nums whitespace-nowrap">
-                                                    {formatCurrency(line.total)}
-                                                </td>
-                                            </tr>
-                                        ))}
+                                                        {(line.variant || line.taxRate !== undefined) && (
+                                                            <p className="text-xs text-zinc-500 mt-0.5">
+                                                                {[
+                                                                    line.variant,
+                                                                    line.taxRate !== undefined
+                                                                        ? `KDV %${line.taxRate}`
+                                                                        : null,
+                                                                ]
+                                                                    .filter(Boolean)
+                                                                    .join(' • ')}
+                                                            </p>
+                                                        )}
+                                                    </td>
+                                                    <td className="py-3 px-3 text-center font-mono text-xs sm:text-sm font-semibold text-zinc-700 tabular-nums whitespace-nowrap">
+                                                        {line.quantity}
+                                                    </td>
+                                                    <td
+                                                        className={`py-3 px-3 text-right font-mono text-xs sm:text-sm tabular-nums whitespace-nowrap ${
+                                                            isNegative
+                                                                ? 'text-emerald-600'
+                                                                : 'text-zinc-600'
+                                                        }`}
+                                                    >
+                                                        {formatCurrency(displayUnitPrice)}
+                                                    </td>
+                                                    <td
+                                                        className={`py-3 px-3 sm:px-4 text-right font-mono text-xs sm:text-sm font-bold tabular-nums whitespace-nowrap ${
+                                                            isNegative
+                                                                ? 'text-emerald-600'
+                                                                : 'text-zinc-900'
+                                                        }`}
+                                                    >
+                                                        {formatCurrency(line.total)}
+                                                    </td>
+                                                </tr>
+                                            );
+                                        })}
                                     </tbody>
                                 </table>
                             </div>

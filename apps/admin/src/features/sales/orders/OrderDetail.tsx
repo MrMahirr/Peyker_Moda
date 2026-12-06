@@ -3,7 +3,9 @@ import { useParams, useNavigate } from 'react-router-dom';
 import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
 import { Select } from '@/components/ui/Select';
-import { ChevronLeft, Loader2, Truck, AlertCircle, RefreshCcw } from 'lucide-react';
+import { ChevronLeft, Loader2, Truck, AlertCircle, RefreshCcw, XCircle } from 'lucide-react';
+import { useAuth } from '@/context/AuthContext';
+import { getApiErrorMessage } from '@/utils/apiError';
 import { ordersService, type Order } from '../services/orders.service';
 import { shippingService } from '../../shipping/services/shipping.service';
 import type { Carrier } from '../../shipping/types';
@@ -18,18 +20,26 @@ import { OrderStatusBadge } from './OrderStatusBadge';
 import { OrderItemsCard } from './OrderItemsCard';
 import { OrderSidebarCards } from './OrderSidebarCards';
 import { ShipOrderModal } from './ShipOrderModal';
+import { PaymentAttemptsCard } from './PaymentAttemptsCard';
+import { CancelOrderModal, type CancelOrderModalMode } from './CancelOrderModal';
 
 export const OrderDetail = () => {
     const { id } = useParams<{ id: string }>();
     const navigate = useNavigate();
+    const { user } = useAuth();
+    const userRole = user?.role?.toLowerCase() || '';
+    const isAdmin = userRole === 'admin';
+    const canCancelOrder = userRole === 'admin' || userRole === 'manager';
+
     const [order, setOrder] = useState<Order | null>(null);
     const [carriers, setCarriers] = useState<Carrier[]>([]);
     const [loading, setLoading] = useState(Boolean(id));
     const [hasError, setHasError] = useState(false);
     const [updating, setUpdating] = useState(false);
     const [isShipModalOpen, setIsShipModalOpen] = useState(false);
+    const [cancelModalMode, setCancelModalMode] = useState<CancelOrderModalMode | null>(null);
 
-    const loadData = useCallback(async (orderId: string) => {
+    const loadData = useCallback(async (orderId: string): Promise<Order | null> => {
         try {
             const [orderData, carriersData] = await Promise.all([
                 ordersService.getById(orderId),
@@ -38,10 +48,12 @@ export const OrderDetail = () => {
             setOrder(orderData);
             setCarriers(carriersData);
             setHasError(false);
+            return orderData;
         } catch (err) {
             console.error('Fetch error:', err);
             setHasError(true);
             toast.error('Sipariş bilgileri yüklenemedi');
+            return null;
         } finally {
             setLoading(false);
         }
@@ -67,14 +79,7 @@ export const OrderDetail = () => {
             setOrder((prev) => (prev ? { ...prev, ...updated } : updated));
             toast.success('Sipariş durumu güncellendi');
         } catch (err: unknown) {
-            const message =
-                typeof err === 'object' &&
-                err !== null &&
-                'response' in err &&
-                typeof (err as { response?: { data?: { message?: string } } }).response?.data
-                    ?.message === 'string'
-                    ? (err as { response: { data: { message: string } } }).response.data.message
-                    : 'Durum güncellenirken bir hata oluştu';
+            const message = getApiErrorMessage(err, 'Durum güncellenirken bir hata oluştu');
             console.error('Status update error:', err);
             toast.error(message);
         } finally {
@@ -94,17 +99,39 @@ export const OrderDetail = () => {
             toast.success('Sipariş kargoya verildi ve müşteriye bildirildi.');
             return true;
         } catch (err: unknown) {
-            const message =
-                typeof err === 'object' &&
-                err !== null &&
-                'response' in err &&
-                typeof (err as { response?: { data?: { message?: string } } }).response?.data
-                    ?.message === 'string'
-                    ? (err as { response: { data: { message: string } } }).response.data.message
-                    : 'Kargo işlemi başarısız oldu.';
+            const message = getApiErrorMessage(err, 'Kargo işlemi başarısız oldu.');
             toast.error(message);
             console.error(err);
             return false;
+        } finally {
+            setUpdating(false);
+        }
+    };
+
+    const handleCancelOrder = async (payload: {
+        reason?: string;
+        providerRefundConfirmed?: boolean;
+    }): Promise<boolean> => {
+        if (!order) return false;
+        setUpdating(true);
+        try {
+            await ordersService.cancel(order.id, payload);
+            toast.success('Sipariş iptal edildi.');
+            await loadData(order.id);
+            return true;
+        } catch (err: unknown) {
+            const message = getApiErrorMessage(err, 'Sipariş iptal edilemedi.');
+            toast.error(message);
+            console.error('Cancel order error:', err);
+            // Ödeme denemesi REFUND_REQUIRED durumuna geçmiş olabilir; siparişi tazele
+            const refreshed = await loadData(order.id);
+            const becameRefundRequired = Boolean(
+                !payload.providerRefundConfirmed &&
+                    refreshed?.paymentAttempts?.some(
+                        (attempt) => attempt.status === 'REFUND_REQUIRED',
+                    ),
+            );
+            return becameRefundRequired;
         } finally {
             setUpdating(false);
         }
@@ -172,10 +199,19 @@ export const OrderDetail = () => {
     const allowedNextStatuses = getAllowedNextStatuses(order);
     const statusOptions = getOrderStatusSelectOptions(order);
     const isStatusDisabled = updating || allowedNextStatuses.length === 0;
+    const hasRefundRequired = Boolean(
+        order.paymentAttempts?.some((attempt) => attempt.status === 'REFUND_REQUIRED'),
+    );
     const canShip =
         (order.status === 'PROCESSING' || order.status === 'CONFIRMED') &&
         order.source !== 'POS' &&
         isOnlinePaymentSatisfiedForFulfillment(order);
+    const canStandardCancel =
+        canCancelOrder &&
+        (order.status === 'PENDING' ||
+            order.status === 'CONFIRMED' ||
+            order.status === 'PROCESSING') &&
+        !hasRefundRequired;
 
     return (
         <div className="space-y-6 min-w-0">
@@ -237,6 +273,19 @@ export const OrderDetail = () => {
                         </Button>
                     )}
 
+                    {canStandardCancel && (
+                        <Button
+                            type="button"
+                            variant="outline"
+                            className="w-full sm:w-auto border-red-200 text-red-600 hover:bg-red-50 hover:border-red-300 shrink-0"
+                            onClick={() => setCancelModalMode('standard')}
+                            disabled={updating}
+                            icon={<XCircle className="h-4 w-4" />}
+                        >
+                            Siparişi İptal Et
+                        </Button>
+                    )}
+
                     <div className="w-full sm:w-48">
                         <Select
                             aria-label="Sipariş durumu"
@@ -250,8 +299,16 @@ export const OrderDetail = () => {
             </div>
 
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-5 sm:gap-6">
-                <div className="lg:col-span-2 min-w-0">
+                <div className="lg:col-span-2 space-y-5 sm:space-y-6 min-w-0">
                     <OrderItemsCard order={order} />
+                    <PaymentAttemptsCard
+                        order={order}
+                        isAdmin={isAdmin}
+                        disabled={updating}
+                        onConfirmProviderRefund={() =>
+                            setCancelModalMode('providerRefundConfirmed')
+                        }
+                    />
                 </div>
                 <OrderSidebarCards order={order} />
             </div>
@@ -262,6 +319,14 @@ export const OrderDetail = () => {
                 isSubmitting={updating}
                 onClose={() => setIsShipModalOpen(false)}
                 onSubmit={handleShipOrder}
+            />
+
+            <CancelOrderModal
+                mode={cancelModalMode}
+                orderNumber={order.orderNumber}
+                isSubmitting={updating}
+                onClose={() => setCancelModalMode(null)}
+                onConfirm={handleCancelOrder}
             />
         </div>
     );

@@ -1,4 +1,8 @@
 import { Injectable } from '@nestjs/common';
+import {
+  DEFAULT_BUSINESS_TIMEZONE,
+  diffBusinessCalendarDays,
+} from '../../common/utils';
 import { OPEN_CHECK_STATUSES } from './accounting.constants';
 import {
   AccountingCheck,
@@ -63,20 +67,20 @@ export class AccountingDuePaymentService {
   }
 
   private getDueMetrics(dueDate: string) {
-    const due = this.toStartOfDay(new Date(dueDate));
-    const today = this.toStartOfDay(new Date());
-    const diffMs = today.getTime() - due.getTime();
-    const daysOverdue =
-      diffMs > 0 ? Math.floor(diffMs / (1000 * 60 * 60 * 24)) : 0;
+    const diffDays = diffBusinessCalendarDays(
+      new Date(),
+      dueDate,
+      DEFAULT_BUSINESS_TIMEZONE,
+    );
 
-    if (daysOverdue > 0) {
+    if (diffDays > 0) {
       return {
-        daysOverdue,
+        daysOverdue: diffDays,
         status: AccountingDuePaymentStatus.OVERDUE,
       };
     }
 
-    if (today.getTime() === due.getTime()) {
+    if (diffDays === 0) {
       return {
         daysOverdue: 0,
         status: AccountingDuePaymentStatus.DUE_TODAY,
@@ -87,11 +91,5 @@ export class AccountingDuePaymentService {
       daysOverdue: 0,
       status: AccountingDuePaymentStatus.UPCOMING,
     };
-  }
-
-  private toStartOfDay(date: Date) {
-    return new Date(
-      Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()),
-    );
   }
 }

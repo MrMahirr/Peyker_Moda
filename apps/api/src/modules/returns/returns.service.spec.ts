@@ -185,7 +185,9 @@ describe('ReturnsService - prorated refunds, rounding, legacy fallback & concurr
         Promise.resolve({
           id: 'ret-full',
           ...data,
-          items: [{ id: 'ri-1', variantId: 'var-1', quantity: 3, reason: null }],
+          items: [
+            { id: 'ri-1', variantId: 'var-1', quantity: 3, reason: null },
+          ],
           order: { items: [], payments: [] },
         }),
       );
@@ -211,7 +213,9 @@ describe('ReturnsService - prorated refunds, rounding, legacy fallback & concurr
         Promise.resolve({
           id: 'ret-part-1',
           ...data,
-          items: [{ id: 'ri-1', variantId: 'var-1', quantity: 2, reason: null }],
+          items: [
+            { id: 'ri-1', variantId: 'var-1', quantity: 2, reason: null },
+          ],
           order: { items: [], payments: [] },
         }),
       );
@@ -244,7 +248,9 @@ describe('ReturnsService - prorated refunds, rounding, legacy fallback & concurr
         Promise.resolve({
           id: 'ret-part-2',
           ...data,
-          items: [{ id: 'ri-2', variantId: 'var-1', quantity: 1, reason: null }],
+          items: [
+            { id: 'ri-2', variantId: 'var-1', quantity: 1, reason: null },
+          ],
           order: { items: [], payments: [] },
         }),
       );
@@ -291,7 +297,9 @@ describe('ReturnsService - prorated refunds, rounding, legacy fallback & concurr
         Promise.resolve({
           id: 'ret-3',
           ...data,
-          items: [{ id: 'ri-3', variantId: 'var-1', quantity: 1, reason: null }],
+          items: [
+            { id: 'ri-3', variantId: 'var-1', quantity: 1, reason: null },
+          ],
           order: { items: [], payments: [] },
         }),
       );
@@ -372,7 +380,9 @@ describe('ReturnsService - prorated refunds, rounding, legacy fallback & concurr
           },
           'admin-1',
         ),
-      ).rejects.toThrow('Bu sipariş için kayıtlı ödeme yok; önce ödemeyi kaydedin');
+      ).rejects.toThrow(
+        'Bu sipariş için kayıtlı ödeme yok; önce ödemeyi kaydedin',
+      );
     });
 
     it('uses totalAmount as legacy fallback cap when paidAmount is 0, no payment rows exist, and status is DELIVERED/COMPLETED', async () => {
@@ -392,7 +402,9 @@ describe('ReturnsService - prorated refunds, rounding, legacy fallback & concurr
         Promise.resolve({
           id: 'ret-legacy-1',
           ...data,
-          items: [{ id: 'ri-1', variantId: 'var-1', quantity: 1, reason: null }],
+          items: [
+            { id: 'ri-1', variantId: 'var-1', quantity: 1, reason: null },
+          ],
           order: { items: [], payments: [] },
         }),
       );
@@ -698,7 +710,13 @@ describe('ReturnsService - prorated refunds, rounding, legacy fallback & concurr
         totalAmount: 200,
         paidAmount: 200,
         items: [
-          { id: 'oi-1', variantId: 'var-1', quantity: 2, total: 200, taxRate: 20 },
+          {
+            id: 'oi-1',
+            variantId: 'var-1',
+            quantity: 2,
+            total: 200,
+            taxRate: 20,
+          },
         ],
         payments: [
           {
@@ -784,11 +802,7 @@ describe('ReturnsService - prorated refunds, rounding, legacy fallback & concurr
       prisma.return.updateMany.mockResolvedValue({ count: 0 });
 
       await expect(
-        service.reject(
-          'ret-2',
-          { reason: 'Eşzamanlı red' },
-          'admin-1',
-        ),
+        service.reject('ret-2', { reason: 'Eşzamanlı red' }, 'admin-1'),
       ).rejects.toBeInstanceOf(BadRequestException);
 
       expectOrderLockQuery('ord-1');
@@ -883,7 +897,9 @@ describe('ReturnsService - prorated refunds, rounding, legacy fallback & concurr
         Promise.resolve({
           id: 'ret-new-1',
           ...data,
-          items: [{ id: 'ri-1', variantId: 'var-1', quantity: 1, reason: null }],
+          items: [
+            { id: 'ri-1', variantId: 'var-1', quantity: 1, reason: null },
+          ],
           order: { items: [], payments: [] },
         }),
       );
@@ -1093,8 +1109,8 @@ describe('ReturnsService - prorated refunds, rounding, legacy fallback & concurr
           where: expect.objectContaining({
             status: { in: [ReturnStatus.PENDING, ReturnStatus.APPROVED] },
             createdAt: expect.objectContaining({
-              gte: new Date('2026-05-01'),
-              lte: new Date('2026-05-31T23:59:59.999Z'),
+              gte: new Date('2026-04-30T21:00:00.000Z'),
+              lte: new Date('2026-05-31T20:59:59.999Z'),
             }),
             AND: [
               {

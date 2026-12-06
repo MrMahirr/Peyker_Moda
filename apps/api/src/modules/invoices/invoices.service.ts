@@ -9,10 +9,12 @@ import { TaxSettingsService } from '../settings/tax-settings.service';
 import { CreateInvoiceDto } from './dto';
 import { InvoiceStatus } from '@prisma/client';
 import {
+  DEFAULT_BUSINESS_TIMEZONE,
   allocateProportionally,
   computeInclusiveVat,
   extractIncludedVat,
   fromCents,
+  toBusinessDayRange,
   toCents,
 } from '../../common/utils';
 import PDFDocument from 'pdfkit';
@@ -609,10 +611,11 @@ export class InvoicesService {
     const where: any = {};
     if (query.status) where.status = query.status;
     if (query.startDate || query.endDate) {
-      where.createdAt = {
-        ...(query.startDate ? { gte: new Date(query.startDate) } : {}),
-        ...(query.endDate ? { lte: new Date(query.endDate) } : {}),
-      };
+      where.createdAt = toBusinessDayRange(
+        query.startDate,
+        query.endDate,
+        DEFAULT_BUSINESS_TIMEZONE,
+      );
     }
 
     const [invoices, total] = await Promise.all([
@@ -814,10 +817,17 @@ export class InvoicesService {
       .font('Roboto-Bold')
       .text('Tarih:', 380, 100, { width: 80, align: 'right' })
       .font('Roboto')
-      .text(invoice.createdAt.toLocaleDateString('tr-TR'), 470, 100, {
-        width: 75,
-        align: 'right',
-      });
+      .text(
+        invoice.createdAt.toLocaleDateString('tr-TR', {
+          timeZone: DEFAULT_BUSINESS_TIMEZONE,
+        }),
+        470,
+        100,
+        {
+          width: 75,
+          align: 'right',
+        },
+      );
 
     // Çizgi Ayırıcı
     doc
@@ -1174,7 +1184,11 @@ export class InvoicesService {
     doc.moveDown();
 
     doc.fontSize(10).text(`İade Fatura No: IADE-${orderNumber}`);
-    doc.text(`Tarih: ${new Date().toLocaleDateString('tr-TR')}`);
+    doc.text(
+      `Tarih: ${new Date().toLocaleDateString('tr-TR', {
+        timeZone: DEFAULT_BUSINESS_TIMEZONE,
+      })}`,
+    );
     doc.text(
       `Müşteri: ${order.customer ? `${order.customer.firstName} ${order.customer.lastName}` : 'Bilinmeyen Müşteri'}`,
     );

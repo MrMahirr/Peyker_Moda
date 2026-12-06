@@ -567,4 +567,148 @@ describe('AccountingReportService (stored VAT snapshots & REFUND payments)', () 
     const summary = await service.getPeriodSummary(2026, 6);
     expect(summary.taxPayable).toBe(15);
   });
+
+  it('uses Europe/Istanbul business year/month boundaries for getVatReport and getPeriodSummary', async () => {
+    await service.getVatReport(2026);
+
+    const expectedYearRange = {
+      gte: new Date('2025-12-31T21:00:00.000Z'),
+      lte: new Date('2026-12-31T20:59:59.999Z'),
+    };
+    expect(prisma.order.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ createdAt: expectedYearRange }),
+      }),
+    );
+    expect(prisma.returnItem.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          return: expect.objectContaining({ completedAt: expectedYearRange }),
+        },
+      }),
+    );
+    expect(prisma.transaction.findMany).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({
+        where: expect.objectContaining({ transactionDate: expectedYearRange }),
+      }),
+    );
+    expect(prisma.transaction.findMany).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        where: expect.objectContaining({ transactionDate: expectedYearRange }),
+      }),
+    );
+
+    prisma.order.findMany.mockClear();
+    prisma.transaction.aggregate.mockClear();
+    prisma.payment.aggregate.mockClear();
+    prisma.returnItem.findMany.mockClear();
+
+    await service.getPeriodSummary(2026, 12);
+
+    const expectedDecRange = {
+      gte: new Date('2026-11-30T21:00:00.000Z'),
+      lte: new Date('2026-12-31T20:59:59.999Z'),
+    };
+    expect(prisma.transaction.aggregate).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({
+        where: expect.objectContaining({ transactionDate: expectedDecRange }),
+      }),
+    );
+    expect(prisma.payment.aggregate).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({
+        where: expect.objectContaining({ createdAt: expectedDecRange }),
+      }),
+    );
+    expect(prisma.order.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ createdAt: expectedDecRange }),
+      }),
+    );
+    expect(prisma.returnItem.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          return: expect.objectContaining({ completedAt: expectedDecRange }),
+        },
+      }),
+    );
+  });
+
+  it('assigns 2026-11-30T22:30:00Z (TR 01.12 01:30) transactions to December and not November in VAT report and period summary', async () => {
+    const dec1EarlyTr = new Date('2026-11-30T22:30:00.000Z');
+
+    prisma.order.findMany.mockResolvedValue([
+      {
+        createdAt: dec1EarlyTr,
+        totalAmount: 120,
+        shippingCost: 0,
+        taxRate: 20,
+        taxAmount: 20,
+      },
+    ]);
+    prisma.returnItem.findMany.mockResolvedValue([
+      {
+        taxRate: 20,
+        refundAmount: 60,
+        refundTaxAmount: 10,
+        return: { completedAt: dec1EarlyTr },
+      },
+    ]);
+    prisma.transaction.findMany
+      .mockResolvedValueOnce([
+        {
+          amount: 110,
+          taxRate: 10,
+          taxAmount: 10,
+          transactionDate: dec1EarlyTr,
+        },
+      ])
+      .mockResolvedValueOnce([
+        {
+          amount: 55,
+          taxRate: 10,
+          taxAmount: 5,
+          transactionDate: dec1EarlyTr,
+        },
+      ]);
+
+    const vatReport = await service.getVatReport(2026);
+    const november = vatReport.lines[10];
+    const december = vatReport.lines[11];
+
+    expect(november).toEqual({
+      period: '2026-11',
+      salesVat: 0,
+      purchaseVat: 0,
+      netVat: 0,
+    });
+    // salesVat = 20 (order) - 10 (return) + 10 (manual income) = 20; purchaseVat = 5
+    expect(december).toEqual({
+      period: '2026-12',
+      salesVat: 20,
+      purchaseVat: 5,
+      netVat: 15,
+    });
+
+    // Verify period summary date range boundary includes dec1EarlyTr in Dec (not Nov)
+    await service.getPeriodSummary(2026, 11);
+    const novRange =
+      prisma.order.findMany.mock.calls[
+        prisma.order.findMany.mock.calls.length - 1
+      ][0].where.createdAt;
+    expect(dec1EarlyTr.getTime()).toBeGreaterThan(novRange.lte.getTime());
+
+    await service.getPeriodSummary(2026, 12);
+    const decRange =
+      prisma.order.findMany.mock.calls[
+        prisma.order.findMany.mock.calls.length - 1
+      ][0].where.createdAt;
+    expect(dec1EarlyTr.getTime()).toBeGreaterThanOrEqual(
+      decRange.gte.getTime(),
+    );
+    expect(dec1EarlyTr.getTime()).toBeLessThanOrEqual(decRange.lte.getTime());
+  });
 });

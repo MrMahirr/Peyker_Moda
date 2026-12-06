@@ -17,6 +17,9 @@ import {
   extractIncludedVat,
   formatBusinessDate,
   fromCents,
+  getBusinessDateParts,
+  getBusinessMonthDateRange,
+  getBusinessYearDateRange,
   isRevenuePayment,
   startOfBusinessDay,
   startOfBusinessMonth,
@@ -355,7 +358,7 @@ export class AccountingReportService {
     };
 
     for (const order of soldOrders) {
-      const monthIndex = order.createdAt.getUTCMonth();
+      const monthIndex = this.getBusinessMonthIndex(order.createdAt);
       const {
         goodsTaxRate,
         goodsGrossCents,
@@ -382,7 +385,7 @@ export class AccountingReportService {
       if (!item.return.completedAt) {
         continue;
       }
-      const monthIndex = item.return.completedAt.getUTCMonth();
+      const monthIndex = this.getBusinessMonthIndex(item.return.completedAt);
       const { taxRate, grossCents, taxCents } =
         this.resolveReturnItemTaxCents(item);
       lines[monthIndex].salesVatCents -= taxCents;
@@ -396,7 +399,7 @@ export class AccountingReportService {
       if (income.taxAmount === null || income.taxAmount === undefined) {
         continue;
       }
-      const monthIndex = income.transactionDate.getUTCMonth();
+      const monthIndex = this.getBusinessMonthIndex(income.transactionDate);
       const taxCents = toCents(Number(income.taxAmount));
       const grossCents = toCents(Number(income.amount));
       const rate = income.taxRate ?? 0;
@@ -413,7 +416,7 @@ export class AccountingReportService {
       if (expense.taxAmount === null || expense.taxAmount === undefined) {
         continue;
       }
-      const monthIndex = expense.transactionDate.getUTCMonth();
+      const monthIndex = this.getBusinessMonthIndex(expense.transactionDate);
       const taxCents = toCents(Number(expense.taxAmount));
       const grossCents = toCents(Number(expense.amount));
       const rate = expense.taxRate ?? 0;
@@ -698,17 +701,15 @@ export class AccountingReportService {
     return Number(value.toFixed(2));
   }
 
+  private getBusinessMonthIndex(date: Date): number {
+    return getBusinessDateParts(date, DEFAULT_BUSINESS_TIMEZONE).month - 1;
+  }
+
   private getYearDateRange(year: number) {
-    return {
-      gte: new Date(Date.UTC(year, 0, 1, 0, 0, 0, 0)),
-      lte: new Date(Date.UTC(year, 11, 31, 23, 59, 59, 999)),
-    };
+    return getBusinessYearDateRange(year, DEFAULT_BUSINESS_TIMEZONE);
   }
 
   private getMonthDateRange(year: number, month: number) {
-    return {
-      gte: new Date(Date.UTC(year, month - 1, 1, 0, 0, 0, 0)),
-      lte: new Date(Date.UTC(year, month, 0, 23, 59, 59, 999)),
-    };
+    return getBusinessMonthDateRange(year, month, DEFAULT_BUSINESS_TIMEZONE);
   }
 }

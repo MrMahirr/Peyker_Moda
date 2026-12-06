@@ -16,6 +16,7 @@ import {
   AddPaymentDto,
 } from './dto';
 import {
+  DEFAULT_BUSINESS_TIMEZONE,
   DEFAULT_TAX_RATE,
   allocateOrderVat,
   getPaginationParams,
@@ -28,6 +29,7 @@ import {
   calculateValidatedOrderLine,
   calculateValidatedOrderTotal,
   createRefundPayment,
+  toBusinessDayRange,
   findActivePosSessionId,
   fromCents,
   lockOrderRow,
@@ -273,13 +275,11 @@ export class OrdersService {
 
     // Tarih aralığı
     if (query.startDate || query.endDate) {
-      where.createdAt = {};
-      if (query.startDate) {
-        where.createdAt.gte = new Date(query.startDate);
-      }
-      if (query.endDate) {
-        where.createdAt.lte = new Date(query.endDate + 'T23:59:59.999Z');
-      }
+      where.createdAt = toBusinessDayRange(
+        query.startDate,
+        query.endDate,
+        DEFAULT_BUSINESS_TIMEZONE,
+      );
     }
 
     // Sıralama (beyaz liste doğrulaması)

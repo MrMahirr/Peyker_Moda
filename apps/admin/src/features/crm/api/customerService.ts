@@ -25,6 +25,10 @@ export interface Customer {
     } | null;
     totalSpent?: number;
     orderCount?: number;
+    kvkkAcknowledgedAt?: string | null;
+    marketingConsent?: boolean;
+    marketingConsentAt?: string | null;
+    marketingConsentChannel?: string | null;
     createdAt: string;
     updatedAt: string;
 }

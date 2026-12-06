@@ -43,6 +43,85 @@ export interface UpdatePaymentSettingsDto {
     activeProvider?: PaymentProviderKey;
 }
 
+export interface CompanyInfo {
+    legalName: string;
+    tradeName: string;
+    mersisNo: string;
+    taxOffice: string;
+    taxNumber: string;
+    tradeRegistryNo: string;
+    address: string;
+    city: string;
+    district: string;
+    postalCode: string;
+    phone: string;
+    email: string;
+    kepAddress: string;
+    returnAddress: string;
+    customerServiceHours: string;
+    websiteUrl: string;
+    cargoCompany: string;
+    returnShippingPolicy: string;
+    isComplete: boolean;
+    missingFields: string[];
+}
+
+export type UpdateCompanyInfoDto = Partial<Omit<CompanyInfo, 'isComplete' | 'missingFields'>>;
+
+export const COMPANY_FIELD_LABELS: Record<string, string> = {
+    legalName: 'Ticari Ünvan',
+    tradeName: 'Marka / İşletme Adı',
+    mersisNo: 'MERSİS Numarası',
+    taxOffice: 'Vergi Dairesi',
+    taxNumber: 'Vergi Numarası',
+    tradeRegistryNo: 'Ticaret Sicil Numarası',
+    address: 'Açık Adres',
+    city: 'Şehir',
+    district: 'İlçe',
+    postalCode: 'Posta Kodu',
+    phone: 'Telefon',
+    email: 'E-posta',
+    kepAddress: 'KEP Adresi',
+    returnAddress: 'İade Adresi',
+    customerServiceHours: 'Müşteri Hizmetleri Saatleri',
+    websiteUrl: 'Web Sitesi',
+    cargoCompany: 'Anlaşmalı Kargo Firması',
+    returnShippingPolicy: 'İade Kargo Koşulu',
+};
+
+export const DEFAULT_COMPANY_INFO: CompanyInfo = {
+    legalName: '',
+    tradeName: 'Peyker Moda',
+    mersisNo: '',
+    taxOffice: '',
+    taxNumber: '',
+    tradeRegistryNo: '',
+    address: '',
+    city: '',
+    district: '',
+    postalCode: '',
+    phone: '',
+    email: '',
+    kepAddress: '',
+    returnAddress: '',
+    customerServiceHours: 'Hafta içi 09:00–18:00',
+    websiteUrl: 'https://peykermoda.com',
+    cargoCompany: '',
+    returnShippingPolicy: '',
+    isComplete: false,
+    missingFields: [
+        'legalName',
+        'taxOffice',
+        'taxNumber',
+        'address',
+        'city',
+        'phone',
+        'email',
+        'cargoCompany',
+        'returnShippingPolicy',
+    ],
+};
+
 export interface TaxRateResponse {
     taxRate: number;
 }
@@ -113,6 +192,16 @@ export const settingsService = {
     async updatePaymentSettings(data: UpdatePaymentSettingsDto): Promise<PaymentSettings> {
         const response = await api.patch('/settings/payment', data);
         return (response.data?.data ?? response.data) as PaymentSettings;
+    },
+
+    async getCompanyInfo(): Promise<CompanyInfo> {
+        const response = await api.get('/settings/company');
+        return (response.data?.data ?? response.data) as CompanyInfo;
+    },
+
+    async updateCompanyInfo(data: UpdateCompanyInfoDto): Promise<CompanyInfo> {
+        const response = await api.patch('/settings/company', data);
+        return (response.data?.data ?? response.data) as CompanyInfo;
     },
 
     async getSettings(): Promise<StoreSettings> {

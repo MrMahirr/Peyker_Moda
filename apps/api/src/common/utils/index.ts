@@ -11,3 +11,4 @@ export * from './order-lock.util';
 export * from './pdf-document.util';
 export * from './pdf-stream.util';
 export * from './phone.util';
+export * from './media-order.util';

@@ -394,6 +394,48 @@ describe('ProductsService', () => {
       expect(result.name).toBe('New Product');
       expect(mockPrismaService.product.create).toHaveBeenCalled();
     });
+
+    it('should preserve requested mediaIds order even when prisma returns media in reverse order', async () => {
+      const oldMedia = {
+        id: 'media-eski',
+        url: 'https://example.com/eski.jpg',
+        alt: 'Eski',
+      };
+      const newMedia = {
+        id: 'media-yeni',
+        url: 'https://example.com/yeni.jpg',
+        alt: 'Yeni',
+      };
+
+      mockPrismaService.product.findUnique.mockResolvedValue(null);
+      mockPrismaService.media.findMany.mockResolvedValueOnce([
+        oldMedia,
+        newMedia,
+      ]);
+      mockPrismaService.product.create.mockImplementationOnce(
+        async ({ data }) => ({
+          ...mockProduct,
+          ...data,
+        }),
+      );
+
+      const result = await service.create({
+        name: 'Vitrin Ürünü',
+        sku: 'SKU-VITRIN',
+        price: 250,
+        categoryId: 'category-id-1',
+        mediaIds: ['media-yeni', 'media-eski'],
+      });
+
+      expect(mockPrismaService.product.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            images: [newMedia, oldMedia],
+          }),
+        }),
+      );
+      expect(result.images).toEqual([newMedia, oldMedia]);
+    });
   });
 
   describe('update', () => {
@@ -487,6 +529,147 @@ describe('ProductsService', () => {
         where: { id: 'v-explicit' },
         data: expect.objectContaining({ price: 135 }),
       });
+    });
+
+    it('should preserve mediaIds order when prisma returns media in reverse order and not delete files on reorder only', async () => {
+      const oldMedia = {
+        id: 'media-eski',
+        url: 'https://example.com/eski.jpg',
+        alt: 'Eski',
+      };
+      const newMedia = {
+        id: 'media-yeni',
+        url: 'https://example.com/yeni.jpg',
+        alt: 'Yeni',
+      };
+
+      mockPrismaService.product.findFirst.mockResolvedValueOnce({
+        ...mockProduct,
+        images: [oldMedia, newMedia],
+      });
+      // DB ters sırada (eski, yeni) döndürüyor
+      mockPrismaService.media.findMany.mockResolvedValueOnce([
+        oldMedia,
+        newMedia,
+      ]);
+      mockPrismaService.product.update.mockImplementationOnce(
+        async ({ data }) => ({
+          ...mockProduct,
+          images: data.images,
+        }),
+      );
+
+      const updated = await service.update('product-id-1', {
+        mediaIds: ['media-yeni', 'media-eski'],
+      });
+
+      expect(mockPrismaService.product.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: 'product-id-1' },
+          data: expect.objectContaining({
+            images: [newMedia, oldMedia],
+          }),
+        }),
+      );
+      expect(updated.images).toEqual([newMedia, oldMedia]);
+      expect(mockUploadService.deleteFile).not.toHaveBeenCalled();
+
+      // mapProductWithStock üzerinden primaryImage yeni vitrin görseli olmalı
+      mockPrismaService.product.findMany.mockResolvedValueOnce([
+        {
+          ...mockProduct,
+          images: updated.images,
+        },
+      ]);
+      mockPrismaService.product.count.mockResolvedValueOnce(1);
+
+      const listResult = await service.findAll({ page: 1, limit: 10 });
+      expect(listResult.data[0].primaryImage).toBe(newMedia.url);
+    });
+
+    it('should delete only removed media files when updating product images', async () => {
+      const media1 = {
+        id: 'media-1',
+        url: 'https://example.com/1.jpg',
+        alt: '1',
+      };
+      const media2 = {
+        id: 'media-2',
+        url: 'https://example.com/2.jpg',
+        alt: '2',
+      };
+      const media3 = {
+        id: 'media-3',
+        url: 'https://example.com/3.jpg',
+        alt: '3',
+      };
+
+      mockPrismaService.product.findFirst.mockResolvedValueOnce({
+        ...mockProduct,
+        images: [media1, media2],
+      });
+      mockPrismaService.media.findMany.mockResolvedValueOnce([media2, media3]);
+      mockPrismaService.product.update.mockImplementationOnce(
+        async ({ data }) => ({
+          ...mockProduct,
+          images: data.images,
+        }),
+      );
+
+      await service.update('product-id-1', {
+        mediaIds: ['media-3', 'media-2'],
+      });
+
+      expect(mockPrismaService.product.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            images: [media3, media2],
+          }),
+        }),
+      );
+      expect(mockUploadService.deleteFile).toHaveBeenCalledTimes(1);
+      expect(mockUploadService.deleteFile).toHaveBeenCalledWith('media-1');
+    });
+
+    it('should warn and skip missing mediaIds during update', async () => {
+      const warnSpy = jest
+        .spyOn((service as any).logger, 'warn')
+        .mockImplementation(() => undefined);
+      const existingMedia = {
+        id: 'media-1',
+        url: 'https://example.com/1.jpg',
+        alt: '1',
+      };
+
+      mockPrismaService.product.findFirst.mockResolvedValueOnce({
+        ...mockProduct,
+        images: [existingMedia],
+      });
+      mockPrismaService.media.findMany.mockResolvedValueOnce([existingMedia]);
+      mockPrismaService.product.update.mockImplementationOnce(
+        async ({ data }) => ({
+          ...mockProduct,
+          images: data.images,
+        }),
+      );
+
+      await service.update('product-id-1', {
+        mediaIds: ['media-missing', 'media-1'],
+      });
+
+      expect(mockPrismaService.product.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            images: [existingMedia],
+          }),
+        }),
+      );
+      expect(warnSpy).toHaveBeenCalledWith(
+        expect.stringContaining('media-missing'),
+      );
+      expect(warnSpy).toHaveBeenCalledWith(
+        expect.stringContaining('product-id-1'),
+      );
     });
   });
 

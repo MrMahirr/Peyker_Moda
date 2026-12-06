@@ -24,6 +24,7 @@ import {
   OrderQueryDto,
   AddPaymentDto,
   CreateOrderNoteDto,
+  CancelOrderDto,
 } from './dto';
 
 @ApiTags('Orders')
@@ -77,7 +78,8 @@ export class OrdersController {
   @ApiResponse({ status: 201, description: 'Siparis olusturuldu' })
   async create(
     @Body() createOrderDto: CreateOrderDto,
-    @CurrentUser() user: { id: string; roleName?: string; role?: { name?: string } },
+    @CurrentUser()
+    user: { id: string; roleName?: string; role?: { name?: string } },
   ) {
     const userRole = user?.role?.name || user?.roleName;
     return this.ordersService.create(createOrderDto, user.id, userRole);
@@ -114,12 +116,18 @@ export class OrdersController {
   @ApiOperation({ summary: 'Siparis iptal et' })
   async cancel(
     @Param('id') id: string,
-    @Body('reason') reason: string,
+    @Body() body: CancelOrderDto,
     @CurrentUser()
     user: { id: string; roleName?: string; role?: { name?: string } },
   ) {
     const userRole = user?.role?.name || user?.roleName;
-    return this.ordersService.cancel(id, reason, user.id, userRole);
+    return this.ordersService.cancel(
+      id,
+      body?.reason ?? '',
+      user.id,
+      userRole,
+      { providerRefundConfirmed: body?.providerRefundConfirmed },
+    );
   }
 
   @Post(':id/payments')

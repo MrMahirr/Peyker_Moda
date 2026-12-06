@@ -48,10 +48,7 @@ export class PaymentController {
     status: 200,
     description: 'Ödeme formu token ve yönlendirme adresi döner',
   })
-  async initializePayment(
-    @Body() body: InitializePaymentDto,
-    @Req() req: any,
-  ) {
+  async initializePayment(@Body() body: InitializePaymentDto, @Req() req: any) {
     return this.paymentService.initializePayment(
       body.orderId,
       req.ip,
@@ -86,7 +83,10 @@ export class PaymentController {
         throw new BadRequestException('Ödeme doğrulama tokenı zorunludur');
       }
 
-      const result = await this.paymentService.processCallback({ token });
+      const result = await this.paymentService.processCallback(
+        { token },
+        req?.ip,
+      );
 
       if (wantsJson) {
         return res.status(HttpStatus.OK).json(result);

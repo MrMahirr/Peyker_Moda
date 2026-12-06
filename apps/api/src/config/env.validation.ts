@@ -79,6 +79,25 @@ export const envSchema = z.object({
     z.string().url().optional(),
   ),
 
+  // Payment provider (iyzico)
+  IYZICO_API_KEY: z.preprocess(emptyStringToUndefined, z.string().optional()),
+  IYZICO_SECRET_KEY: z.preprocess(
+    emptyStringToUndefined,
+    z.string().optional(),
+  ),
+  IYZICO_BASE_URL: z.preprocess(
+    emptyStringToUndefined,
+    z.string().url().optional(),
+  ),
+  IYZICO_ENABLED_INSTALLMENTS: z.preprocess(
+    emptyStringToUndefined,
+    z.string().optional(),
+  ),
+  PAYMENT_PROVIDER_TIMEOUT_MS: z.preprocess(
+    emptyStringToUndefined,
+    z.coerce.number().int().positive().optional(),
+  ),
+
   // Business / Localization
   BUSINESS_TIMEZONE: z
     .string()
@@ -139,6 +158,26 @@ export function validate(config: Record<string, unknown>) {
     if (result.data.CORS_ORIGIN === 'http://localhost:5173') {
       logger.warn(
         '⚠️ Security Warning: You are using the default localhost CORS origin in a production environment.',
+      );
+    }
+  }
+
+  // İyzico ortam tutarlılığı kontrolü: sandbox anahtar + prod URL (veya tersi) uyarısı
+  const iyzicoApiKey = result.data.IYZICO_API_KEY?.trim();
+  if (iyzicoApiKey) {
+    const iyzicoBaseUrl = (
+      result.data.IYZICO_BASE_URL?.trim() || 'https://sandbox-api.iyzipay.com'
+    ).toLowerCase();
+    const isSandboxKey = iyzicoApiKey.toLowerCase().startsWith('sandbox-');
+    const isSandboxUrl = iyzicoBaseUrl.includes('sandbox');
+
+    if (isSandboxKey && !isSandboxUrl) {
+      logger.warn(
+        '⚠️ İyzico yapılandırma uyarısı: Sandbox API anahtarı (sandbox-*) ile production IYZICO_BASE_URL kullanılıyor.',
+      );
+    } else if (!isSandboxKey && isSandboxUrl) {
+      logger.warn(
+        '⚠️ İyzico yapılandırma uyarısı: Production API anahtarı ile sandbox IYZICO_BASE_URL kullanılıyor.',
       );
     }
   }

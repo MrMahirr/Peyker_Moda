@@ -12,10 +12,19 @@ import {
   PaymentStatus,
 } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
+import { AuditLogsService } from '../audit-logs/audit-logs.service';
 import { CargoService } from '../cargo/cargo.service';
 import { EmailService } from '../email/email.service';
 import { TaxSettingsService } from '../settings/tax-settings.service';
-import { AddPaymentDto, CreateOrderDto, OrderQueryDto } from './dto';
+import { PaymentService } from '../payment/payment.service';
+import {
+  AddPaymentDto,
+  CancelOrderDto,
+  CreateOrderDto,
+  OrderQueryDto,
+} from './dto';
+import { OrdersController } from './orders.controller';
+import { OrderNotesService } from './order-notes.service';
 import { OrdersService } from './orders.service';
 
 describe('OrdersService (C2, H1, H2)', () => {
@@ -41,6 +50,9 @@ describe('OrdersService (C2, H1, H2)', () => {
       findMany: jest.Mock;
       update: jest.Mock;
       create: jest.Mock;
+    };
+    paymentAttempt: {
+      findFirst: jest.Mock;
     };
     transaction: {
       create: jest.Mock;
@@ -89,6 +101,9 @@ describe('OrdersService (C2, H1, H2)', () => {
         create: jest.fn(({ data }) =>
           Promise.resolve({ id: 'pay-created-1', ...data }),
         ),
+      },
+      paymentAttempt: {
+        findFirst: jest.fn().mockResolvedValue(null),
       },
       transaction: {
         create: jest.fn().mockResolvedValue({ id: 'tx-refund-1' }),
@@ -261,7 +276,9 @@ describe('OrdersService (C2, H1, H2)', () => {
       totalAmount: 200,
       paidAmount: 0,
       shippingAddress: { city: 'Istanbul' },
-      payments: [{ method: PaymentMethod.CREDIT_CARD, status: PaymentStatus.PENDING }],
+      payments: [
+        { method: PaymentMethod.CREDIT_CARD, status: PaymentStatus.PENDING },
+      ],
       items: [],
       notes: '',
     };
@@ -472,23 +489,26 @@ describe('OrdersService (C2, H1, H2)', () => {
       OrderStatus.RETURNED,
       OrderStatus.SHIPPED,
       OrderStatus.DELIVERED,
-    ])('rejects cancelling %s order with Turkish return-flow guidance', async (status) => {
-      tx.order.findUnique.mockResolvedValue({
-        id: 'ord-1',
-        orderNumber: 'PM-202',
-        status,
-        couponCode: null,
-        notes: '',
-        items: [{ variantId: 'var-1', quantity: 1 }],
-        returns: [],
-      });
+    ])(
+      'rejects cancelling %s order with Turkish return-flow guidance',
+      async (status) => {
+        tx.order.findUnique.mockResolvedValue({
+          id: 'ord-1',
+          orderNumber: 'PM-202',
+          status,
+          couponCode: null,
+          notes: '',
+          items: [{ variantId: 'var-1', quantity: 1 }],
+          returns: [],
+        });
 
-      await expect(
-        service.cancel('ord-1', 'İptal talebi', 'mgr-1'),
-      ).rejects.toThrow(/tamamlanmış satışlar iade akışıyla geri alınır/i);
-      expect(tx.order.updateMany).not.toHaveBeenCalled();
-      expect(tx.variant.update).not.toHaveBeenCalled();
-    });
+        await expect(
+          service.cancel('ord-1', 'İptal talebi', 'mgr-1'),
+        ).rejects.toThrow(/tamamlanmış satışlar iade akışıyla geri alınır/i);
+        expect(tx.order.updateMany).not.toHaveBeenCalled();
+        expect(tx.variant.update).not.toHaveBeenCalled();
+      },
+    );
 
     it.each([
       OrderStatus.CANCELLED,
@@ -1262,7 +1282,8 @@ describe('OrdersService (C2, H1, H2)', () => {
         service.addPayment(
           'ord-1',
           {
-            method: PaymentMethod.STORE_CREDIT as unknown as AddPaymentDto['method'],
+            method:
+              PaymentMethod.STORE_CREDIT as unknown as AddPaymentDto['method'],
             amount: 50,
           },
           'admin-1',
@@ -1546,6 +1567,17 @@ describe('OrdersService (C2, H1, H2)', () => {
         where: { code: 'WELCOME10', usageCount: { gt: 0 } },
         data: { usageCount: { decrement: 1 } },
       });
+      expect(tx.payment.updateMany).toHaveBeenCalledWith({
+        where: {
+          orderId: 'ord-exp-1',
+          status: PaymentStatus.PENDING,
+          kind: PaymentKind.CHARGE,
+        },
+        data: {
+          status: PaymentStatus.FAILED,
+          notes: expect.stringMatching(/rezervasyon süresi dolduğu/i),
+        },
+      });
     });
 
     it('skips restock & coupon release when another API instance already updated/paid the order (count === 0)', async () => {
@@ -1567,6 +1599,395 @@ describe('OrdersService (C2, H1, H2)', () => {
       expect(cancelled).toBe(false);
       expect(tx.variant.update).not.toHaveBeenCalled();
       expect(tx.coupon.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('O2 - skips cancellation when an INITIALIZED paymentAttempt exists directly on tx.paymentAttempt', async () => {
+      tx.order.findUnique.mockResolvedValue({
+        id: 'ord-exp-open-att',
+        orderNumber: 'PM-EXP-ATT',
+        status: OrderStatus.PENDING,
+        paymentStatus: PaymentStatus.PENDING,
+        reservationExpiresAt: new Date(Date.now() - 60_000),
+        couponCode: null,
+        notes: null,
+        items: [{ variantId: 'var-1', quantity: 1 }],
+        returns: [],
+      });
+      tx.paymentAttempt.findFirst.mockResolvedValueOnce({ id: 'att-open-1' });
+
+      const cancelled = await service.cancelUnpaidExpired('ord-exp-open-att');
+
+      expect(cancelled).toBe(false);
+      expect(tx.order.updateMany).not.toHaveBeenCalled();
+      expect(tx.variant.update).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('F1a - Admin cancel provider card refund behavior', () => {
+    const providerPaidCardOrder = {
+      id: 'ord-card-prov-1',
+      orderNumber: 'PM-PROV-1',
+      status: OrderStatus.CONFIRMED,
+      paymentStatus: PaymentStatus.COMPLETED,
+      paidAmount: 450,
+      totalAmount: 450,
+      couponCode: null,
+      notes: '',
+      items: [{ variantId: 'var-1', quantity: 1 }],
+      payments: [
+        {
+          id: 'pay-card-prov-1',
+          method: PaymentMethod.CREDIT_CARD,
+          kind: PaymentKind.CHARGE,
+          status: PaymentStatus.COMPLETED,
+          amount: 450,
+          provider: 'iyzico',
+          providerPaymentId: 'iyz-pay-450',
+          attemptId: 'att-450',
+        },
+      ],
+      returns: [],
+    };
+
+    it('does NOT cancel order or set paymentStatus REFUNDED when provider card refund fails', async () => {
+      const paymentServiceMock = {
+        refundOrderCardPayment: jest.fn().mockResolvedValue({
+          status: 'FAILURE',
+          errorMessage: 'Banka iade reddetti',
+        }),
+      };
+      const serviceWithPayment = new OrdersService(
+        prisma as unknown as PrismaService,
+        {} as CargoService,
+        emailService as unknown as EmailService,
+        undefined,
+        paymentServiceMock as unknown as PaymentService,
+      );
+
+      prisma.order.findUnique.mockResolvedValueOnce(providerPaidCardOrder);
+
+      await expect(
+        serviceWithPayment.cancel(
+          'ord-card-prov-1',
+          'Müşteri iptali',
+          'admin-1',
+          'admin',
+        ),
+      ).rejects.toThrow(/Banka iade reddetti/);
+
+      expect(paymentServiceMock.refundOrderCardPayment).toHaveBeenCalledWith(
+        expect.objectContaining({
+          orderId: 'ord-card-prov-1',
+          providerPaymentId: 'iyz-pay-450',
+          attemptId: 'att-450',
+          amount: 450,
+          isPartial: false,
+        }),
+      );
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+      expect(tx.order.updateMany).not.toHaveBeenCalled();
+      expect(tx.payment.create).not.toHaveBeenCalled();
+    });
+
+    it('cancels order, marks REFUNDED, and creates REFUND payment when provider card refund succeeds', async () => {
+      const paymentServiceMock = {
+        refundOrderCardPayment: jest.fn().mockResolvedValue({
+          status: 'SUCCESS',
+          action: 'CANCELLED',
+          provider: 'iyzico',
+          providerRefId: 'iyz-cancel-450',
+        }),
+      };
+      const serviceWithPayment = new OrdersService(
+        prisma as unknown as PrismaService,
+        {} as CargoService,
+        emailService as unknown as EmailService,
+        undefined,
+        paymentServiceMock as unknown as PaymentService,
+      );
+
+      prisma.order.findUnique.mockResolvedValueOnce(providerPaidCardOrder);
+      tx.order.findUnique.mockResolvedValueOnce(providerPaidCardOrder);
+      tx.order.updateMany.mockResolvedValueOnce({ count: 1 });
+
+      const result = await serviceWithPayment.cancel(
+        'ord-card-prov-1',
+        'Müşteri iptali',
+        'admin-1',
+        'admin',
+      );
+
+      expect(result.status).toBe(OrderStatus.CANCELLED);
+      expect(result.paymentStatus).toBe(PaymentStatus.REFUNDED);
+      expect(
+        (result as { cardRefundRequired?: boolean }).cardRefundRequired,
+      ).toBe(false);
+      expect((result as { message?: string }).message).toMatch(
+        /ödeme sağlayıcı üzerinden iade edildi/i,
+      );
+      expect(tx.payment.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          orderId: 'ord-card-prov-1',
+          amount: 450,
+          method: PaymentMethod.CREDIT_CARD,
+          kind: PaymentKind.REFUND,
+          status: PaymentStatus.COMPLETED,
+          notes: expect.stringContaining('iyz-cancel-450'),
+        }),
+      });
+    });
+
+    it('O3 - throws BadRequest with Turkish uncertain-refund guidance when provider refund returns UNKNOWN', async () => {
+      const paymentServiceMock = {
+        refundOrderCardPayment: jest.fn().mockResolvedValue({
+          status: 'UNKNOWN',
+          errorMessage:
+            "İade sonucu belirsiz, iyzico panelinden kontrol edip 'iade doğrulandı' ile iptal edebilirsiniz",
+        }),
+      };
+      const serviceWithPayment = new OrdersService(
+        prisma as unknown as PrismaService,
+        {} as CargoService,
+        emailService as unknown as EmailService,
+        undefined,
+        paymentServiceMock as unknown as PaymentService,
+      );
+
+      prisma.order.findUnique.mockResolvedValueOnce(providerPaidCardOrder);
+
+      await expect(
+        serviceWithPayment.cancel(
+          'ord-card-prov-1',
+          'Müşteri iptali',
+          'admin-1',
+          'admin',
+        ),
+      ).rejects.toThrow(
+        new BadRequestException(
+          "İade sonucu belirsiz, iyzico panelinden kontrol edip 'iade doğrulandı' ile iptal edebilirsiniz",
+        ),
+      );
+
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+      expect(tx.order.updateMany).not.toHaveBeenCalled();
+      expect(tx.payment.create).not.toHaveBeenCalled();
+    });
+
+    it('Y2 / D-C - logs single-string error with orderId, attemptId, refs and error message when provider refund succeeds but DB transaction fails', async () => {
+      const paymentServiceMock = {
+        refundOrderCardPayment: jest.fn().mockResolvedValue({
+          status: 'SUCCESS',
+          action: 'CANCELLED',
+          provider: 'iyzico',
+          providerRefId: 'iyz-cancel-450',
+        }),
+      };
+      const serviceWithPayment = new OrdersService(
+        prisma as unknown as PrismaService,
+        {} as CargoService,
+        emailService as unknown as EmailService,
+        undefined,
+        paymentServiceMock as unknown as PaymentService,
+      );
+      const errorSpy = jest
+        .spyOn((serviceWithPayment as any).logger, 'error')
+        .mockImplementation();
+
+      prisma.order.findUnique.mockResolvedValueOnce(providerPaidCardOrder);
+      prisma.$transaction.mockRejectedValueOnce(
+        new Error('DB connection lost'),
+      );
+
+      await expect(
+        serviceWithPayment.cancel(
+          'ord-card-prov-1',
+          'Müşteri iptali',
+          'admin-1',
+          'admin',
+        ),
+      ).rejects.toThrow('DB connection lost');
+
+      expect(errorSpy).toHaveBeenCalledTimes(1);
+      expect(errorSpy.mock.calls[0]).toHaveLength(1);
+      const loggedMessage = errorSpy.mock.calls[0][0] as string;
+      expect(loggedMessage).toContain(
+        'SAĞLAYICIDA İADE EDİLDİ, SİPARİŞ İPTAL EDİLEMEDİ',
+      );
+      expect(loggedMessage).toContain('orderId=ord-card-prov-1');
+      expect(loggedMessage).toContain('attemptId=att-450');
+      expect(loggedMessage).toContain('refs=iyz-cancel-450');
+      expect(loggedMessage).toContain('DB connection lost');
+      errorSpy.mockRestore();
+    });
+
+    it('O-B - admin cancel with providerRefundConfirmed=true skips provider call, confirms attempt, writes audit log, and cancels order with REFUND record', async () => {
+      const paymentServiceMock = {
+        refundOrderCardPayment: jest.fn(),
+        confirmManualProviderRefund: jest.fn().mockResolvedValue({
+          status: 'SUCCESS',
+          action: 'REFUNDED',
+          provider: 'iyzico',
+          providerRefId: 'iyz-pay-450',
+          attemptId: 'att-450',
+          note: 'İade iyzico panelinde yönetici tarafından doğrulandı (admin-1)',
+        }),
+      };
+      const auditLogsMock = {
+        log: jest.fn().mockResolvedValue(undefined),
+      };
+      const serviceWithPayment = new OrdersService(
+        prisma as unknown as PrismaService,
+        {} as CargoService,
+        emailService as unknown as EmailService,
+        undefined,
+        paymentServiceMock as unknown as PaymentService,
+        auditLogsMock as unknown as AuditLogsService,
+      );
+
+      prisma.order.findUnique.mockResolvedValueOnce(providerPaidCardOrder);
+      tx.order.findUnique.mockResolvedValueOnce(providerPaidCardOrder);
+      tx.order.updateMany.mockResolvedValueOnce({ count: 1 });
+
+      const result = await serviceWithPayment.cancel(
+        'ord-card-prov-1',
+        'iyzico panelinde iade doğrulandı',
+        'admin-1',
+        'admin',
+        { providerRefundConfirmed: true },
+      );
+
+      expect(paymentServiceMock.refundOrderCardPayment).not.toHaveBeenCalled();
+      expect(
+        paymentServiceMock.confirmManualProviderRefund,
+      ).toHaveBeenCalledWith({
+        orderId: 'ord-card-prov-1',
+        providerPaymentId: 'iyz-pay-450',
+        attemptId: 'att-450',
+        userId: 'admin-1',
+      });
+      expect(auditLogsMock.log).toHaveBeenCalledWith(
+        expect.objectContaining({
+          userId: 'admin-1',
+          action: 'MANUAL_PROVIDER_REFUND_CONFIRMED',
+          resource: 'Order',
+          resourceId: 'ord-card-prov-1',
+          newData: expect.objectContaining({
+            providerRefundConfirmed: true,
+            note: 'İade iyzico panelinde yönetici tarafından doğrulandı (admin-1)',
+          }),
+        }),
+      );
+      expect(result.status).toBe(OrderStatus.CANCELLED);
+      expect(result.paymentStatus).toBe(PaymentStatus.REFUNDED);
+      expect(tx.payment.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          orderId: 'ord-card-prov-1',
+          amount: 450,
+          method: PaymentMethod.CREDIT_CARD,
+          kind: PaymentKind.REFUND,
+          status: PaymentStatus.COMPLETED,
+        }),
+      });
+    });
+
+    it('O-B - rejects providerRefundConfirmed=true with 403 Forbidden for manager role', async () => {
+      const paymentServiceMock = {
+        refundOrderCardPayment: jest.fn(),
+        confirmManualProviderRefund: jest.fn(),
+      };
+      const serviceWithPayment = new OrdersService(
+        prisma as unknown as PrismaService,
+        {} as CargoService,
+        emailService as unknown as EmailService,
+        undefined,
+        paymentServiceMock as unknown as PaymentService,
+      );
+
+      await expect(
+        serviceWithPayment.cancel(
+          'ord-card-prov-1',
+          'Müşteri iptali',
+          'manager-1',
+          'manager',
+          { providerRefundConfirmed: true },
+        ),
+      ).rejects.toThrow(ForbiddenException);
+
+      expect(paymentServiceMock.refundOrderCardPayment).not.toHaveBeenCalled();
+      expect(
+        paymentServiceMock.confirmManualProviderRefund,
+      ).not.toHaveBeenCalled();
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+    });
+
+    it('O-B - rejects providerRefundConfirmed=true with 400 BadRequest when attempt is not REFUND_REQUIRED', async () => {
+      const paymentServiceMock = {
+        refundOrderCardPayment: jest.fn(),
+        confirmManualProviderRefund: jest
+          .fn()
+          .mockRejectedValue(
+            new BadRequestException(
+              'Sağlayıcı iade doğrulaması yalnızca REFUND_REQUIRED durumundaki ödeme denemeleri için yapılabilir',
+            ),
+          ),
+      };
+      const serviceWithPayment = new OrdersService(
+        prisma as unknown as PrismaService,
+        {} as CargoService,
+        emailService as unknown as EmailService,
+        undefined,
+        paymentServiceMock as unknown as PaymentService,
+      );
+
+      prisma.order.findUnique.mockResolvedValueOnce(providerPaidCardOrder);
+
+      await expect(
+        serviceWithPayment.cancel(
+          'ord-card-prov-1',
+          'Müşteri iptali',
+          'admin-1',
+          'admin',
+          { providerRefundConfirmed: true },
+        ),
+      ).rejects.toThrow(BadRequestException);
+
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+    });
+
+    it('O-B - OrdersController.cancel passes providerRefundConfirmed from CancelOrderDto to OrdersService.cancel', async () => {
+      const pipe = new ValidationPipe({
+        whitelist: true,
+        forbidNonWhitelisted: true,
+        transform: true,
+      });
+      const dto = (await pipe.transform(
+        { reason: 'Panel doğrulaması', providerRefundConfirmed: true },
+        { type: 'body', metatype: CancelOrderDto },
+      )) as CancelOrderDto;
+
+      expect(dto.reason).toBe('Panel doğrulaması');
+      expect(dto.providerRefundConfirmed).toBe(true);
+
+      const ordersServiceMock = {
+        cancel: jest.fn().mockResolvedValue({ status: OrderStatus.CANCELLED }),
+      };
+      const controller = new OrdersController(
+        ordersServiceMock as unknown as OrdersService,
+        {} as OrderNotesService,
+      );
+
+      await controller.cancel('ord-card-prov-1', dto, {
+        id: 'admin-1',
+        role: { name: 'admin' },
+      });
+
+      expect(ordersServiceMock.cancel).toHaveBeenCalledWith(
+        'ord-card-prov-1',
+        'Panel doğrulaması',
+        'admin-1',
+        'admin',
+        { providerRefundConfirmed: true },
+      );
     });
   });
 });

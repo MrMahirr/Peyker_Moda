@@ -296,9 +296,10 @@ model Order {
   OrderNote            OrderNote[]
   customer             Customer?     @relation(fields: [customerId], references: [id])
   user                 User?         @relation(fields: [userId], references: [id])
-  posSession           PosSession?   @relation(fields: [posSessionId], references: [id], onDelete: SetNull)
+  posSession           PosSession?      @relation(fields: [posSessionId], references: [id], onDelete: SetNull)
   payments             Payment[]
-  returns              Return[]      @relation("OrderReturns")
+  paymentAttempts      PaymentAttempt[]
+  returns              Return[]         @relation("OrderReturns")
   creditedReturns      Return[]      @relation("ReturnCreditedOrder")
   shipments            Shipment[]
   transactions         Transaction[]
@@ -391,23 +392,56 @@ model OrderItem {
 }
 
 model Payment {
-  id           String        @id @default(uuid())
-  orderId      String
-  amount       Decimal       @db.Decimal(12, 2)
-  method       PaymentMethod
-  kind         PaymentKind   @default(CHARGE)
-  status       PaymentStatus @default(PENDING)
-  reference    String?
-  notes        String?
-  posSessionId String?
-  createdAt    DateTime      @default(now())
-  updatedAt    DateTime      @updatedAt
-  order        Order         @relation(fields: [orderId], references: [id], onDelete: Cascade)
-  posSession   PosSession?   @relation(fields: [posSessionId], references: [id], onDelete: SetNull)
+  id                String        @id @default(uuid())
+  orderId           String
+  amount            Decimal       @db.Decimal(12, 2)
+  paidPrice         Decimal?      @db.Decimal(12, 2)
+  method            PaymentMethod
+  kind              PaymentKind   @default(CHARGE)
+  status            PaymentStatus @default(PENDING)
+  provider          String?
+  providerPaymentId String?
+  installment       Int?
+  attemptId         String?
+  reference         String?
+  notes             String?
+  posSessionId      String?
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+  order             Order         @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  posSession        PosSession?   @relation(fields: [posSessionId], references: [id], onDelete: SetNull)
 
   @@unique([orderId, reference])
   @@index([orderId])
   @@map("payments")
+}
+
+model PaymentAttempt {
+  id                String               @id @default(uuid())
+  orderId           String
+  provider          String
+  token             String?              @unique
+  conversationId    String
+  status            PaymentAttemptStatus @default(INITIALIZED)
+  price             Decimal              @db.Decimal(12, 2)
+  paidPrice         Decimal?             @db.Decimal(12, 2)
+  currency          String               @default("TRY")
+  installment       Int?
+  providerPaymentId String?
+  fraudStatus            Int?
+  itemTransactions       Json?
+  refundedTransactionIds Json?
+  refundLockedAt         DateTime?
+  errorMessage           String?
+  rawResponse       Json?
+  expiresAt         DateTime
+  createdAt         DateTime             @default(now())
+  updatedAt         DateTime             @updatedAt
+  order             Order                @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId])
+  @@index([status, expiresAt])
+  @@map("payment_attempts")
 }
 
 model Return {
@@ -829,6 +863,17 @@ enum PaymentStatus {
   COMPLETED
   FAILED
   PARTIAL
+  REFUNDED
+}
+
+enum PaymentAttemptStatus {
+  INITIALIZED
+  SUCCEEDED
+  FAILED
+  EXPIRED
+  REFUND_REQUIRED
+  REFUND_IN_PROGRESS
+  CANCELLED
   REFUNDED
 }
 

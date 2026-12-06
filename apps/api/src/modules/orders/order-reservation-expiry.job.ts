@@ -1,7 +1,8 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { OrderStatus, PaymentStatus } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
+import { PaymentService } from '../payment/payment.service';
 import { OrdersService } from './orders.service';
 
 export interface ReservationExpiryRunSummary {
@@ -20,6 +21,8 @@ export class OrderReservationExpiryJob {
   constructor(
     private readonly prisma: PrismaService,
     private readonly ordersService: OrdersService,
+    @Optional()
+    private readonly paymentService?: PaymentService,
   ) {}
 
   @Cron(CronExpression.EVERY_10_MINUTES)
@@ -45,7 +48,27 @@ export class OrderReservationExpiryJob {
 
     for (const order of expiredOrders) {
       try {
-        const didCancel = await this.ordersService.cancelUnpaidExpired(order.id);
+        if (this.paymentService) {
+          const reconcile = await this.paymentService.reconcileOrder(order.id);
+          if (reconcile.orderConfirmed) {
+            skipped += 1;
+            this.logger.log(
+              `Süresi dolan sipariş ödeme mutabakatıyla onaylandığı için iptal edilmedi (orderId=${order.id}, orderNumber=${order.orderNumber})`,
+            );
+            continue;
+          }
+          if (reconcile.hasPendingAttempt) {
+            skipped += 1;
+            this.logger.warn(
+              `Siparişin sağlayıcı yanıtı bekleyen açık ödeme denemesi olduğu için bu turda iptal edilmedi (orderId=${order.id}, orderNumber=${order.orderNumber})`,
+            );
+            continue;
+          }
+        }
+
+        const didCancel = await this.ordersService.cancelUnpaidExpired(
+          order.id,
+        );
         if (didCancel) {
           cancelled += 1;
         } else {
@@ -53,8 +76,7 @@ export class OrderReservationExpiryJob {
         }
       } catch (error: unknown) {
         failed += 1;
-        const message =
-          error instanceof Error ? error.message : String(error);
+        const message = error instanceof Error ? error.message : String(error);
         this.logger.error(
           `Süresi dolan sipariş iptal edilemedi (orderId=${order.id}, orderNumber=${order.orderNumber}): ${message}`,
         );

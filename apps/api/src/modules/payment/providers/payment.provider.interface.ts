@@ -27,12 +27,20 @@ export interface PaymentBasketItemParams {
   price: number;
 }
 
+export interface PaymentItemTransaction {
+  itemId: string;
+  paymentTransactionId: string;
+  price: number;
+}
+
 export interface PaymentInitializeParams {
   orderId: string;
+  conversationId: string;
   price: number;
   paidPrice: number;
   currency: string;
   callbackUrl: string;
+  enabledInstallments?: number[];
   buyer: PaymentBuyerParams;
   shippingAddress: PaymentAddressParams;
   billingAddress: PaymentAddressParams;
@@ -45,11 +53,37 @@ export interface PaymentInitializeResult {
   paymentPageUrl?: string;
   checkoutFormContent?: string;
   errorMessage?: string;
-  rawResponse?: any;
+  rawResponse?: unknown;
 }
 
 export interface PaymentCallbackParams {
   token: string;
+  conversationId?: string;
+}
+
+export interface PaymentQueryParams {
+  token: string;
+  conversationId?: string;
+}
+
+export interface PaymentCancelParams {
+  paymentId: string;
+  conversationId: string;
+  ip: string;
+}
+
+export interface PaymentRefundParams {
+  paymentTransactionId: string;
+  amount: number;
+  conversationId: string;
+  ip: string;
+}
+
+export interface PaymentRefundResult {
+  status: 'SUCCESS' | 'FAILURE' | 'UNKNOWN';
+  providerRefId?: string;
+  errorMessage?: string;
+  rawResponse?: unknown;
 }
 
 export interface PaymentCallbackVerificationResult {
@@ -59,15 +93,21 @@ export interface PaymentCallbackVerificationResult {
   basketId?: string;
   conversationId?: string;
   transactionId: string;
+  price?: number;
   paidPrice?: number;
   currency?: string;
+  installment?: number;
+  fraudStatus?: number;
+  itemTransactions?: PaymentItemTransaction[];
+  pending?: boolean;
   errorMessage?: string;
-  rawResponse?: any;
+  rawResponse?: unknown;
 }
 
 export const PAYMENT_PROVIDER = Symbol('PAYMENT_PROVIDER');
 
 export interface PaymentProvider {
+  readonly key: string;
   isConfigured(): boolean;
   initializePayment(
     params: PaymentInitializeParams,
@@ -75,4 +115,13 @@ export interface PaymentProvider {
   handleCallback(
     params: PaymentCallbackParams,
   ): Promise<PaymentCallbackVerificationResult>;
+  queryPayment(
+    params: PaymentQueryParams,
+  ): Promise<PaymentCallbackVerificationResult>;
+  cancelPayment(params: PaymentCancelParams): Promise<PaymentRefundResult>;
+  refundPayment(params: PaymentRefundParams): Promise<PaymentRefundResult>;
+  verifyWebhookSignature(
+    headers: Record<string, string | string[] | undefined>,
+    body: unknown,
+  ): boolean;
 }

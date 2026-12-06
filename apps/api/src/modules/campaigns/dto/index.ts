@@ -269,7 +269,7 @@ export class ValidateCouponItemDto {
 export class ValidateCouponDto {
   @ApiProperty({ example: 'SUMMER20', description: 'Kupon kodu' })
   @IsString()
-  @MaxLength(64)
+  @MaxLength(64, { message: 'Kupon kodu en fazla 64 karakter olabilir' })
   code: string;
 
   @ApiProperty({ example: 500, description: 'Sepet tutarı' })
@@ -283,7 +283,7 @@ export class ValidateCouponDto {
       'Kodlu kampanyalarda ürün/kategori kapsamını kontrol etmek için sepet satırları',
   })
   @IsArray()
-  @ArrayMaxSize(50)
+  @ArrayMaxSize(50, { message: 'Sepette en fazla 50 farklı ürün olabilir' })
   @ValidateNested({ each: true })
   @Type(() => ValidateCouponItemDto)
   @IsOptional()

@@ -1,4 +1,5 @@
 export const CORS_EXPOSED_HEADERS = [
+  'Content-Disposition',
   'Retry-After',
   'Retry-After-refresh-token',
   'Retry-After-auth',

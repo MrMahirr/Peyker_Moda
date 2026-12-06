@@ -37,7 +37,7 @@ export class CartItemDto {
   @ApiProperty({ example: 1 })
   @IsInt()
   @Min(1)
-  @Max(99)
+  @Max(99, { message: 'Adet en fazla 99 olabilir' })
   quantity: number;
 }
 
@@ -45,14 +45,14 @@ export class UpdateCartDto {
   @ApiProperty({ type: [CartItemDto] })
   @IsArray()
   @ArrayNotEmpty({ message: 'Sepet boş olamaz' })
-  @ArrayMaxSize(50, { message: 'Sepette en fazla 50 ürün bulunabilir' })
+  @ArrayMaxSize(50, { message: 'Sepette en fazla 50 farklı ürün olabilir' })
   @ValidateNested({ each: true })
   @Type(() => CartItemDto)
   items: CartItemDto[];
 
   @ApiPropertyOptional({ example: 'SUMMER20' })
   @IsString()
-  @MaxLength(64)
+  @MaxLength(64, { message: 'Kupon kodu en fazla 64 karakter olabilir' })
   @IsOptional()
   couponCode?: string;
 }
@@ -63,42 +63,42 @@ export class ShippingAddressDto {
   @ApiProperty({ example: 'Ahmet Yılmaz' })
   @IsString()
   @IsNotEmpty({ message: 'Ad soyad zorunludur' })
-  @MaxLength(100)
+  @MaxLength(100, { message: 'Ad Soyad en fazla 100 karakter olabilir' })
   fullName: string;
 
   @ApiProperty({ example: '05551234567' })
   @IsString()
   @IsNotEmpty({ message: 'Telefon numarası zorunludur' })
-  @MaxLength(20)
+  @MaxLength(20, { message: 'Telefon numarası en fazla 20 karakter olabilir' })
   phone: string;
 
   @ApiPropertyOptional({ example: 'ahmet@email.com' })
   @IsEmail()
-  @MaxLength(254)
+  @MaxLength(254, { message: 'E-posta en fazla 254 karakter olabilir' })
   @IsOptional()
   email?: string;
 
   @ApiProperty({ example: 'Atatürk Mah. Cumhuriyet Cad. No:123' })
   @IsString()
   @IsNotEmpty({ message: 'Açık adres zorunludur' })
-  @MaxLength(500)
+  @MaxLength(500, { message: 'Açık adres en fazla 500 karakter olabilir' })
   address: string;
 
   @ApiProperty({ example: 'İstanbul' })
   @IsString()
   @IsNotEmpty({ message: 'Şehir zorunludur' })
-  @MaxLength(100)
+  @MaxLength(100, { message: 'Şehir en fazla 100 karakter olabilir' })
   city: string;
 
   @ApiPropertyOptional({ example: 'Kadıköy' })
   @IsString()
-  @MaxLength(100)
+  @MaxLength(100, { message: 'İlçe en fazla 100 karakter olabilir' })
   @IsOptional()
   district?: string;
 
   @ApiPropertyOptional({ example: '34000' })
   @IsString()
-  @MaxLength(20)
+  @MaxLength(20, { message: 'Posta kodu en fazla 20 karakter olabilir' })
   @IsOptional()
   postalCode?: string;
 }
@@ -106,8 +106,8 @@ export class ShippingAddressDto {
 export class CheckoutDto {
   @ApiProperty({ type: [CartItemDto] })
   @IsArray()
-  @ArrayNotEmpty({ message: 'Sipariş kalemleri boş olamaz' })
-  @ArrayMaxSize(50, { message: 'Bir siparişte en fazla 50 ürün bulunabilir' })
+  @ArrayNotEmpty({ message: 'Sepet boş olamaz' })
+  @ArrayMaxSize(50, { message: 'Sepette en fazla 50 farklı ürün olabilir' })
   @ValidateNested({ each: true })
   @Type(() => CartItemDto)
   items: CartItemDto[];
@@ -128,13 +128,13 @@ export class CheckoutDto {
 
   @ApiPropertyOptional({ example: 'SUMMER20' })
   @IsString()
-  @MaxLength(64)
+  @MaxLength(64, { message: 'Kupon kodu en fazla 64 karakter olabilir' })
   @IsOptional()
   couponCode?: string;
 
   @ApiPropertyOptional({ example: 'Lütfen kapıya bırakın' })
   @IsString()
-  @MaxLength(1000)
+  @MaxLength(1000, { message: 'Sipariş notu en fazla 1000 karakter olabilir' })
   @IsOptional()
   notes?: string;
 }
@@ -219,40 +219,40 @@ export class StoreProductQueryDto {
 export class CustomerLoginDto {
   @ApiProperty({ example: 'musteri@example.com' })
   @IsEmail()
-  @MaxLength(254)
+  @MaxLength(254, { message: 'E-posta en fazla 254 karakter olabilir' })
   email: string;
 
   @ApiProperty({ example: 'Sifre123!' })
   @IsString()
-  @MaxLength(128)
+  @MaxLength(128, { message: 'Şifre en fazla 128 karakter olabilir' })
   password: string;
 }
 
 export class CustomerRegisterDto {
   @ApiProperty({ example: 'Ahmet' })
   @IsString()
-  @MaxLength(100)
+  @MaxLength(100, { message: 'Ad en fazla 100 karakter olabilir' })
   firstName: string;
 
   @ApiProperty({ example: 'Yılmaz' })
   @IsString()
-  @MaxLength(100)
+  @MaxLength(100, { message: 'Soyad en fazla 100 karakter olabilir' })
   lastName: string;
 
   @ApiProperty({ example: 'ahmet@example.com' })
   @IsEmail()
-  @MaxLength(254)
+  @MaxLength(254, { message: 'E-posta en fazla 254 karakter olabilir' })
   email: string;
 
   @ApiPropertyOptional({ example: '05551234567' })
   @IsString()
-  @MaxLength(20)
+  @MaxLength(20, { message: 'Telefon numarası en fazla 20 karakter olabilir' })
   @IsOptional()
   phone?: string;
 
   @ApiProperty({ example: 'Sifre123!' })
   @IsString()
-  @MaxLength(128)
+  @MaxLength(128, { message: 'Şifre en fazla 128 karakter olabilir' })
   password: string;
 }
 

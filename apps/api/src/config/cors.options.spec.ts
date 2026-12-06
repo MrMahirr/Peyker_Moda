@@ -34,6 +34,7 @@ describe('CORS configuration (cors.options.ts)', () => {
     });
     expect(options.exposedHeaders).toEqual(
       expect.arrayContaining([
+        'Content-Disposition',
         'Retry-After',
         'Retry-After-refresh-token',
         'Retry-After-auth',
@@ -65,6 +66,7 @@ describe('CORS configuration (cors.options.ts)', () => {
 
       expect(exposed).toEqual(
         expect.arrayContaining([
+          'Content-Disposition',
           'Retry-After',
           'Retry-After-refresh-token',
           'Retry-After-auth',

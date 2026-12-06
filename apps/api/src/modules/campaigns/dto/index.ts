@@ -5,10 +5,12 @@ import {
   IsInt,
   Min,
   Max,
+  MaxLength,
   IsEnum,
   IsDateString,
   IsBoolean,
   IsArray,
+  ArrayMaxSize,
   IsUUID,
   Validate,
   ValidateIf,
@@ -77,7 +79,10 @@ export class CreateCampaignDto {
   })
   @IsNumber()
   @Min(0)
-  @ValidateIf((o: { discountType?: DiscountType }) => o.discountType === DiscountType.PERCENTAGE)
+  @ValidateIf(
+    (o: { discountType?: DiscountType }) =>
+      o.discountType === DiscountType.PERCENTAGE,
+  )
   @Max(100, { message: 'Yüzde indirim oranı 100’den büyük olamaz' })
   discountValue: number;
 
@@ -150,7 +155,10 @@ export class CreateCouponDto {
   @ApiProperty({ example: 15, description: 'İndirim değeri' })
   @IsNumber()
   @Min(0)
-  @ValidateIf((o: { discountType?: DiscountType }) => o.discountType === DiscountType.PERCENTAGE)
+  @ValidateIf(
+    (o: { discountType?: DiscountType }) =>
+      o.discountType === DiscountType.PERCENTAGE,
+  )
   @Max(100, { message: 'Yüzde indirim oranı 100’den büyük olamaz' })
   discountValue: number;
 
@@ -261,6 +269,7 @@ export class ValidateCouponItemDto {
 export class ValidateCouponDto {
   @ApiProperty({ example: 'SUMMER20', description: 'Kupon kodu' })
   @IsString()
+  @MaxLength(64, { message: 'Kupon kodu en fazla 64 karakter olabilir' })
   code: string;
 
   @ApiProperty({ example: 500, description: 'Sepet tutarı' })
@@ -268,18 +277,19 @@ export class ValidateCouponDto {
   @Min(0)
   cartTotal: number;
 
-  @ApiPropertyOptional({ example: 'customer-uuid' })
-  @IsUUID()
-  @IsOptional()
-  customerId?: string;
-
   @ApiPropertyOptional({
     type: [ValidateCouponItemDto],
-    description: 'Kodlu kampanyalarda ürün/kategori kapsamını kontrol etmek için sepet satırları',
+    description:
+      'Kodlu kampanyalarda ürün/kategori kapsamını kontrol etmek için sepet satırları',
   })
   @IsArray()
+  @ArrayMaxSize(50, { message: 'Sepette en fazla 50 farklı ürün olabilir' })
   @ValidateNested({ each: true })
   @Type(() => ValidateCouponItemDto)
   @IsOptional()
   items?: ValidateCouponItemDto[];
 }
+
+export type ValidateCouponInput = ValidateCouponDto & {
+  customerId?: string;
+};

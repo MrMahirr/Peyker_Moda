@@ -66,4 +66,27 @@ describe('Environment Validation', () => {
       validate({ ...validConfig, BUSINESS_TIMEZONE: 'Invalid/Timezone' }),
     ).toThrow('Invalid environment variables');
   });
+
+  it('should default TRUST_PROXY_HOPS to 1, accept 0 or positive integers, and reject negative/non-integer values', () => {
+    expect(validate(validConfig).TRUST_PROXY_HOPS).toBe(1);
+    expect(
+      validate({ ...validConfig, TRUST_PROXY_HOPS: '' }).TRUST_PROXY_HOPS,
+    ).toBe(1);
+    expect(
+      validate({ ...validConfig, TRUST_PROXY_HOPS: '0' }).TRUST_PROXY_HOPS,
+    ).toBe(0);
+    expect(
+      validate({ ...validConfig, TRUST_PROXY_HOPS: '2' }).TRUST_PROXY_HOPS,
+    ).toBe(2);
+
+    expect(() => validate({ ...validConfig, TRUST_PROXY_HOPS: '-1' })).toThrow(
+      'Invalid environment variables',
+    );
+    expect(() => validate({ ...validConfig, TRUST_PROXY_HOPS: '1.5' })).toThrow(
+      'Invalid environment variables',
+    );
+    expect(() => validate({ ...validConfig, TRUST_PROXY_HOPS: 'abc' })).toThrow(
+      'Invalid environment variables',
+    );
+  });
 });

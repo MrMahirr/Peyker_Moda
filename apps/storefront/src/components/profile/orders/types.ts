@@ -1,10 +1,6 @@
-export type OrderStatus =
-  | "processing"
-  | "shipped"
-  | "delivered"
-  | "returned"
-  | "cancelled"
-  | "pending";
+import type { OrderStatusCode } from "@/lib/orders/orderStatus";
+
+export type OrderStatus = OrderStatusCode;
 
 export interface OrderItem {
   id: string;
@@ -54,6 +50,9 @@ export interface Order {
   cargoTrackingCode?: string;
   cargoProvider?: string;
   cargoLink?: string;
+  canRetryPayment?: boolean;
+  hasContract: boolean;
+  reservationExpiresAt?: string | null;
   returnInfo?: OrderReturnInfo;
   items: OrderItem[];
 }

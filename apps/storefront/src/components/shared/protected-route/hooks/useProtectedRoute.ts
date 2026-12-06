@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 
 import { storeApi } from "@/lib/api";
+import { getSafeRedirectPath } from "@/lib/utils/safeRedirect";
 
 import { AuthStatus } from "../types";
 
@@ -14,9 +15,12 @@ export const useProtectedRoute = (redirectTo: string) => {
       const isLoggedIn = storeApi.isLoggedIn();
 
       if (!isLoggedIn) {
-        const currentPath = window.location.pathname + window.location.search;
+        const currentPath = getSafeRedirectPath(
+          window.location.pathname + window.location.search,
+          "/profil",
+        );
         sessionStorage.setItem("redirectAfterLogin", currentPath);
-        router.push(redirectTo);
+        router.push(getSafeRedirectPath(redirectTo, "/giris"));
         setAuthStatus("unauthenticated");
         return;
       }

@@ -1,67 +1,74 @@
-export const dynamic = 'force-dynamic';
-import { MetadataRoute } from 'next';
-import { storeApi } from '@/lib/api';
+export const dynamic = "force-dynamic";
+
+import type { MetadataRoute } from "next";
+import { storeApi } from "@/lib/api";
+import { getSitemapInfoRoutes, SITE_URL } from "@/lib/site/siteConfig";
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
-  const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || 'https://peykermoda.com';
-
   const sitemapItems: MetadataRoute.Sitemap = [];
+  const now = new Date();
 
-  // 1. Static Pages
-  const staticRoutes = [
-    '',
-    '/giyim',
-    '/aksesuar',
-    '/indirim',
-    '/koleksiyonlar/cok-satanlar',
-    '/koleksiyonlar/yeni-gelenler',
-    '/gizlilik-politikasi',
-    '/kullanim-kosullari',
+  // 1. Core Storefront Static Pages
+  const coreRoutes = [
+    "",
+    "/giyim",
+    "/aksesuar",
+    "/indirim",
+    "/koleksiyonlar/cok-satanlar",
+    "/koleksiyonlar/yeni-gelenler",
   ];
 
-  staticRoutes.forEach((route) => {
+  coreRoutes.forEach((route) => {
     sitemapItems.push({
-      url: `${siteUrl}${route}`,
-      lastModified: new Date(),
-      changeFrequency: route === '' ? 'daily' : 'weekly',
-      priority: route === '' ? 1.0 : 0.8,
+      url: `${SITE_URL}${route}`,
+      lastModified: now,
+      changeFrequency: route === "" ? "daily" : "weekly",
+      priority: route === "" ? 1.0 : 0.8,
     });
   });
 
-  // 2. Categories
+  // 2. Legal, Corporate & Help Pages (single source of truth from siteConfig)
+  getSitemapInfoRoutes().forEach((route) => {
+    sitemapItems.push({
+      url: `${SITE_URL}${route}`,
+      lastModified: now,
+      changeFrequency: "monthly",
+      priority: 0.6,
+    });
+  });
+
+  // 3. Categories
   try {
     const categories = await storeApi.getCategories();
     categories.forEach((category) => {
       if (category.slug) {
         sitemapItems.push({
-          url: `${siteUrl}/koleksiyonlar/${category.slug}`,
-          lastModified: new Date(),
-          changeFrequency: 'weekly',
+          url: `${SITE_URL}/koleksiyonlar/${category.slug}`,
+          lastModified: now,
+          changeFrequency: "weekly",
           priority: 0.7,
         });
       }
     });
   } catch (error) {
-    console.error('Sitemap: Kategori çekilirken hata:', error);
+    console.error("Sitemap: Kategori çekilirken hata:", error);
   }
 
-  // 3. Products
+  // 4. Products
   try {
-    // Fetch a large number of products for sitemap. 
-    // If the store grows significantly, this should be paginated or streamed.
     const productData = await storeApi.getProducts({ limit: 1000 });
     productData.products.forEach((product) => {
       if (product.slug) {
         sitemapItems.push({
-          url: `${siteUrl}/urun/${product.slug}`,
-          lastModified: new Date(product.createdAt || new Date()),
-          changeFrequency: 'daily',
+          url: `${SITE_URL}/urun/${product.slug}`,
+          lastModified: new Date(product.createdAt || now),
+          changeFrequency: "daily",
           priority: 0.9,
         });
       }
     });
   } catch (error) {
-    console.error('Sitemap: Ürünler çekilirken hata:', error);
+    console.error("Sitemap: Ürünler çekilirken hata:", error);
   }
 
   return sitemapItems;

@@ -1,0 +1,10 @@
+export { buildAboutUs } from './about-us.builder';
+export { buildCookiePolicy } from './cookie-policy.builder';
+export { buildDistanceSalesContract } from './distance-sales-contract.builder';
+export { buildFaqDocument } from './faq.builder';
+export { buildKvkkNotice } from './kvkk-notice.builder';
+export { buildPreInformationForm } from './pre-information-form.builder';
+export { buildPrivacyPolicy } from './privacy-policy.builder';
+export { buildReturnPolicy } from './return-policy.builder';
+export { buildShippingPolicy } from './shipping-policy.builder';
+export { buildTermsOfUse } from './terms-of-use.builder';

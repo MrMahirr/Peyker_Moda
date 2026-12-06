@@ -46,7 +46,8 @@ export default function ProfilePageContent() {
   const [formData, setFormData] = useState({
     firstName: "",
     lastName: "",
-    phone: ""
+    phone: "",
+    marketingConsent: false,
   });
 
   useEffect(() => {
@@ -66,7 +67,8 @@ export default function ProfilePageContent() {
         setFormData({
           firstName: currentUser.firstName || "",
           lastName: currentUser.lastName || "",
-          phone: currentUser.phone || ""
+          phone: currentUser.phone || "",
+          marketingConsent: Boolean(currentUser.marketingConsent),
         });
         setProfileError(null);
       } catch (error) {
@@ -108,11 +110,29 @@ export default function ProfilePageContent() {
     setProfileError(null);
     setProfileSuccess(null);
     try {
-      const updatedUser = await storeApi.updateProfile(formData);
+      const updatedUser = await storeApi.updateProfile({
+        firstName: formData.firstName,
+        lastName: formData.lastName,
+        phone: formData.phone,
+        marketingConsent: formData.marketingConsent,
+      });
       setUser(updatedUser);
+      setFormData({
+        firstName: updatedUser.firstName || formData.firstName,
+        lastName: updatedUser.lastName || formData.lastName,
+        phone: updatedUser.phone || formData.phone,
+        marketingConsent:
+          typeof updatedUser.marketingConsent === "boolean"
+            ? updatedUser.marketingConsent
+            : formData.marketingConsent,
+      });
       toast.success("Profil bilgileriniz başarıyla güncellendi.");
-    } catch (error: any) {
-      toast.error(error.message || "Profil güncellenirken bir hata oluştu.");
+    } catch (error: unknown) {
+      const message =
+        error instanceof Error
+          ? error.message
+          : "Profil güncellenirken bir hata oluştu.";
+      toast.error(message);
     } finally {
       setIsSaving(false);
     }
@@ -236,6 +256,53 @@ export default function ProfilePageContent() {
                         />
                       </div>
                     </div>
+
+                    <div className="mt-6 rounded-xl border border-stone-200 bg-stone-50/70 p-4 sm:p-5">
+                      <div className="flex items-start justify-between gap-4">
+                        <div className="space-y-1">
+                          <Label
+                            htmlFor="profile-marketing-consent"
+                            className="text-sm font-semibold text-stone-900"
+                          >
+                            Ticari Elektronik İleti İzni
+                          </Label>
+                          <p className="text-xs leading-relaxed text-stone-600">
+                            Kampanya, indirim ve yeni koleksiyon duyurularından
+                            e-posta/SMS ile haberdar olmak istiyorum. 6563
+                            sayılı ETK uyarınca bu izni dilediğiniz zaman geri
+                            çekebilirsiniz.
+                          </p>
+                        </div>
+
+                        <button
+                          id="profile-marketing-consent"
+                          type="button"
+                          role="switch"
+                          aria-checked={formData.marketingConsent}
+                          onClick={() =>
+                            setFormData((prev) => ({
+                              ...prev,
+                              marketingConsent: !prev.marketingConsent,
+                            }))
+                          }
+                          className={`relative mt-0.5 inline-flex h-7 w-12 shrink-0 cursor-pointer items-center rounded-full border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 focus-visible:ring-offset-2 ${
+                            formData.marketingConsent
+                              ? "border-stone-900 bg-stone-900"
+                              : "border-stone-300 bg-stone-200"
+                          }`}
+                        >
+                          <span
+                            aria-hidden="true"
+                            className={`inline-block h-5 w-5 rounded-full bg-white shadow-xs transition-transform ${
+                              formData.marketingConsent
+                                ? "translate-x-5"
+                                : "translate-x-1"
+                            }`}
+                          />
+                        </button>
+                      </div>
+                    </div>
+
                     <div className="mt-8 flex justify-end">
                       <Button type="submit" disabled={isSaving} className="bg-stone-900 hover:bg-amber-600 text-white min-w-[120px]">
                         {isSaving ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : null}

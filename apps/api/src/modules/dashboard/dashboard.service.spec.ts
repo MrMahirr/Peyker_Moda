@@ -12,13 +12,19 @@ describe('DashboardService (CHARGE minus REFUND sales)', () => {
     transaction: { findMany: jest.Mock };
   };
 
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
   beforeEach(() => {
     prisma = {
       order: { count: jest.fn().mockResolvedValue(0) },
       customer: { count: jest.fn().mockResolvedValue(0) },
       product: { count: jest.fn().mockResolvedValue(0) },
       payment: {
-        aggregate: jest.fn().mockResolvedValue({ _sum: { amount: 0 }, _count: 0 }),
+        aggregate: jest
+          .fn()
+          .mockResolvedValue({ _sum: { amount: 0 }, _count: 0 }),
         findMany: jest.fn().mockResolvedValue([]),
         groupBy: jest.fn().mockResolvedValue([]),
       },
@@ -136,7 +142,9 @@ describe('DashboardService (CHARGE minus REFUND sales)', () => {
         }),
       }),
     );
-    expect(dist).toEqual([{ method: PaymentMethod.CASH, count: 2, amount: 95 }]);
+    expect(dist).toEqual([
+      { method: PaymentMethod.CASH, count: 2, amount: 95 },
+    ]);
   });
 
   it('computes payment method distribution net of refunds', async () => {
@@ -159,6 +167,126 @@ describe('DashboardService (CHARGE minus REFUND sales)', () => {
 
     expect(result).toEqual([
       { method: PaymentMethod.CREDIT_CARD, count: 4, amount: 350 },
+    ]);
+  });
+
+  it('applies Europe/Istanbul business day boundaries for startDate/endDate filter and summary today/week windows', async () => {
+    // 2026-12-06T22:30:00Z -> TR 2026-12-07 01:30 (Monday)
+    jest.useFakeTimers().setSystemTime(new Date('2026-12-06T22:30:00.000Z'));
+
+    await service.getSummary({
+      startDate: '2026-12-06',
+      endDate: '2026-12-06',
+    });
+
+    const expectedRange = {
+      gte: new Date('2026-12-05T21:00:00.000Z'),
+      lte: new Date('2026-12-06T20:59:59.999Z'),
+    };
+    expect(prisma.order.count).toHaveBeenNthCalledWith(1, {
+      where: expect.objectContaining({ createdAt: expectedRange }),
+    });
+    expect(prisma.payment.aggregate).toHaveBeenNthCalledWith(1, {
+      where: expect.objectContaining({ createdAt: expectedRange }),
+      _sum: { amount: true },
+    });
+
+    // Today in TR is 2026-12-07 -> startOfToday = 2026-12-06T21:00:00.000Z
+    expect(prisma.payment.aggregate).toHaveBeenNthCalledWith(3, {
+      where: expect.objectContaining({
+        createdAt: { gte: new Date('2026-12-06T21:00:00.000Z') },
+      }),
+      _sum: { amount: true },
+    });
+    // Yesterday in TR is 2026-12-06 -> [2026-12-05T21:00:00.000Z, 2026-12-06T21:00:00.000Z)
+    expect(prisma.payment.aggregate).toHaveBeenNthCalledWith(5, {
+      where: expect.objectContaining({
+        createdAt: {
+          gte: new Date('2026-12-05T21:00:00.000Z'),
+          lt: new Date('2026-12-06T21:00:00.000Z'),
+        },
+      }),
+      _sum: { amount: true },
+    });
+
+    // This week (Monday 2026-12-07 00:00 TR) & last week (Monday 2026-11-30 00:00 TR)
+    expect(prisma.customer.count).toHaveBeenNthCalledWith(3, {
+      where: { createdAt: { gte: new Date('2026-12-06T21:00:00.000Z') } },
+    });
+    expect(prisma.customer.count).toHaveBeenNthCalledWith(4, {
+      where: {
+        createdAt: {
+          gte: new Date('2026-11-29T21:00:00.000Z'),
+          lt: new Date('2026-12-06T21:00:00.000Z'),
+        },
+      },
+    });
+  });
+
+  it('groups getSalesChart keys by Europe/Istanbul day, ISO week (Monday), and month', async () => {
+    const earlyMondayTr = new Date('2026-12-06T22:30:00.000Z'); // TR 2026-12-07 01:30 (Monday)
+    const earlyDecTr = new Date('2026-11-30T21:30:00.000Z'); // TR 2026-12-01 00:30 (Tuesday)
+
+    prisma.payment.findMany.mockResolvedValue([
+      {
+        createdAt: earlyMondayTr,
+        amount: 150,
+        kind: PaymentKind.CHARGE,
+        method: PaymentMethod.CASH,
+      },
+    ]);
+
+    const dayChart = await service.getSalesChart({
+      startDate: '2026-12-06',
+      endDate: '2026-12-07',
+      groupBy: 'day',
+    });
+    expect(prisma.payment.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          createdAt: {
+            gte: new Date('2026-12-05T21:00:00.000Z'),
+            lte: new Date('2026-12-07T20:59:59.999Z'),
+          },
+        }),
+      }),
+    );
+    expect(dayChart).toEqual([
+      { date: '2026-12-06', count: 0, amount: 0, expense: 0 },
+      { date: '2026-12-07', count: 1, amount: 150, expense: 0 },
+    ]);
+
+    const weekChart = await service.getSalesChart({
+      startDate: '2026-12-06',
+      endDate: '2026-12-07',
+      groupBy: 'week',
+    });
+    expect(weekChart).toEqual([
+      { date: '2026-12-07', count: 1, amount: 150, expense: 0 },
+    ]);
+
+    prisma.payment.findMany.mockResolvedValue([
+      {
+        createdAt: earlyDecTr,
+        amount: 80,
+        kind: PaymentKind.CHARGE,
+        method: PaymentMethod.CASH,
+      },
+      {
+        createdAt: earlyMondayTr,
+        amount: 150,
+        kind: PaymentKind.CHARGE,
+        method: PaymentMethod.CASH,
+      },
+    ]);
+
+    const monthChart = await service.getSalesChart({
+      startDate: '2026-12-01',
+      endDate: '2026-12-31',
+      groupBy: 'month',
+    });
+    expect(monthChart).toEqual([
+      { date: '2026-12', count: 2, amount: 230, expense: 0 },
     ]);
   });
 });

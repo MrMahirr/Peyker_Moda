@@ -28,6 +28,7 @@ import {
 } from './dto';
 import {
   CreateRefundPaymentParams,
+  DEFAULT_BUSINESS_TIMEZONE,
   allocateProportionally,
   createPaginatedResult,
   createRefundPayment,
@@ -37,6 +38,7 @@ import {
   getPaginationParams,
   lockOrderRow,
   PaginatedResult,
+  toBusinessDayRange,
   toCents,
 } from '../../common/utils';
 
@@ -271,13 +273,11 @@ export class ReturnsService {
     }
 
     if (query.dateFrom || query.dateTo) {
-      where.createdAt = {};
-      if (query.dateFrom) {
-        where.createdAt.gte = new Date(query.dateFrom);
-      }
-      if (query.dateTo) {
-        where.createdAt.lte = new Date(`${query.dateTo}T23:59:59.999Z`);
-      }
+      where.createdAt = toBusinessDayRange(
+        query.dateFrom,
+        query.dateTo,
+        DEFAULT_BUSINESS_TIMEZONE,
+      );
     }
 
     if (query.source) {
@@ -398,7 +398,9 @@ export class ReturnsService {
       const lines = this.buildReturnLines(order, createReturnDto.items);
 
       if (lines.length === 0) {
-        throw new BadRequestException('No returnable items found for this order');
+        throw new BadRequestException(
+          'No returnable items found for this order',
+        );
       }
 
       const rawCandidateCents = lines.reduce(

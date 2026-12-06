@@ -3,16 +3,27 @@ import {
   DEFAULT_JWT_EXPIRES_IN,
   DEFAULT_JWT_REFRESH_EXPIRES_IN,
   DEFAULT_BUSINESS_TIMEZONE,
+  DEFAULT_TRUST_PROXY_HOPS,
   ORDER_RESERVATION_HOURS,
 } from './env.validation';
 
 export default registerAs('app', () => {
   const port = parseInt(process.env.PORT || '3000', 10);
+  const parsedTrustProxyHops =
+    process.env.TRUST_PROXY_HOPS !== undefined &&
+    process.env.TRUST_PROXY_HOPS.trim() !== ''
+      ? parseInt(process.env.TRUST_PROXY_HOPS, 10)
+      : DEFAULT_TRUST_PROXY_HOPS;
+  const trustProxyHops =
+    Number.isInteger(parsedTrustProxyHops) && parsedTrustProxyHops >= 0
+      ? parsedTrustProxyHops
+      : DEFAULT_TRUST_PROXY_HOPS;
 
   return {
     nodeEnv: process.env.NODE_ENV || 'development',
     port,
     apiPrefix: process.env.API_PREFIX || 'api',
+    trustProxyHops,
     apiPublicUrl: (
       process.env.API_PUBLIC_URL?.trim() || `http://localhost:${port}`
     ).replace(/\/+$/, ''),

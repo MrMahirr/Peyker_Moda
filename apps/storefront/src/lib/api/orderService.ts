@@ -1,12 +1,72 @@
-import { getAccessToken, getAuthHeaders } from "./authStorage";
-import { API_BASE_URL, getApiOrigin } from "./config";
+import { createApiErrorFromPayload } from "./apiError";
 import {
-  InvoiceResponse,
+  clearAuthStorage,
+  getAccessToken,
+  getAuthHeaders,
+  redirectToLogin,
+} from "./authStorage";
+import { API_BASE_URL } from "./config";
+import { getOrderContract as fetchOrderContract } from "./legalService";
+import {
+  InvoiceDownloadResult,
   Order,
+  OrderContractResponse,
+  PaymentState,
+  PaymentStatusInfo,
   ReturnRequestPayload,
   ReturnResponse,
   TrackedOrder,
 } from "./types";
+
+function parseInvoiceFilename(
+  contentDisposition: string | null,
+  orderNumber?: string,
+  orderId?: string,
+): string {
+  if (contentDisposition) {
+    const utf8Match = contentDisposition.match(
+      /filename\*\s*=\s*UTF-8''([^;\r\n]+)/i,
+    );
+    if (utf8Match?.[1]) {
+      try {
+        const decoded = decodeURIComponent(utf8Match[1].trim());
+        if (decoded) return decoded;
+      } catch {
+        // Fallback to standard filename parsing
+      }
+    }
+
+    const standardMatch = contentDisposition.match(
+      /filename\s*=\s*(?:"([^"]+)"|([^;\r\n]+))/i,
+    );
+    const extracted = (standardMatch?.[1] || standardMatch?.[2])?.trim();
+    if (extracted) {
+      return extracted;
+    }
+  }
+
+  const fallbackSuffix = orderNumber?.trim() || orderId?.trim() || "siparis";
+  return `fatura-${fallbackSuffix}.pdf`;
+}
+
+async function extractApiErrorMessage(
+  response: Response,
+  fallback: string,
+): Promise<string> {
+  try {
+    const data = await response.json();
+    const rawMessage = data?.message ?? data?.data?.message;
+    if (Array.isArray(rawMessage) && rawMessage.length > 0) {
+      return String(rawMessage[0]);
+    }
+    if (typeof rawMessage === "string" && rawMessage.trim()) {
+      return rawMessage;
+    }
+  } catch {
+    // Non-JSON error response
+  }
+  return fallback;
+}
 
 export const orderService = {
   async trackOrder(
@@ -38,6 +98,7 @@ export const orderService = {
 
       const response = await fetch(`${API_BASE_URL}/store/orders`, {
         headers: { Authorization: `Bearer ${token}` },
+        cache: "no-store",
       });
       const data = await response.json();
       return data.data || [];
@@ -45,6 +106,59 @@ export const orderService = {
       console.error("Failed to fetch orders:", error);
       return [];
     }
+  },
+
+  async getPaymentStatus(orderId: string): Promise<PaymentStatusInfo | null> {
+    const token = getAccessToken();
+    if (!token) {
+      return null;
+    }
+
+    const response = await fetch(
+      `${API_BASE_URL}/store/orders/${encodeURIComponent(orderId)}/payment-status`,
+      {
+        method: "GET",
+        headers: getAuthHeaders(),
+        cache: "no-store",
+      },
+    );
+
+    if (response.status === 401) {
+      clearAuthStorage();
+      redirectToLogin();
+      return null;
+    }
+
+    let data: unknown = null;
+    try {
+      data = await response.json();
+    } catch {
+      // Non-JSON response
+    }
+
+    if (!response.ok) {
+      throw createApiErrorFromPayload(
+        response.status,
+        data,
+        "Ödeme durumu sorgulanamadı.",
+      );
+    }
+
+    const envelope = data as { data?: unknown } | null;
+    const payload = (envelope?.data ?? data ?? {}) as Partial<PaymentStatusInfo>;
+
+    return {
+      orderId: String(payload.orderId ?? orderId),
+      orderNumber: String(payload.orderNumber ?? ""),
+      paymentMethod: String(payload.paymentMethod ?? ""),
+      totalAmount: Number(payload.totalAmount ?? 0),
+      paymentState: (payload.paymentState ?? "PENDING") as PaymentState,
+      canRetryPayment: Boolean(payload.canRetryPayment),
+      reservationExpiresAt:
+        typeof payload.reservationExpiresAt === "string"
+          ? payload.reservationExpiresAt
+          : null,
+    };
   },
 
   async createReturn(
@@ -65,30 +179,52 @@ export const orderService = {
     return response.json();
   },
 
-  async getInvoice(orderId: string): Promise<InvoiceResponse> {
+  async downloadInvoicePdf(
+    orderId: string,
+    orderNumber?: string,
+  ): Promise<InvoiceDownloadResult | null> {
     const token = getAccessToken();
-    if (!token) throw new Error("Not authenticated");
+    if (!token) {
+      clearAuthStorage();
+      redirectToLogin();
+      return null;
+    }
 
     const response = await fetch(
-      `${API_BASE_URL}/store/orders/${orderId}/invoice`,
+      `${API_BASE_URL}/store/orders/${encodeURIComponent(orderId)}/invoice/pdf`,
       {
         method: "GET",
         headers: getAuthHeaders(),
       },
     );
-    const data = await response.json();
+
+    if (response.status === 401) {
+      clearAuthStorage();
+      redirectToLogin();
+      return null;
+    }
 
     if (!response.ok) {
-      throw new Error(data.message || "Fatura alinamadi");
+      const message = await extractApiErrorMessage(
+        response,
+        "Fatura indirilemedi.",
+      );
+      throw new Error(message);
     }
 
-    if (typeof data.url === "string" && data.url.startsWith("/")) {
-      return {
-        ...data,
-        url: `${getApiOrigin()}${data.url}`,
-      };
-    }
+    const blob = await response.blob();
+    const filename = parseInvoiceFilename(
+      response.headers.get("content-disposition"),
+      orderNumber,
+      orderId,
+    );
 
-    return data;
+    return { blob, filename };
+  },
+
+  async getOrderContract(
+    orderId: string,
+  ): Promise<OrderContractResponse | null> {
+    return fetchOrderContract(orderId);
   },
 };

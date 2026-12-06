@@ -2,26 +2,39 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { storeApi } from "@/lib/api";
 
-export function useOrderInvoice(orderId: string) {
+export function useOrderInvoice(orderId: string, orderNumber?: string) {
   const [loading, setLoading] = useState(false);
 
-  const openInvoice = async () => {
+  const downloadInvoice = async () => {
     setLoading(true);
 
     try {
-      const res = await storeApi.getInvoice(orderId);
-      if (res.success && res.url) {
-        window.open(res.url, "_blank");
+      const result = await storeApi.downloadInvoicePdf(orderId, orderNumber);
+      if (!result) {
         return;
       }
 
-      toast.error(res.message || "Fatura bulunamadi.");
-    } catch {
-      toast.error("Fatura yuklenirken hata olustu.");
+      const objectUrl = URL.createObjectURL(result.blob);
+      try {
+        const link = document.createElement("a");
+        link.href = objectUrl;
+        link.download = result.filename;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+      } finally {
+        URL.revokeObjectURL(objectUrl);
+      }
+    } catch (error: unknown) {
+      const message =
+        error instanceof Error && error.message
+          ? error.message
+          : "Fatura indirilirken bir hata oluştu.";
+      toast.error(message);
     } finally {
       setLoading(false);
     }
   };
 
-  return { loading, openInvoice };
+  return { loading, downloadInvoice };
 }

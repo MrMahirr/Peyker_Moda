@@ -19,6 +19,7 @@ import {
   REVENUE_PAYMENT_WHERE,
   REVENUE_REFUND_PAYMENT_WHERE,
   extractIncludedVat,
+  formatBusinessDateKey,
   fromCents,
   getConfiguredTaxRate,
   getPaginationParams,
@@ -461,7 +462,11 @@ export class TransactionsService {
     const salesByDate = new Map<string, { count: number; amount: number }>();
 
     for (const order of orders) {
-      const dateKey = this.getDateKey(order.createdAt, query.groupBy || 'day');
+      const dateKey = formatBusinessDateKey(
+        order.createdAt,
+        query.groupBy || 'day',
+        this.businessTimezone,
+      );
       const existing = salesByDate.get(dateKey) || { count: 0, amount: 0 };
       salesByDate.set(dateKey, {
         count: existing.count + 1,
@@ -745,19 +750,5 @@ export class TransactionsService {
       netProfit: totalIncome - totalExpense,
       currency: 'TRY',
     };
-  }
-
-  private getDateKey(date: Date, groupBy: string): string {
-    const d = new Date(date);
-    switch (groupBy) {
-      case 'week':
-        const weekStart = new Date(d);
-        weekStart.setDate(d.getDate() - d.getDay());
-        return weekStart.toISOString().split('T')[0];
-      case 'month':
-        return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
-      default:
-        return d.toISOString().split('T')[0];
-    }
   }
 }

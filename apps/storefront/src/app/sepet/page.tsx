@@ -1,25 +1,37 @@
 "use client";
 
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Trash2, Plus, Minus, ArrowRight, ArrowLeft, ShoppingBag, ShieldCheck, Loader2, CheckCircle, XCircle, Tag } from 'lucide-react';
+import { Trash2, Plus, Minus, ArrowRight, ArrowLeft, ShoppingBag, ShieldCheck, Loader2, CheckCircle, XCircle, Tag, AlertTriangle } from 'lucide-react';
 import Header from "@/components/layout/Header";
 import Footer from "@/components/layout/Footer";
+import { useCompanyInfo } from "@/components/providers/CompanyInfoProvider";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { formatPrice } from "@/lib/utils";
 import { useCart } from "@/lib/CartContext";
 import { useCartCalculation } from "@/lib/cart/useCartCalculation";
 import { storeApi } from "@/lib/api";
+import { STORE_LEGAL_INFO_INCOMPLETE_MESSAGE } from "@/lib/api/companyService";
 import Swal from "sweetalert2";
 import { toast } from "sonner";
 
 export default function CartPage() {
   const router = useRouter();
   const { items, updateQuantity, removeItem, subtotal, itemCount, coupon, applyCoupon } = useCart();
+  const { company, refreshCompanyInfo } = useCompanyInfo();
+  const hasAttemptedCompanyRefreshRef = useRef(false);
+  const isStoreOrdersBlocked = !company.isComplete;
+
+  useEffect(() => {
+    if (!company.isComplete && !hasAttemptedCompanyRefreshRef.current) {
+      hasAttemptedCompanyRefreshRef.current = true;
+      void refreshCompanyInfo();
+    }
+  }, [company.isComplete, refreshCompanyInfo]);
 
   // Coupon state
   const [couponCode, setCouponCode] = useState(coupon?.code || "");
@@ -197,8 +209,11 @@ export default function CartPage() {
                       <span>{formatPrice(displayShipping)}</span>
                     )}
                   </div>
-                  <div className="pt-4 border-t border-stone-100 flex justify-between items-center">
-                    <span className="font-bold text-lg text-stone-900">Toplam</span>
+                  <div className="pt-4 border-t border-stone-100 flex justify-between items-baseline gap-2">
+                    <div>
+                      <span className="font-bold text-lg text-stone-900">Toplam</span>
+                      <span className="ml-1.5 text-xs font-normal text-stone-500">(KDV dahil)</span>
+                    </div>
                     <span className="font-bold text-2xl text-amber-600">
                       {isCalculatingCart || displayTotal === null
                         ? 'Hesaplanıyor...'
@@ -273,7 +288,9 @@ export default function CartPage() {
                 </div>
 
                 <Button 
+                  disabled={isStoreOrdersBlocked}
                   onClick={() => {
+                    if (isStoreOrdersBlocked) return;
                     const token = localStorage.getItem('accessToken');
                     if (!token) {
                       toast.info("Ödeme adımına geçmek için lütfen giriş yapın.");
@@ -282,10 +299,20 @@ export default function CartPage() {
                       router.push('/odeme');
                     }
                   }}
-                  className="w-full bg-stone-900 hover:bg-amber-600 text-white h-14 text-lg font-medium shadow-lg hover:shadow-xl transition-all mb-4"
+                  className="w-full bg-stone-900 hover:bg-amber-600 text-white h-14 text-lg font-medium shadow-lg hover:shadow-xl transition-all mb-4 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   Ödemeye Geç <ArrowRight className="w-5 h-5 ml-2" />
                 </Button>
+
+                {isStoreOrdersBlocked && (
+                  <div
+                    role="alert"
+                    className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs leading-relaxed text-amber-900 flex items-start gap-2"
+                  >
+                    <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" aria-hidden="true" />
+                    <span>{STORE_LEGAL_INFO_INCOMPLETE_MESSAGE}</span>
+                  </div>
+                )}
 
                 <div className="flex items-center justify-center gap-2 text-stone-400 text-xs">
                   <ShieldCheck className="w-4 h-4" />

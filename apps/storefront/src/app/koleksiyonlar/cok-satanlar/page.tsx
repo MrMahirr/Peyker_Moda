@@ -4,12 +4,12 @@ import React, { useState, useEffect } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { motion } from "framer-motion";
-import { Star, Trophy, TrendingUp, Loader2 } from "lucide-react";
+import { Trophy, TrendingUp, Loader2 } from "lucide-react";
 import Header from "@/components/layout/Header";
 import Footer from "@/components/layout/Footer";
 import ProductCard from "@/components/shared/ProductCard";
-import { bestSellers as fallbackBestSellers } from "@/lib/data";
-import { storeApi, Product } from "@/lib/api";
+import { ProductSectionEmpty } from "@/components/home/products/ProductSectionEmpty";
+import { storeApi } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { formatPrice, resolveProductImages } from "@/lib/utils";
 
@@ -21,13 +21,11 @@ interface DisplayProduct {
   image: string;
   category?: string;
   tag?: string;
-  rating?: number;
-  reviewCount?: number;
   slug?: string;
 }
 
 export default function BestSellersPage() {
-  const [products, setProducts] = useState<DisplayProduct[]>(fallbackBestSellers);
+  const [products, setProducts] = useState<DisplayProduct[]>([]);
   const [loading, setLoading] = useState(true);
   const [headerData, setHeaderData] = useState<{title: string, subtitle?: string, imageUrl?: string} | null>(null);
 
@@ -44,13 +42,11 @@ export default function BestSellersPage() {
             image: resolveProductImages(p.images)[0] || '',
             category: p.category?.name || '',
             tag: idx === 0 ? '#1 En Çok Satan' : idx < 3 ? `#${idx + 1} Popüler` : (p.tags?.[0] || ''),
-            rating: 4.5 + Math.random() * 0.5,
-            reviewCount: Math.floor(50 + Math.random() * 150),
             slug: p.slug,
           })));
         }
       } catch {
-        // Fallback data.ts products remain
+        setProducts([]);
       } finally {
         setLoading(false);
       }
@@ -72,9 +68,9 @@ export default function BestSellersPage() {
   }, []);
 
   const topThree = products.slice(0, 3);
-  const otherProducts = products.slice(3);
+  const otherProducts = topThree.length >= 3 ? products.slice(3) : products;
 
-  if (loading && products === fallbackBestSellers) {
+  if (loading) {
     return (
       <div className="min-h-screen bg-stone-50 font-sans text-stone-900">
         <Header />
@@ -114,12 +110,16 @@ export default function BestSellersPage() {
             </span>
           </h1>
           <p className="text-stone-300 text-lg md:text-xl font-light max-w-lg mx-auto">
-            {headerData?.subtitle || 'Binlerce kadının gardırobunda yer açtığı, puanı en yüksek favori parçalar.'}
+            {headerData?.subtitle || 'En çok tercih edilen favori parçalar.'}
           </p>
         </motion.div>
       </div>
 
       <main className="container mx-auto px-4 md:px-8 py-16">
+        {products.length === 0 ? (
+          <ProductSectionEmpty />
+        ) : (
+          <>
         {/* --- TOP 3 PODIUM SECTION --- */}
         {topThree.length >= 3 && (
           <div className="mb-24">
@@ -181,11 +181,6 @@ export default function BestSellersPage() {
                     />
                   </div>
                   <div className="mt-6 text-center">
-                    <div className="flex justify-center gap-1 text-amber-500 mb-1">
-                      {[...Array(5)].map((_, i) => (
-                        <Star key={i} className="w-4 h-4 fill-current" />
-                      ))}
-                    </div>
                     <h3 className="font-bold text-2xl font-serif group-hover:text-amber-600 transition-colors">
                       {topThree[0].name}
                     </h3>
@@ -246,28 +241,15 @@ export default function BestSellersPage() {
                 <div key={product.id} className="relative">
                   {/* Sıralama Numarası */}
                   <div className="absolute -left-4 -top-4 w-10 h-10 bg-stone-900 text-white rounded-full flex items-center justify-center font-bold font-serif z-20 shadow-md">
-                    {idx + 4}
+                    {topThree.length >= 3 ? idx + 4 : idx + 1}
                   </div>
                   <ProductCard product={product} />
-
-                  {/* Yıldız Değerlendirmesi */}
-                  <div className="flex items-center gap-1 mt-2">
-                    <div className="flex text-amber-400">
-                      {[...Array(5)].map((_, i) => (
-                        <Star
-                          key={i}
-                          className={`w-3 h-3 ${i < Math.floor(product.rating || 0) ? "fill-current" : "text-stone-300"}`}
-                        />
-                      ))}
-                    </div>
-                    <span className="text-xs text-stone-400">
-                      ({product.reviewCount})
-                    </span>
-                  </div>
                 </div>
               ))}
             </div>
           </div>
+        )}
+          </>
         )}
       </main>
       <Footer />

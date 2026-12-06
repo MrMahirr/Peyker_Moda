@@ -5,6 +5,7 @@ import {
   Get,
   HttpStatus,
   Post,
+  Query,
   Req,
   Res,
   UseFilters,
@@ -18,12 +19,18 @@ import {
 } from '@nestjs/swagger';
 import type { Request, Response } from 'express';
 import { PaymentService } from './payment.service';
-import { InitializePaymentDto, PaymentCallbackDto } from './dto';
+import {
+  InitializePaymentDto,
+  PaymentAttemptsQueryDto,
+  PaymentCallbackDto,
+} from './dto';
 import { PaymentAuthGuard } from './guards/payment-auth.guard';
 import {
   extractCallbackErrorDetails,
   PaymentCallbackExceptionFilter,
 } from './filters/payment-callback-exception.filter';
+import { JwtAuthGuard, RolesGuard } from '../../common/guards';
+import { Roles } from '../../common/decorators';
 
 @ApiTags('Payment')
 @Controller('payments')
@@ -36,8 +43,24 @@ export class PaymentController {
     status: 200,
     description: 'Kartlı ödeme etkinliği bilgisini döner',
   })
-  getConfig() {
+  async getConfig() {
     return this.paymentService.getPaymentConfig();
+  }
+
+  @Get('attempts')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin', 'manager')
+  @ApiBearerAuth('JWT-auth')
+  @ApiOperation({
+    summary:
+      'Ödeme denemelerini listele (varsayılan: iade bekleyen / işlenen denemeler)',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Sayfalanmış ödeme denemesi listesi döner',
+  })
+  async listAttempts(@Query() query: PaymentAttemptsQueryDto) {
+    return this.paymentService.listAttempts(query);
   }
 
   @Post('initialize')
@@ -48,13 +71,10 @@ export class PaymentController {
     status: 200,
     description: 'Ödeme formu token ve yönlendirme adresi döner',
   })
-  async initializePayment(
-    @Body() body: InitializePaymentDto,
-    @Req() req: any,
-  ) {
+  async initializePayment(@Body() body: InitializePaymentDto, @Req() req: any) {
     return this.paymentService.initializePayment(
       body.orderId,
-      req.ip,
+      req.ip || req.socket?.remoteAddress,
       req.user,
     );
   }
@@ -86,7 +106,10 @@ export class PaymentController {
         throw new BadRequestException('Ödeme doğrulama tokenı zorunludur');
       }
 
-      const result = await this.paymentService.processCallback({ token });
+      const result = await this.paymentService.processCallback(
+        { token },
+        req?.ip,
+      );
 
       if (wantsJson) {
         return res.status(HttpStatus.OK).json(result);

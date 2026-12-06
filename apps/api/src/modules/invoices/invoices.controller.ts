@@ -20,8 +20,8 @@ import {
 } from '@nestjs/swagger';
 import { JwtAuthGuard, RolesGuard } from '../../common/guards';
 import { Roles } from '../../common/decorators';
+import { sanitizePdfFilenameSegment, streamPdfFile } from '../../common/utils';
 import type { Response } from 'express';
-import * as fs from 'fs';
 
 @ApiTags('Invoices')
 @Controller('invoices')
@@ -84,16 +84,10 @@ export class InvoicesController {
   @ApiOperation({ summary: 'Fatura PDF indir' })
   async downloadPdf(@Param('id') id: string, @Res() res: Response) {
     const filePath = await this.invoicesService.getPdfPath(id);
-
-    if (fs.existsSync(filePath)) {
-      res.setHeader('Content-Type', 'application/pdf');
-      res.setHeader(
-        'Content-Disposition',
-        `attachment; filename=invoice-${id}.pdf`,
-      );
-      fs.createReadStream(filePath).pipe(res);
-    } else {
-      res.status(404).send('PDF dosyası bulunamadı');
-    }
+    streamPdfFile(
+      res,
+      filePath,
+      `invoice-${sanitizePdfFilenameSegment(id)}.pdf`,
+    );
   }
 }

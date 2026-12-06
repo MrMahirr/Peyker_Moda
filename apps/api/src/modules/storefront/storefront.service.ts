@@ -12,6 +12,7 @@ import { ConfigService } from '@nestjs/config';
 import * as bcrypt from 'bcryptjs';
 import { OAuth2Client } from 'google-auth-library';
 import { PrismaService } from '../../prisma/prisma.service';
+import { RedisService } from '../../redis/redis.service';
 import {
   StoreProductQueryDto,
   CheckoutDto,
@@ -29,8 +30,26 @@ import { CreateCustomerReturnDto } from '../returns/dto';
 import { HydratedReturn, ReturnsService } from '../returns/returns.service';
 import { TaxSettingsService } from '../settings/tax-settings.service';
 import {
+  DEFAULT_SHIPPING_FREE_THRESHOLD,
+  DEFAULT_SHIPPING_STANDARD_COST,
+  DEFAULT_SHIPPING_TAX_RATE,
+  ShippingSettings,
+  ShippingSettingsService,
+} from '../settings/shipping-settings.service';
+import {
+  CompanyInfo,
+  CompanyInfoService,
+  DEFAULT_COMPANY_INFO_FIELDS,
+  assertCompanyInfoCompleteForOrders,
+  buildCompanyInfo,
+} from '../settings/company-info.service';
+import { LEGAL_CONTRACTS_VERSION } from '../../common/constants/legal.constants';
+import { LegalDocumentBuilderService } from '../legal/legal-document-builder.service';
+import { parseFrozenContractSnapshot } from '../legal/legal.types';
+import {
   DEFAULT_TAX_RATE,
   allocateOrderVat,
+  computeInclusiveVat,
   getConfiguredTaxRate,
   getPaginationParams,
   createPaginatedResult,
@@ -39,6 +58,8 @@ import {
   calculateStorefrontPrice,
   calculateStorefrontProductHeadlinePrice,
   fromCents,
+  normalizeTurkishMobilePhone,
+  sanitizePdfFilenameSegment,
   toCents,
 } from '../../common/utils';
 import {
@@ -51,8 +72,12 @@ import {
 } from '@prisma/client';
 import { PageHeaderStorageService } from '../banners/page-header.storage.service';
 
-export const FREE_SHIPPING_THRESHOLD = 500;
-export const STANDARD_SHIPPING_COST = 29.99;
+export const CHECKOUT_IDEMPOTENCY_TTL_SECONDS = 24 * 60 * 60;
+export const CHECKOUT_IDEMPOTENCY_LOCK_TTL_SECONDS = 60;
+const CHECKOUT_TOTAL_TOLERANCE = 0.009;
+const IDEMPOTENCY_KEY_MAX_LENGTH = 64;
+const IDEMPOTENCY_KEY_UUID_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const OFFLINE_CHECKOUT_PAYMENT_METHODS = new Set<PaymentMethod>([
   PaymentMethod.CASH,
@@ -70,8 +95,34 @@ import { CollectionsService } from '../collections/collections.service';
 import { NOT_DELETED } from '../products/products.constants';
 import { PaymentService } from '../payment/payment.service';
 import { ORDER_RESERVATION_HOURS } from '../../config/env.validation';
+import {
+  STOREFRONT_ACTIVE_IN_STOCK_VARIANT_WHERE,
+  STOREFRONT_CUSTOMER_ORDER_SELECT,
+  STOREFRONT_ORDER_PAYMENT_STATUS_SELECT,
+  STOREFRONT_PRODUCT_DETAIL_SELECT,
+  STOREFRONT_PRODUCT_LIST_SELECT,
+  STOREFRONT_RELATED_PRODUCT_SELECT,
+  STOREFRONT_TRACK_ORDER_SELECT,
+  StorefrontOrderPaymentStatus,
+  toPublicCustomer,
+  toStorefrontCustomerOrder,
+  toStorefrontOrderPaymentStatus,
+  toTrackedOrder,
+} from './storefront.mappers';
 
 export { ORDER_RESERVATION_HOURS };
+
+export interface CheckoutResponse {
+  success: true;
+  order: {
+    id: string;
+    orderNumber: string;
+    totalAmount: Prisma.Decimal | number;
+    status: OrderStatus;
+    reservationExpiresAt: Date | string | null;
+  };
+  message: string;
+}
 
 export interface NormalizedGuestIdentity {
   email: string | null;
@@ -96,6 +147,9 @@ export function normalizeGuestIdentity(
 @Injectable()
 export class StorefrontService {
   private readonly logger = new Logger(StorefrontService.name);
+  private readonly fallbackLegalDocumentBuilder =
+    new LegalDocumentBuilderService();
+  private readonly fallbackIncompleteLogAt = new Map<string, number>();
 
   constructor(
     private prisma: PrismaService,
@@ -113,7 +167,19 @@ export class StorefrontService {
     private paymentService?: PaymentService,
     @Optional()
     private taxSettingsService?: TaxSettingsService,
+    @Optional()
+    private redisService?: RedisService,
+    @Optional()
+    private shippingSettingsService?: ShippingSettingsService,
+    @Optional()
+    private companyInfoService?: CompanyInfoService,
+    @Optional()
+    private legalDocumentBuilder?: LegalDocumentBuilderService,
   ) {}
+
+  private getLegalDocumentBuilder(): LegalDocumentBuilderService {
+    return this.legalDocumentBuilder ?? this.fallbackLegalDocumentBuilder;
+  }
 
   private getOrderReservationHours(): number {
     const configured =
@@ -142,6 +208,47 @@ export class StorefrontService {
       return getConfiguredTaxRate(this.prisma, DEFAULT_TAX_RATE);
     }
     return DEFAULT_TAX_RATE;
+  }
+
+  private async getCurrentShippingSettings(): Promise<ShippingSettings> {
+    if (this.shippingSettingsService) {
+      return this.shippingSettingsService.getSettings();
+    }
+    return {
+      standardCost: DEFAULT_SHIPPING_STANDARD_COST,
+      freeThreshold: DEFAULT_SHIPPING_FREE_THRESHOLD,
+      taxRate: DEFAULT_SHIPPING_TAX_RATE,
+    };
+  }
+
+  private async getCurrentCompanyInfo(): Promise<CompanyInfo> {
+    if (this.companyInfoService) {
+      return this.companyInfoService.getCompanyInfo();
+    }
+    return buildCompanyInfo({ ...DEFAULT_COMPANY_INFO_FIELDS });
+  }
+
+  private ensureCompanyInfoComplete(companyInfo: CompanyInfo): void {
+    if (
+      this.companyInfoService &&
+      typeof this.companyInfoService.assertCompleteForOrders === 'function'
+    ) {
+      this.companyInfoService.assertCompleteForOrders(companyInfo);
+      return;
+    }
+    assertCompanyInfoCompleteForOrders(
+      companyInfo,
+      this.logger,
+      this.fallbackIncompleteLogAt,
+    );
+  }
+
+  async getCompanyInfo(): Promise<CompanyInfo & { legalVersion: string }> {
+    const companyInfo = await this.getCurrentCompanyInfo();
+    return {
+      ...companyInfo,
+      legalVersion: LEGAL_CONTRACTS_VERSION,
+    };
   }
 
   // ========== AUTHENTICATION ==========
@@ -173,6 +280,12 @@ export class StorefrontService {
       );
     }
 
+    if (payload.email_verified !== true) {
+      throw new UnauthorizedException(
+        'Google hesabınızın e-posta adresi doğrulanmamış.',
+      );
+    }
+
     const email = payload.email;
     const googleId = payload.sub;
     const firstName = payload.given_name || 'Google';
@@ -190,11 +303,18 @@ export class StorefrontService {
       if (!customer.googleId) {
         customer = await this.prisma.customer.update({
           where: { id: customer.id },
-          data: { googleId },
+          data: {
+            googleId,
+            ...(customer.kvkkAcknowledgedAt == null
+              ? { kvkkAcknowledgedAt: new Date() }
+              : {}),
+          },
         });
       }
     } else {
-      // Create a new customer
+      // Create a new customer (Google butonunda KVKK aydınlatma bilgilendirmesi yapıldığından ilk kayıtta zaman damgası yazılır)
+      const now = new Date();
+      const marketingConsent = dto.marketingConsent === true;
       customer = await this.prisma.customer.create({
         data: {
           email,
@@ -202,6 +322,10 @@ export class StorefrontService {
           firstName,
           lastName,
           isActive: true,
+          kvkkAcknowledgedAt: now,
+          marketingConsent,
+          marketingConsentAt: marketingConsent ? now : null,
+          marketingConsentChannel: marketingConsent ? 'register' : null,
         },
       });
     }
@@ -219,13 +343,7 @@ export class StorefrontService {
 
     return {
       accessToken,
-      user: {
-        id: customer.id,
-        firstName: customer.firstName,
-        lastName: customer.lastName,
-        email: customer.email,
-        phone: customer.phone,
-      },
+      user: toPublicCustomer(customer),
     };
   }
 
@@ -269,17 +387,17 @@ export class StorefrontService {
 
     return {
       accessToken,
-      user: {
-        id: customer.id,
-        firstName: customer.firstName,
-        lastName: customer.lastName,
-        email: customer.email,
-        phone: customer.phone,
-      },
+      user: toPublicCustomer(customer),
     };
   }
 
   async registerCustomer(dto: CustomerRegisterDto) {
+    if (dto.kvkkAcknowledged !== true) {
+      throw new BadRequestException(
+        'Kişisel verilerin işlenmesine ilişkin aydınlatma metnini okuduğunuzu onaylamalısınız.',
+      );
+    }
+
     const existingCustomer = await this.prisma.customer.findFirst({
       where: { email: dto.email },
     });
@@ -289,14 +407,20 @@ export class StorefrontService {
     }
 
     const hashedPassword = await bcrypt.hash(dto.password, 12);
+    const now = new Date();
+    const marketingConsent = dto.marketingConsent === true;
 
-    const customer = await this.prisma.customer.create({
+    await this.prisma.customer.create({
       data: {
         firstName: dto.firstName,
         lastName: dto.lastName,
         email: dto.email,
         phone: dto.phone,
         password: hashedPassword,
+        kvkkAcknowledgedAt: now,
+        marketingConsent,
+        marketingConsentAt: marketingConsent ? now : null,
+        marketingConsentChannel: marketingConsent ? 'register' : null,
       },
     });
 
@@ -327,8 +451,9 @@ export class StorefrontService {
   async getAttributes(categorySlug?: string) {
     // Tüm varyantlardan benzersiz beden ve renkleri çek
     const where: any = {
-      stock: { gt: 0 },
+      ...STOREFRONT_ACTIVE_IN_STOCK_VARIANT_WHERE,
       product: {
+        isActive: true,
         ...NOT_DELETED,
         ...(categorySlug ? { category: { slug: categorySlug } } : {}),
       },
@@ -436,27 +561,7 @@ export class StorefrontService {
       include: {
         products: {
           where: { isActive: true, ...NOT_DELETED },
-          select: {
-            id: true,
-            name: true,
-            slug: true,
-            description: true,
-            basePrice: true,
-            salePrice: true,
-            images: true,
-            category: { select: { id: true, name: true, slug: true } },
-            variants: {
-              where: { stock: { gt: 0 } },
-              select: {
-                id: true,
-                size: true,
-                color: true,
-                stock: true,
-                price: true,
-              },
-            },
-            _count: { select: { variants: true } },
-          },
+          select: STOREFRONT_PRODUCT_LIST_SELECT,
         },
       },
     });
@@ -534,7 +639,7 @@ export class StorefrontService {
     if (query.sizes || query.colors) {
       where.variants = {
         some: {
-          stock: { gt: 0 },
+          ...STOREFRONT_ACTIVE_IN_STOCK_VARIANT_WHERE,
         },
       };
       if (query.sizes) {
@@ -551,27 +656,7 @@ export class StorefrontService {
       this.getActivePriceLists(customerGroupId),
     ]);
 
-    const productSelect = {
-      id: true,
-      name: true,
-      slug: true,
-      description: true,
-      basePrice: true,
-      salePrice: true,
-      images: true,
-      category: { select: { id: true, name: true, slug: true } },
-      variants: {
-        where: { stock: { gt: 0 } },
-        select: {
-          id: true,
-          size: true,
-          color: true,
-          stock: true,
-          price: true,
-        },
-      },
-      _count: { select: { variants: true } },
-    } as const;
+    const productSelect = STOREFRONT_PRODUCT_LIST_SELECT;
 
     const usesComputedPrice =
       query.sort === 'price_asc' ||
@@ -749,21 +834,7 @@ export class StorefrontService {
 
     const product = await this.prisma.product.findFirst({
       where: { slug, isActive: true, ...NOT_DELETED },
-      include: {
-        category: { select: { id: true, name: true, slug: true } },
-        variants: {
-          where: { stock: { gt: 0 } },
-          select: {
-            id: true,
-            sku: true,
-            size: true,
-            color: true,
-            stock: true,
-            price: true,
-          },
-          orderBy: [{ size: 'asc' }, { color: 'asc' }],
-        },
-      },
+      select: STOREFRONT_PRODUCT_DETAIL_SELECT,
     });
 
     if (!product) {
@@ -777,34 +848,22 @@ export class StorefrontService {
     });
 
     // İlgili ürünler
-    const relatedProducts = await this.prisma.product.findMany({
-      where: {
-        categoryId: product.categoryId,
-        id: { not: product.id },
-        isActive: true,
-        ...NOT_DELETED,
-      },
-      take: 4,
-      select: {
-        id: true,
-        name: true,
-        slug: true,
-        basePrice: true,
-        salePrice: true,
-        images: true,
-        category: { select: { id: true, name: true, slug: true } },
-        variants: {
-          where: { stock: { gt: 0 } },
-          select: {
-            id: true,
-            size: true,
-            color: true,
-            stock: true,
-            price: true,
+    const productCategoryId =
+      product.category?.id ??
+      (product as { categoryId?: string | null }).categoryId ??
+      null;
+    const relatedProducts = productCategoryId
+      ? await this.prisma.product.findMany({
+          where: {
+            categoryId: productCategoryId,
+            id: { not: product.id },
+            isActive: true,
+            ...NOT_DELETED,
           },
-        },
-      },
-    });
+          take: 4,
+          select: STOREFRONT_RELATED_PRODUCT_SELECT,
+        })
+      : [];
 
     const headlinePricing = calculateStorefrontProductHeadlinePrice(
       product,
@@ -820,7 +879,11 @@ export class StorefrontService {
         variant.price,
       );
       return {
-        ...variant,
+        id: variant.id,
+        sku: variant.sku,
+        size: variant.size,
+        color: variant.color,
+        stock: variant.stock,
         price: variantPricing.finalPrice,
         listPrice: variantPricing.basePrice,
       };
@@ -833,7 +896,15 @@ export class StorefrontService {
     );
 
     return {
-      ...product,
+      id: product.id,
+      name: product.name,
+      slug: product.slug,
+      description: product.description,
+      sku: product.sku,
+      brand: product.brand,
+      images: product.images,
+      createdAt: product.createdAt,
+      category: product.category,
       basePrice: headlinePricing.basePrice,
       salePrice: headlinePricing.effectiveSalePrice,
       variants: pricedVariants,
@@ -845,7 +916,12 @@ export class StorefrontService {
 
   async updateCustomerProfile(
     customerId: string,
-    data: { firstName?: string; lastName?: string; phone?: string },
+    data: {
+      firstName?: string;
+      lastName?: string;
+      phone?: string;
+      marketingConsent?: boolean;
+    },
   ) {
     const customer = await this.prisma.customer.findUnique({
       where: { id: customerId },
@@ -863,6 +939,16 @@ export class StorefrontService {
       }
     }
 
+    const marketingConsentUpdate =
+      data.marketingConsent !== undefined &&
+      data.marketingConsent !== Boolean(customer.marketingConsent)
+        ? {
+            marketingConsent: data.marketingConsent,
+            marketingConsentAt: new Date(),
+            marketingConsentChannel: 'profile' as const,
+          }
+        : {};
+
     const updated = await this.prisma.customer.update({
       where: { id: customerId },
       data: {
@@ -871,11 +957,11 @@ export class StorefrontService {
         lastName:
           data.lastName !== undefined ? data.lastName : customer.lastName,
         phone: data.phone !== undefined ? data.phone : customer.phone,
+        ...marketingConsentUpdate,
       },
     });
 
-    const { password, ...result } = updated;
-    return result;
+    return toPublicCustomer(updated);
   }
 
   // ========== HOME / SETTINGS ==========
@@ -891,7 +977,7 @@ export class StorefrontService {
     ]);
 
     const favorites = await this.prisma.favorite.findMany({
-      where: { customerId, product: NOT_DELETED },
+      where: { customerId, product: { isActive: true, ...NOT_DELETED } },
       include: {
         product: {
           select: {
@@ -903,7 +989,7 @@ export class StorefrontService {
             images: true,
             category: { select: { id: true, name: true, slug: true } },
             variants: {
-              where: { stock: { gt: 0 } },
+              where: STOREFRONT_ACTIVE_IN_STOCK_VARIANT_WHERE,
               select: { price: true },
             },
           },
@@ -1104,10 +1190,11 @@ export class StorefrontService {
 
   // ========== CART & CHECKOUT ==========
 
-  getShippingInfo() {
+  async getShippingInfo() {
+    const shippingSettings = await this.getCurrentShippingSettings();
     return {
-      freeShippingThreshold: FREE_SHIPPING_THRESHOLD,
-      shippingCost: STANDARD_SHIPPING_COST,
+      freeShippingThreshold: shippingSettings.freeThreshold,
+      shippingCost: shippingSettings.standardCost,
     };
   }
 
@@ -1121,7 +1208,10 @@ export class StorefrontService {
     couponCode?: string,
     customerGroupId?: string | null,
     customerId?: string,
-    options?: { throwOnCouponError?: boolean },
+    options?: {
+      throwOnCouponError?: boolean;
+      shippingSettings?: ShippingSettings;
+    },
   ) {
     let subtotalCents = 0;
     const cartItems: any[] = [];
@@ -1133,7 +1223,13 @@ export class StorefrontService {
     for (const item of items) {
       const variant = await this.prisma.variant.findFirst({
         where: { id: item.variantId, product: NOT_DELETED },
-        include: {
+        select: {
+          id: true,
+          size: true,
+          color: true,
+          stock: true,
+          price: true,
+          isActive: true,
           product: {
             select: {
               id: true,
@@ -1143,6 +1239,7 @@ export class StorefrontService {
               basePrice: true,
               salePrice: true,
               categoryId: true,
+              isActive: true,
             },
           },
         },
@@ -1150,6 +1247,12 @@ export class StorefrontService {
 
       if (!variant) {
         throw new BadRequestException(`Ürün bulunamadı: ${item.variantId}`);
+      }
+
+      if (variant.isActive === false || variant.product.isActive === false) {
+        throw new BadRequestException(
+          `Ürün şu an satışta değil: ${variant.product.name}`,
+        );
       }
 
       if (variant.stock < item.quantity) {
@@ -1169,9 +1272,19 @@ export class StorefrontService {
       const itemTotal = fromCents(itemTotalCents);
       subtotalCents += itemTotalCents;
 
+      const publicCartProduct = {
+        id: variant.product.id,
+        name: variant.product.name,
+        slug: variant.product.slug,
+        images: variant.product.images,
+        basePrice: variant.product.basePrice,
+        salePrice: variant.product.salePrice,
+        categoryId: variant.product.categoryId,
+      };
+
       cartItems.push({
         variantId: variant.id,
-        product: variant.product,
+        product: publicCartProduct,
         variant: { size: variant.size, color: variant.color },
         quantity: item.quantity,
         unitPrice: price,
@@ -1216,11 +1329,14 @@ export class StorefrontService {
 
     const discount = fromCents(discountCents);
     // Ücretsiz kargo eşiği indirim sonrası ürün ara toplamı (subtotal - discount) üzerinden hesaplanır
-    const shippingInfo = this.getShippingInfo();
+    const shippingSettings =
+      options?.shippingSettings ?? (await this.getCurrentShippingSettings());
     const discountedSubtotalCents = Math.max(0, subtotalCents - discountCents);
-    const thresholdCents = toCents(shippingInfo.freeShippingThreshold);
+    const thresholdCents = toCents(shippingSettings.freeThreshold);
     const shippingCost =
-      discountedSubtotalCents >= thresholdCents ? 0 : shippingInfo.shippingCost;
+      discountedSubtotalCents >= thresholdCents
+        ? 0
+        : shippingSettings.standardCost;
     const total = fromCents(
       Math.max(0, discountedSubtotalCents + toCents(shippingCost)),
     );
@@ -1233,10 +1349,67 @@ export class StorefrontService {
       couponError,
       shippingCost,
       total,
-      freeShippingThreshold: shippingInfo.freeShippingThreshold,
+      freeShippingThreshold: shippingSettings.freeThreshold,
       remainingForFreeShipping: fromCents(
         Math.max(0, thresholdCents - discountedSubtotalCents),
       ),
+    };
+  }
+
+  /**
+   * Sepet + kargo + KDV hesabını tek yerde üretir.
+   * Hem checkout hem de POST /store/legal/checkout-preview tarafından ortak kullanılır (DRY).
+   */
+  async calculateCheckoutPricing(params: {
+    items: CartItemDto[];
+    couponCode?: string;
+    customerId?: string;
+    customerGroupId?: string | null;
+    throwOnCouponError?: boolean;
+  }) {
+    const effectiveGroupId = await this.resolveCustomerGroupId(
+      params.customerId,
+      params.customerGroupId,
+    );
+    const shippingSettings = await this.getCurrentShippingSettings();
+
+    const cart = await this.calculateCart(
+      params.items,
+      params.couponCode,
+      effectiveGroupId,
+      params.customerId,
+      {
+        throwOnCouponError: params.throwOnCouponError,
+        shippingSettings,
+      },
+    );
+
+    const currentTaxRate = await this.getCurrentTaxRate();
+
+    // KDV anlık görüntüsü: ürün satırları + kargo KDV'si
+    // İnvariant: sum(line.taxAmount) + shippingTaxAmount === order.taxAmount
+    const vatAllocation = allocateOrderVat(
+      cart.items.map((item) => ({ lineTotalCents: toCents(item.total) })),
+      toCents(cart.discount),
+      currentTaxRate,
+    );
+    const shippingTaxRate = shippingSettings.taxRate;
+    const shippingTaxCents = computeInclusiveVat(
+      toCents(cart.shippingCost),
+      shippingTaxRate,
+    );
+    const shippingTaxAmount = fromCents(shippingTaxCents);
+    const totalOrderTaxAmount = fromCents(
+      vatAllocation.orderTaxCents + shippingTaxCents,
+    );
+
+    return {
+      cart,
+      shippingSettings,
+      vatAllocation,
+      shippingTaxRate,
+      shippingTaxAmount,
+      totalOrderTaxAmount,
     };
   }
 
@@ -1262,6 +1435,89 @@ export class StorefrontService {
     return 'Kupon doğrulanamadı';
   }
 
+  private validateAndNormalizeIdempotencyKey(
+    rawKey?: string | string[],
+  ): string | null {
+    if (rawKey === undefined || rawKey === null) {
+      return null;
+    }
+    if (Array.isArray(rawKey)) {
+      throw new BadRequestException('Geçersiz Idempotency-Key başlığı');
+    }
+    const trimmed = rawKey.trim();
+    if (!trimmed) {
+      return null;
+    }
+    if (
+      trimmed.length > IDEMPOTENCY_KEY_MAX_LENGTH ||
+      !IDEMPOTENCY_KEY_UUID_REGEX.test(trimmed)
+    ) {
+      throw new BadRequestException('Geçersiz Idempotency-Key formatı');
+    }
+    return trimmed.toLowerCase();
+  }
+
+  private buildCheckoutIdempotencyRedisKey(
+    normalizedKey: string,
+    checkoutDto: CheckoutDto,
+    customerId?: string,
+  ): string | null {
+    if (customerId) {
+      return `checkout:idempotency:customer:${customerId}:${normalizedKey}`;
+    }
+
+    const guestIdentity = normalizeGuestIdentity(
+      checkoutDto.shippingAddress?.email,
+      checkoutDto.shippingAddress?.phone,
+    );
+    if (guestIdentity.email) {
+      return `checkout:idempotency:guest:${guestIdentity.email}:${normalizedKey}`;
+    }
+    if (guestIdentity.phone) {
+      return `checkout:idempotency:guest-phone:${guestIdentity.phone}:${normalizedKey}`;
+    }
+    return null;
+  }
+
+  private isRedisAvailableForIdempotency(): boolean {
+    if (!this.redisService) {
+      return false;
+    }
+    if (typeof this.redisService.isAvailable === 'function') {
+      return this.redisService.isAvailable();
+    }
+    return true;
+  }
+
+  private validateCheckoutLegalConsent(
+    legalConsent: CheckoutDto['legalConsent'] | undefined,
+  ): void {
+    if (
+      !legalConsent ||
+      typeof legalConsent !== 'object' ||
+      legalConsent.preInformationAccepted !== true ||
+      legalConsent.distanceSalesAccepted !== true
+    ) {
+      throw new BadRequestException(
+        'Ön bilgilendirme formu ve mesafeli satış sözleşmesini onaylamalısınız.',
+      );
+    }
+
+    if (
+      typeof legalConsent.version !== 'string' ||
+      legalConsent.version.trim() === ''
+    ) {
+      throw new BadRequestException('Sözleşme sürümü zorunludur.');
+    }
+
+    if (legalConsent.version.trim() !== LEGAL_CONTRACTS_VERSION) {
+      throw new ConflictException({
+        code: 'LEGAL_VERSION_CHANGED',
+        message: 'Sözleşme metinleri güncellendi, lütfen yeniden onaylayın.',
+      });
+    }
+  }
+
   /**
    * Checkout (sipariş oluştur)
    */
@@ -1269,12 +1525,166 @@ export class StorefrontService {
     checkoutDto: CheckoutDto,
     customerId?: string,
     customerGroupId?: string | null,
-  ) {
+    rawIdempotencyKey?: string | string[],
+    clientIp?: string,
+  ): Promise<CheckoutResponse> {
+    const companyInfo = await this.getCurrentCompanyInfo();
+    this.ensureCompanyInfoComplete(companyInfo);
+
+    this.validateCheckoutLegalConsent(checkoutDto.legalConsent);
+
+    const normalizedIdempotencyKey =
+      this.validateAndNormalizeIdempotencyKey(rawIdempotencyKey);
+    const idempotencyRedisKey = normalizedIdempotencyKey
+      ? this.buildCheckoutIdempotencyRedisKey(
+          normalizedIdempotencyKey,
+          checkoutDto,
+          customerId,
+        )
+      : null;
+
+    let lockAcquired = false;
+
+    if (idempotencyRedisKey) {
+      if (!this.isRedisAvailableForIdempotency()) {
+        this.logger.warn(
+          'Redis erişilemez olduğu için checkout idempotency kontrolü atlandı',
+        );
+      } else {
+        let existingRaw: string | null | undefined;
+        let redisFailed = false;
+
+        try {
+          const inProgressPayload = JSON.stringify({
+            status: 'IN_PROGRESS',
+            startedAt: new Date().toISOString(),
+          });
+          lockAcquired = await this.redisService!.setIfNotExists(
+            idempotencyRedisKey,
+            inProgressPayload,
+            CHECKOUT_IDEMPOTENCY_LOCK_TTL_SECONDS,
+          );
+
+          if (!lockAcquired) {
+            existingRaw = await this.redisService!.get(idempotencyRedisKey);
+            if (existingRaw === null) {
+              // Kilit tam arada düştüyse bir kez daha atomik kilitlemeyi dene
+              lockAcquired = await this.redisService!.setIfNotExists(
+                idempotencyRedisKey,
+                inProgressPayload,
+                CHECKOUT_IDEMPOTENCY_LOCK_TTL_SECONDS,
+              );
+              if (!lockAcquired) {
+                existingRaw = await this.redisService!.get(idempotencyRedisKey);
+              }
+            }
+          }
+        } catch (redisError: unknown) {
+          redisFailed = true;
+          lockAcquired = false;
+          this.logger.warn(
+            `Redis hatası nedeniyle checkout idempotency kontrolü atlandı: ${redisError instanceof Error ? redisError.message : String(redisError)}`,
+          );
+        }
+
+        if (!redisFailed && !lockAcquired) {
+          let parsed: { status?: string; response?: CheckoutResponse } | null =
+            null;
+          if (existingRaw) {
+            try {
+              parsed = JSON.parse(existingRaw) as {
+                status?: string;
+                response?: CheckoutResponse;
+              };
+            } catch {
+              parsed = null;
+            }
+          }
+
+          if (parsed?.status === 'COMPLETED' && parsed.response) {
+            return parsed.response;
+          }
+
+          throw new ConflictException({
+            message:
+              'Sipariş işleminiz devam ediyor. Lütfen birkaç saniye bekleyin.',
+            code: 'CHECKOUT_IN_PROGRESS',
+          });
+        }
+      }
+    }
+
+    try {
+      const result = await this.executeCheckoutCore(
+        checkoutDto,
+        companyInfo,
+        customerId,
+        customerGroupId,
+        clientIp,
+      );
+
+      if (lockAcquired && idempotencyRedisKey && this.redisService) {
+        const completedPayload = JSON.stringify({
+          status: 'COMPLETED',
+          response: result,
+        });
+        try {
+          await this.redisService.set(
+            idempotencyRedisKey,
+            completedPayload,
+            CHECKOUT_IDEMPOTENCY_TTL_SECONDS,
+          );
+        } catch {
+          try {
+            await this.redisService.set(
+              idempotencyRedisKey,
+              completedPayload,
+              CHECKOUT_IDEMPOTENCY_TTL_SECONDS,
+            );
+          } catch (retryError: unknown) {
+            this.logger.error(
+              `Checkout idempotency yanıtı yeniden denemeye rağmen Redis'e yazılamadı: ${retryError instanceof Error ? retryError.message : String(retryError)}`,
+            );
+          }
+        }
+      }
+
+      return result;
+    } catch (error) {
+      if (lockAcquired && idempotencyRedisKey && this.redisService) {
+        try {
+          await this.redisService.del(idempotencyRedisKey);
+        } catch (redisError: unknown) {
+          this.logger.warn(
+            `Checkout idempotency kilidi temizlenemedi: ${redisError instanceof Error ? redisError.message : String(redisError)}`,
+          );
+        }
+      }
+      throw error;
+    }
+  }
+
+  private async executeCheckoutCore(
+    checkoutDto: CheckoutDto,
+    companyInfo: CompanyInfo,
+    customerId?: string,
+    customerGroupId?: string | null,
+    clientIp?: string,
+  ): Promise<CheckoutResponse> {
+    if (!OFFLINE_CHECKOUT_PAYMENT_METHODS.has(checkoutDto.paymentMethod)) {
+      const paymentConfig = await this.paymentService?.getPaymentConfig();
+      if (!paymentConfig?.cardPaymentEnabled) {
+        throw new BadRequestException('Kartla ödeme şu anda kullanılamıyor');
+      }
+    }
+
     if (
-      !OFFLINE_CHECKOUT_PAYMENT_METHODS.has(checkoutDto.paymentMethod) &&
-      !this.paymentService?.getPaymentConfig().cardPaymentEnabled
+      checkoutDto.paymentMethod === PaymentMethod.CREDIT_CARD &&
+      !normalizeTurkishMobilePhone(checkoutDto.shippingAddress.phone)
     ) {
-      throw new BadRequestException('Kartla ödeme şu an kullanılamıyor');
+      throw new BadRequestException(
+        'Kartla ödeme için geçerli bir cep telefonu numarası gerekli (05XX XXX XX XX)',
+      );
     }
 
     const effectiveGroupId = await this.resolveCustomerGroupId(
@@ -1319,199 +1729,246 @@ export class StorefrontService {
       }
     }
 
-    // Sepeti hesapla (checkout sırasında geçersiz kupon 400 ile reddedilir)
-    const cart = await this.calculateCart(
-      checkoutDto.items,
-      checkoutDto.couponCode,
-      effectiveGroupId,
-      resolvedCustomerIdForCart,
-      { throwOnCouponError: true },
-    );
-    const variantQuantities = this.getCartVariantQuantities(checkoutDto.items);
-    const currentTaxRate = await this.getCurrentTaxRate();
+    const pricing = await this.calculateCheckoutPricing({
+      items: checkoutDto.items,
+      couponCode: checkoutDto.couponCode,
+      customerId: resolvedCustomerIdForCart,
+      customerGroupId: effectiveGroupId,
+      throwOnCouponError: true,
+    });
 
-    // KDV anlık görüntüsü (sipariş indirimi/kupon satırlara orantılı dağıtılır; kargo KDV hesabına DAHİL EDİLMEZ)
-    const vatAllocation = allocateOrderVat(
-      cart.items.map((item) => ({ lineTotalCents: toCents(item.total) })),
-      toCents(cart.discount),
-      currentTaxRate,
-    );
+    const {
+      cart,
+      vatAllocation,
+      shippingTaxRate,
+      shippingTaxAmount,
+      totalOrderTaxAmount,
+    } = pricing;
+
+    if (
+      checkoutDto.expectedTotal !== undefined &&
+      Math.abs(Number(cart.total) - checkoutDto.expectedTotal) >
+        CHECKOUT_TOTAL_TOLERANCE
+    ) {
+      throw new ConflictException({
+        message: 'Sepet tutarı değişti. Lütfen güncel tutarı kontrol edin.',
+        code: 'PRICE_CHANGED',
+        currentTotal: Number(cart.total),
+      });
+    }
+
+    const variantQuantities = this.getCartVariantQuantities(checkoutDto.items);
 
     // Kupon kodu yalnızca fiili indirim > 0 olduğunda siparişe kaydedilir ve kullanım sayılır
     const appliedCouponCode =
       cart.discount > 0 && cart.coupon?.code ? cart.coupon.code : null;
 
     // Sipariş numarası
-    const order = await this.prisma.$transaction(async (tx) => {
-      // Kilit sırası: misafir kimlik kilidi → kupon FOR UPDATE kilidi → stok düşümü.
-      // Aynı misafir kimliğiyle eşzamanlı ilk siparişleri sıraya sokarak tek misafir kaydı kullanılmasını sağlar.
-      if (
-        !customerId &&
-        guestIdentity &&
-        (guestIdentity.email || guestIdentity.phone)
-      ) {
-        const txWithRaw = tx as Prisma.TransactionClient;
-        if (typeof txWithRaw.$executeRaw === 'function') {
-          await txWithRaw.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${guestIdentity.lockKey}))`;
+    const { order, contractSnapshot: frozenContractSnapshot } =
+      await this.prisma.$transaction(async (tx) => {
+        // Kilit sırası: misafir kimlik kilidi → kupon FOR UPDATE kilidi → stok düşümü.
+        // Aynı misafir kimliğiyle eşzamanlı ilk siparişleri sıraya sokarak tek misafir kaydı kullanılmasını sağlar.
+        if (
+          !customerId &&
+          guestIdentity &&
+          (guestIdentity.email || guestIdentity.phone)
+        ) {
+          const txWithRaw = tx as Prisma.TransactionClient;
+          if (typeof txWithRaw.$executeRaw === 'function') {
+            await txWithRaw.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${guestIdentity.lockKey}))`;
+          }
         }
-      }
 
-      const orderNumber = await this.generateUniqueOrderNumber(tx);
-      const barcodeValue = await this.generateUniqueBarcodeValue(tx);
+        const orderNumber = await this.generateUniqueOrderNumber(tx);
+        const barcodeValue = await this.generateUniqueBarcodeValue(tx);
 
-      // Müşteri bul veya oluştur (misafir siparişleri yalnızca misafir kayda bağlanır)
-      let customer;
+        // Müşteri bul veya oluştur (misafir siparişleri yalnızca misafir kayda bağlanır)
+        let customer;
 
-      if (customerId) {
-        customer = await tx.customer.findUnique({
-          where: { id: customerId },
-        });
-      } else if (guestIdentity) {
-        if (guestIdentity.phone) {
-          customer = await tx.customer.findFirst({
-            where: {
-              phone: guestIdentity.phone,
-              password: null,
-              googleId: null,
+        if (customerId) {
+          customer = await tx.customer.findUnique({
+            where: { id: customerId },
+          });
+        } else if (guestIdentity) {
+          if (guestIdentity.phone) {
+            customer = await tx.customer.findFirst({
+              where: {
+                phone: guestIdentity.phone,
+                password: null,
+                googleId: null,
+              },
+            });
+          }
+
+          if (!customer && guestIdentity.email) {
+            customer = await tx.customer.findFirst({
+              where: {
+                email: guestIdentity.email,
+                password: null,
+                googleId: null,
+              },
+            });
+          }
+        }
+
+        if (!customer) {
+          const [firstName, ...lastNameParts] =
+            checkoutDto.shippingAddress.fullName.split(' ');
+          customer = await tx.customer.create({
+            data: {
+              firstName,
+              lastName: lastNameParts.join(' ') || '',
+              phone: guestIdentity
+                ? guestIdentity.phone
+                : checkoutDto.shippingAddress.phone,
+              email: guestIdentity
+                ? guestIdentity.email
+                : checkoutDto.shippingAddress.email,
+              address: checkoutDto.shippingAddress.address,
+              city: checkoutDto.shippingAddress.city,
+              district: checkoutDto.shippingAddress.district,
             },
           });
         }
 
-        if (!customer && guestIdentity.email) {
-          customer = await tx.customer.findFirst({
-            where: {
-              email: guestIdentity.email,
-              password: null,
-              googleId: null,
-            },
-          });
-        }
-      }
-
-      if (!customer) {
-        const [firstName, ...lastNameParts] =
-          checkoutDto.shippingAddress.fullName.split(' ');
-        customer = await tx.customer.create({
-          data: {
-            firstName,
-            lastName: lastNameParts.join(' ') || '',
-            phone: guestIdentity
-              ? guestIdentity.phone
-              : checkoutDto.shippingAddress.phone,
-            email: guestIdentity
-              ? guestIdentity.email
-              : checkoutDto.shippingAddress.email,
-            address: checkoutDto.shippingAddress.address,
-            city: checkoutDto.shippingAddress.city,
-            district: checkoutDto.shippingAddress.district,
-          },
-        });
-      }
-
-      // Kupon kullanımını transaction içinde atomik olarak artır ve geçerliliği yeniden doğrula
-      if (appliedCouponCode) {
-        await this.campaignsService.useCoupon(
-          appliedCouponCode,
-          tx,
-          customer.id,
-        );
-      }
-
-      // Kapıda ödeme (CASH) hariç ödenmemiş online siparişler için stok rezervasyon süresi
-      const reservationExpiresAt =
-        checkoutDto.paymentMethod !== PaymentMethod.CASH
-          ? new Date(
-              Date.now() + this.getOrderReservationHours() * 60 * 60 * 1000,
-            )
-          : null;
-
-      // Sipariş oluştur
-      const order = await tx.order.create({
-        data: {
-          orderNumber,
-          barcodeValue,
-          customerId: customer.id,
-          subtotal: cart.subtotal,
-          discountAmount: cart.discount,
-          shippingCost: cart.shippingCost,
-          totalAmount: cart.total,
-          taxRate: vatAllocation.taxRate,
-          taxAmount: vatAllocation.orderTaxAmount,
-          ...(reservationExpiresAt ? { reservationExpiresAt } : {}),
-          couponCode: appliedCouponCode,
-          shippingAddress: checkoutDto.shippingAddress as any,
-          notes: checkoutDto.notes,
-          source: OrderSource.ONLINE,
-          status: OrderStatus.PENDING,
-          paymentStatus: PaymentStatus.PENDING,
-          payments: {
-            create: {
-              amount: cart.total,
-              method: checkoutDto.paymentMethod,
-              kind: PaymentKind.CHARGE,
-              status: PaymentStatus.PENDING,
-            },
-          },
-          items: {
-            create: cart.items.map((item, idx) => ({
-              variantId: item.variantId,
-              quantity: item.quantity,
-              unitPrice: item.unitPrice,
-              total: item.total,
-              taxRate: vatAllocation.lines[idx].taxRate,
-              taxAmount: vatAllocation.lines[idx].taxAmount,
-            })),
-          },
-        },
-        include: {
-          items: true,
-          customer: {
-            select: { firstName: true, lastName: true, phone: true },
-          },
-        },
-      });
-
-      // Stokları düşür
-      for (const [variantId, quantity] of variantQuantities.entries()) {
-        const stockUpdate = await tx.variant.updateMany({
-          where: {
-            id: variantId,
-            stock: { gte: quantity },
-            product: NOT_DELETED,
-          },
-          data: { stock: { decrement: quantity } },
-        });
-
-        if (stockUpdate.count !== 1) {
-          throw new BadRequestException(
-            `Yetersiz stok veya urun bulunamadi: ${variantId}`,
+        // Kupon kullanımını transaction içinde atomik olarak artır ve geçerliliği yeniden doğrula
+        if (appliedCouponCode) {
+          await this.campaignsService.useCoupon(
+            appliedCouponCode,
+            tx,
+            customer.id,
           );
         }
-      }
 
-      return order;
-    });
+        // Kapıda ödeme (CASH) hariç ödenmemiş online siparişler için stok rezervasyon süresi
+        const reservationExpiresAt =
+          checkoutDto.paymentMethod !== PaymentMethod.CASH
+            ? new Date(
+                Date.now() + this.getOrderReservationHours() * 60 * 60 * 1000,
+              )
+            : null;
+
+        const legalConsentAcceptedAt = new Date();
+        const contractSnapshot =
+          this.getLegalDocumentBuilder().buildFrozenOrderContractSnapshot({
+            version: LEGAL_CONTRACTS_VERSION,
+            acceptedAt: legalConsentAcceptedAt,
+            orderNumber,
+            companyInfo,
+            shippingAddress: checkoutDto.shippingAddress,
+            customerEmail: customer?.email ?? null,
+            items: cart.items,
+            subtotal: cart.subtotal,
+            discountAmount: cart.discount,
+            shippingCost: cart.shippingCost,
+            totalAmount: cart.total,
+            taxAmount: totalOrderTaxAmount,
+            paymentMethod: checkoutDto.paymentMethod,
+          });
+
+        // Sipariş oluştur
+        const order = await tx.order.create({
+          data: {
+            orderNumber,
+            barcodeValue,
+            customerId: customer.id,
+            subtotal: cart.subtotal,
+            discountAmount: cart.discount,
+            shippingCost: cart.shippingCost,
+            shippingTaxRate,
+            shippingTaxAmount,
+            totalAmount: cart.total,
+            taxRate: vatAllocation.taxRate,
+            taxAmount: totalOrderTaxAmount,
+            ...(reservationExpiresAt ? { reservationExpiresAt } : {}),
+            couponCode: appliedCouponCode,
+            shippingAddress: checkoutDto.shippingAddress as any,
+            notes: checkoutDto.notes,
+            legalConsentVersion: LEGAL_CONTRACTS_VERSION,
+            legalConsentAcceptedAt,
+            legalConsentIp: clientIp?.trim() || null,
+            contractSnapshot:
+              contractSnapshot as unknown as Prisma.InputJsonValue,
+            source: OrderSource.ONLINE,
+            status: OrderStatus.PENDING,
+            paymentStatus: PaymentStatus.PENDING,
+            payments: {
+              create: {
+                amount: cart.total,
+                method: checkoutDto.paymentMethod,
+                kind: PaymentKind.CHARGE,
+                status: PaymentStatus.PENDING,
+              },
+            },
+            items: {
+              create: cart.items.map((item, idx) => ({
+                variantId: item.variantId,
+                quantity: item.quantity,
+                unitPrice: item.unitPrice,
+                total: item.total,
+                taxRate: vatAllocation.lines[idx].taxRate,
+                taxAmount: vatAllocation.lines[idx].taxAmount,
+              })),
+            },
+          },
+          include: {
+            items: true,
+            customer: {
+              select: { firstName: true, lastName: true, phone: true },
+            },
+          },
+        });
+
+        // Stokları düşür
+        for (const [variantId, quantity] of variantQuantities.entries()) {
+          const stockUpdate = await tx.variant.updateMany({
+            where: {
+              id: variantId,
+              isActive: true,
+              stock: { gte: quantity },
+              product: {
+                ...NOT_DELETED,
+                isActive: true,
+              },
+            },
+            data: { stock: { decrement: quantity } },
+          });
+
+          if (stockUpdate.count !== 1) {
+            throw new BadRequestException(
+              `Yetersiz stok veya ürün satışta değil: ${variantId}`,
+            );
+          }
+        }
+
+        return { order, contractSnapshot };
+      });
 
     this.logger.log(`Yeni online sipariş: ${order.orderNumber}`);
 
-    // Send order confirmation email
-    try {
-      const shippingAddr = checkoutDto.shippingAddress;
-      if (shippingAddr.email) {
-        await this.emailService.sendOrderConfirmation(shippingAddr.email, {
-          orderNumber: order.orderNumber,
-          customerName: shippingAddr.fullName,
-          items: cart.items.map((item) => ({
-            name: item.product.name,
-            quantity: item.quantity,
-            price: Number(item.total),
-          })),
-          totalAmount: Number(cart.total),
-          shippingAddress: `${shippingAddr.address}, ${shippingAddr.district}/${shippingAddr.city}`,
-        });
+    // Kart siparişlerinde onay e-postası checkout'ta değil, ödeme doğrulandığında (PaymentService) gider
+    if (checkoutDto.paymentMethod !== PaymentMethod.CREDIT_CARD) {
+      try {
+        const shippingAddr = checkoutDto.shippingAddress;
+        if (shippingAddr.email) {
+          await this.emailService.sendOrderConfirmation(shippingAddr.email, {
+            orderId: order.id,
+            orderNumber: order.orderNumber,
+            customerName: shippingAddr.fullName,
+            items: cart.items.map((item) => ({
+              name: item.product.name,
+              quantity: item.quantity,
+              price: Number(item.total),
+            })),
+            totalAmount: Number(cart.total),
+            shippingAddress: `${shippingAddr.address}, ${shippingAddr.district}/${shippingAddr.city}`,
+            companyInfo,
+            contractDocuments: frozenContractSnapshot.documents,
+          });
+        }
+      } catch (emailError: any) {
+        this.logger.warn(`Email gönderilemedi: ${emailError.message}`);
       }
-    } catch (emailError: any) {
-      this.logger.warn(`Email gönderilemedi: ${emailError.message}`);
     }
 
     return {
@@ -1533,18 +1990,7 @@ export class StorefrontService {
   async getCustomerOrders(customerId: string) {
     const orders = await this.prisma.order.findMany({
       where: { customerId },
-      include: {
-        items: {
-          include: {
-            variant: {
-              include: {
-                product: { select: { name: true, images: true } },
-              },
-            },
-          },
-        },
-        payments: true,
-      },
+      select: STOREFRONT_CUSTOMER_ORDER_SELECT,
       orderBy: { createdAt: 'desc' },
     });
 
@@ -1552,10 +1998,65 @@ export class StorefrontService {
       orders.map((order) => order.id),
     );
 
-    return orders.map((order) => ({
-      ...order,
-      returnInfo: returnSummaries.get(order.id),
-    }));
+    return orders.map((order) =>
+      toStorefrontCustomerOrder(order, returnSummaries.get(order.id)),
+    );
+  }
+
+  /**
+   * Müşteri sipariş ödeme durumunu getir (id veya orderNumber, sahiplik kontrollü)
+   */
+  async getOrderPaymentStatus(
+    customerId: string,
+    orderId: string,
+  ): Promise<StorefrontOrderPaymentStatus> {
+    const order = await this.prisma.order.findFirst({
+      where: {
+        customerId,
+        OR: [{ id: orderId }, { orderNumber: orderId }],
+      },
+      select: STOREFRONT_ORDER_PAYMENT_STATUS_SELECT,
+    });
+
+    if (!order) {
+      throw new NotFoundException('Sipariş bulunamadı');
+    }
+
+    return toStorefrontOrderPaymentStatus(order);
+  }
+
+  /**
+   * Müşteri siparişine ait mesafeli satış sözleşmesi anlık görüntüsünü getir (sahiplik kontrollü)
+   */
+  async getOrderContract(customerId: string, orderId: string) {
+    const order = await this.prisma.order.findFirst({
+      where: {
+        customerId,
+        OR: [{ id: orderId }, { orderNumber: orderId }],
+      },
+      select: {
+        orderNumber: true,
+        createdAt: true,
+        contractSnapshot: true,
+      },
+    });
+
+    if (!order) {
+      throw new NotFoundException('Sipariş bulunamadı');
+    }
+
+    const frozen = parseFrozenContractSnapshot(order.contractSnapshot);
+    if (!frozen) {
+      throw new NotFoundException('Bu sipariş için sözleşme kaydı yok.');
+    }
+
+    return {
+      orderNumber: order.orderNumber,
+      createdAt: order.createdAt,
+      version: frozen.version,
+      acceptedAt: frozen.acceptedAt,
+      documents: frozen.documents,
+    };
   }
 
   /**
@@ -1567,47 +2068,17 @@ export class StorefrontService {
         orderNumber,
         customer: { phone },
       },
-      include: {
-        items: {
-          include: {
-            variant: {
-              include: {
-                product: { select: { name: true, images: true } },
-              },
-            },
-          },
-        },
-        returns: {
-          where: { status: { not: 'REJECTED' } },
-          include: { items: true },
-          orderBy: { createdAt: 'desc' },
-        },
-      },
+      select: STOREFRONT_TRACK_ORDER_SELECT,
     });
 
     if (!order) {
       throw new NotFoundException('Sipariş bulunamadı');
     }
 
-    return {
-      id: order.id,
-      orderNumber: order.orderNumber,
-      status: order.status,
-      paymentStatus: order.paymentStatus,
-      totalAmount: order.totalAmount,
-      reservationExpiresAt: order.reservationExpiresAt ?? null,
-      createdAt: order.createdAt,
-      returnInfo: await this.returnsService.getOrderReturnSummary(order.id),
-      items: order.items.map((item) => ({
-        product: item.variant.product.name,
-        variantId: item.variantId,
-        image: (item.variant.product.images as any)?.[0],
-        size: item.variant.size,
-        color: item.variant.color,
-        quantity: item.quantity,
-        price: item.total,
-      })),
-    };
+    const returnInfo = await this.returnsService.getOrderReturnSummary(
+      order.id,
+    );
+    return toTrackedOrder(order, returnInfo);
   }
 
   async createReturn(
@@ -1618,7 +2089,10 @@ export class StorefrontService {
     return this.returnsService.createCustomerReturn(customerId, orderId, body);
   }
 
-  async getOrderInvoice(customerId: string, orderId: string) {
+  private async resolveEligibleOrderInvoice(
+    customerId: string,
+    orderId: string,
+  ) {
     const order = await this.prisma.order.findFirst({
       where: {
         customerId,
@@ -1627,7 +2101,9 @@ export class StorefrontService {
       include: { invoice: true },
     });
 
-    if (!order) throw new NotFoundException('Sipariş bulunamadı');
+    if (!order) {
+      throw new NotFoundException('Sipariş bulunamadı');
+    }
 
     const isEligibleStatus =
       order.status === OrderStatus.DELIVERED ||
@@ -1642,34 +2118,48 @@ export class StorefrontService {
       order.invoice ||
       (await this.invoicesService.create({ orderId: order.id }));
     const pdfPath = await this.invoicesService.getPdfPath(invoice.id);
-    const updatedInvoice = await this.prisma.invoice.findUnique({
-      where: { id: invoice.id },
-    });
-    const pdfFileName = pdfPath.replace(/\\/g, '/').split('/').pop();
-    const pdfUrl =
-      updatedInvoice?.pdfUrl ||
-      invoice.pdfUrl ||
-      (pdfFileName ? `/uploads/invoices/${pdfFileName}` : null);
+
+    return { order, invoice, pdfPath };
+  }
+
+  async getOrderInvoice(customerId: string, orderId: string) {
+    const { order, pdfPath } = await this.resolveEligibleOrderInvoice(
+      customerId,
+      orderId,
+    );
+
+    if (!pdfPath) {
+      return {
+        success: false,
+        downloadPath: null,
+        message: 'Fatura PDF dosyası oluşturulamadı.',
+      };
+    }
 
     return {
-      success: Boolean(pdfUrl),
-      url: pdfUrl,
-      message: updatedInvoice?.pdfUrl
-        ? undefined
-        : 'Fatura PDF dosyası oluşturulamadı.',
+      success: true,
+      downloadPath: `/store/orders/${order.id}/invoice/pdf`,
     };
+  }
 
-    /*
-        if (!updatedInvoice?.pdfUrl) {
-            return {
-                success: false,
-                url: null,
-                message: 'Faturanız henüz sistemde PDF olarak oluşturulmamış. Lütfen daha sonra tekrar deneyin.'
-            };
-        }
+  async getOrderInvoicePdf(customerId: string, orderId: string) {
+    const { order, pdfPath } = await this.resolveEligibleOrderInvoice(
+      customerId,
+      orderId,
+    );
 
+    if (!pdfPath) {
+      throw new NotFoundException('Fatura PDF dosyası bulunamadı');
     }
-        */
+
+    const safeOrderNumber = sanitizePdfFilenameSegment(
+      order.orderNumber || order.id,
+    );
+
+    return {
+      filePath: pdfPath,
+      filename: `fatura-${safeOrderNumber}.pdf`,
+    };
   }
 
   private getCartVariantQuantities(items: CartItemDto[]): Map<string, number> {

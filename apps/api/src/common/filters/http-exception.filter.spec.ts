@@ -1,6 +1,7 @@
 import {
   ArgumentsHost,
   BadRequestException,
+  ConflictException,
   HttpException,
   HttpStatus,
 } from '@nestjs/common';
@@ -103,6 +104,35 @@ describe('HttpExceptionFilter', () => {
         error: 'Forbidden',
         statusCode: HttpStatus.FORBIDDEN,
         message: ['Missing field'],
+      }),
+    );
+  });
+
+  it('preserves extra fields (code, currentTotal) on ConflictException object responses', () => {
+    const { host, status, json } = createMockHost(
+      'POST',
+      '/api/store/checkout',
+    );
+
+    filter.catch(
+      new ConflictException({
+        message: 'Sepet tutarı değişti. Lütfen güncel tutarı kontrol edin.',
+        code: 'PRICE_CHANGED',
+        currentTotal: 259.99,
+      }),
+      host,
+    );
+
+    expect(status).toHaveBeenCalledWith(HttpStatus.CONFLICT);
+    expect(json).toHaveBeenCalledWith(
+      expect.objectContaining({
+        success: false,
+        error: 'Conflict',
+        statusCode: HttpStatus.CONFLICT,
+        message: ['Sepet tutarı değişti. Lütfen güncel tutarı kontrol edin.'],
+        code: 'PRICE_CHANGED',
+        currentTotal: 259.99,
+        path: '/api/store/checkout',
       }),
     );
   });

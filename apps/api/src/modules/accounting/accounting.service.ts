@@ -12,6 +12,10 @@ import {
   TransactionType,
 } from '@prisma/client';
 import { randomUUID } from 'crypto';
+import {
+  DEFAULT_BUSINESS_TIMEZONE,
+  getBusinessDateParts,
+} from '../../common/utils';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AccountingDuePaymentService } from './accounting-due-payment.service';
 import { AccountingReportService } from './accounting-report.service';
@@ -400,9 +404,10 @@ export class AccountingService {
   }
 
   async closePeriod(dto: ClosePeriodDto, userId: string) {
-    const today = new Date();
-    const currentYear = today.getFullYear();
-    const currentMonth = today.getMonth() + 1; // 1-12 (dto.month is 1-12)
+    const { year: currentYear, month: currentMonth } = getBusinessDateParts(
+      new Date(),
+      DEFAULT_BUSINESS_TIMEZONE,
+    );
 
     // Geçmiş aylar mı kontrolü
     if (

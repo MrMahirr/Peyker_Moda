@@ -28,6 +28,7 @@ export interface InvoiceLineItem {
     quantity: number;
     unitPrice: number;
     taxRate?: number;
+    taxAmount?: number;
     total: number;
 }
 
@@ -55,13 +56,17 @@ interface RawManualInvoiceItem {
     productName?: string;
     quantity?: number | string;
     unitPrice?: number | string;
-    taxRate?: number | string;
+    taxRate?: number | string | null;
+    taxAmount?: number | string | null;
+    total?: number | string | null;
 }
 
 interface RawOrderInvoiceItem {
     quantity?: number | string;
     unitPrice?: number | string;
-    total?: number | string;
+    total?: number | string | null;
+    taxRate?: number | string | null;
+    taxAmount?: number | string | null;
     variant?: {
         size?: string | null;
         color?: string | null;
@@ -120,6 +125,122 @@ function deriveTaxRate(
     return undefined;
 }
 
+function parseFiniteNumber(value: number | string | null | undefined): number | undefined {
+    if (value === undefined || value === null || value === '') {
+        return undefined;
+    }
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : undefined;
+}
+
+function normalizeLabel(value?: string | null): string {
+    return (value ?? '').trim().toLocaleLowerCase('tr-TR');
+}
+
+function isSameMoney(a: number, b: number): boolean {
+    return Math.abs(a - b) < 0.005;
+}
+
+function isExtraInvoiceLine(item: InvoiceLineItem): boolean {
+    if (item.total < 0 || item.unitPrice < 0) {
+        return true;
+    }
+    const normalized = normalizeLabel(item.name);
+    return (
+        normalized === 'kargo bedeli' ||
+        normalized === 'indirim' ||
+        normalized.startsWith('indirim ')
+    );
+}
+
+function mapRawInvoiceItem(item: RawManualInvoiceItem): InvoiceLineItem {
+    const quantity = parseFiniteNumber(item.quantity) ?? 1;
+    const unitPrice = parseFiniteNumber(item.unitPrice) ?? 0;
+    const explicitTotal = parseFiniteNumber(item.total);
+    const total = explicitTotal ?? quantity * unitPrice;
+    const taxRate = parseFiniteNumber(item.taxRate);
+    const taxAmount = parseFiniteNumber(item.taxAmount);
+
+    return {
+        name: item.productName || 'Ürün',
+        quantity,
+        unitPrice,
+        taxRate,
+        taxAmount,
+        total,
+    };
+}
+
+function buildOrderInvoiceLines(
+    orderItems: RawOrderInvoiceItem[],
+    rawItems?: RawManualInvoiceItem[] | null,
+): InvoiceLineItem[] {
+    const orderLines: InvoiceLineItem[] = orderItems.map((item) => {
+        const quantity = parseFiniteNumber(item.quantity) ?? 1;
+        const unitPrice = parseFiniteNumber(item.unitPrice) ?? 0;
+        const explicitTotal = parseFiniteNumber(item.total);
+        const lineTotal = explicitTotal ?? quantity * unitPrice;
+        const taxRate = parseFiniteNumber(item.taxRate);
+        const taxAmount = parseFiniteNumber(item.taxAmount);
+        const variantParts = [item.variant?.color, item.variant?.size].filter(Boolean);
+
+        return {
+            name: item.variant?.product?.name || 'Ürün',
+            variant: variantParts.length > 0 ? variantParts.join(' / ') : undefined,
+            quantity,
+            unitPrice,
+            taxRate,
+            taxAmount,
+            total: lineTotal,
+        };
+    });
+
+    if (!Array.isArray(rawItems) || rawItems.length === 0) {
+        return orderLines;
+    }
+
+    const mappedRawItems = rawItems.map(mapRawInvoiceItem);
+    const matchedRawIndices = new Set<number>();
+    const matchedOrderIndices = new Set<number>();
+
+    const consumeMatchingRawItem = (
+        orderLine: InvoiceLineItem,
+        orderIdx: number,
+        matchName: boolean,
+    ) => {
+        const matchIdx = mappedRawItems.findIndex(
+            (rawLine, rawIdx) =>
+                !matchedRawIndices.has(rawIdx) &&
+                !isExtraInvoiceLine(rawLine) &&
+                (!matchName || normalizeLabel(rawLine.name) === normalizeLabel(orderLine.name)) &&
+                rawLine.quantity === orderLine.quantity &&
+                isSameMoney(rawLine.unitPrice, orderLine.unitPrice) &&
+                isSameMoney(rawLine.total, orderLine.total),
+        );
+        if (matchIdx !== -1) {
+            matchedRawIndices.add(matchIdx);
+            matchedOrderIndices.add(orderIdx);
+            const matchedRaw = mappedRawItems[matchIdx];
+            if (matchedRaw.taxRate !== undefined) {
+                orderLine.taxRate = matchedRaw.taxRate;
+            }
+            if (matchedRaw.taxAmount !== undefined) {
+                orderLine.taxAmount = matchedRaw.taxAmount;
+            }
+        }
+    };
+
+    orderLines.forEach((orderLine, orderIdx) => consumeMatchingRawItem(orderLine, orderIdx, true));
+    orderLines.forEach((orderLine, orderIdx) => {
+        if (!matchedOrderIndices.has(orderIdx)) {
+            consumeMatchingRawItem(orderLine, orderIdx, false);
+        }
+    });
+
+    const extraLines = mappedRawItems.filter((_, rawIdx) => !matchedRawIndices.has(rawIdx));
+    return [...orderLines, ...extraLines];
+}
+
 function normalizeInvoiceDetail(raw: RawInvoiceDetailResponse): InvoiceDetail {
     const total = Number(raw.amount ?? raw.total ?? 0);
     const hasExplicitTax = raw.taxAmount != null || raw.tax != null;
@@ -131,36 +252,12 @@ function normalizeInvoiceDetail(raw: RawInvoiceDetailResponse): InvoiceDetail {
         ? `${raw.order.customer.firstName ?? ''} ${raw.order.customer.lastName ?? ''}`.trim()
         : '';
 
-    const lines: InvoiceLineItem[] = [];
-    if (Array.isArray(raw.items) && raw.items.length > 0) {
-        for (const item of raw.items) {
-            const quantity = Number(item.quantity ?? 1);
-            const unitPrice = Number(item.unitPrice ?? 0);
-            const itemTaxRate = item.taxRate !== undefined ? Number(item.taxRate) : undefined;
-            lines.push({
-                name: item.productName || 'Ürün',
-                quantity,
-                unitPrice,
-                taxRate: itemTaxRate,
-                total: quantity * unitPrice,
-            });
-        }
-    } else if (Array.isArray(raw.order?.items) && raw.order.items.length > 0) {
-        for (const item of raw.order.items) {
-            const quantity = Number(item.quantity ?? 1);
-            const unitPrice = Number(item.unitPrice ?? 0);
-            const lineTotal =
-                item.total !== undefined ? Number(item.total) : quantity * unitPrice;
-            const variantParts = [item.variant?.color, item.variant?.size].filter(Boolean);
-            lines.push({
-                name: item.variant?.product?.name || 'Ürün',
-                variant: variantParts.length > 0 ? variantParts.join(' / ') : undefined,
-                quantity,
-                unitPrice,
-                total: lineTotal,
-            });
-        }
-    }
+    const hasOrderItems = Array.isArray(raw.order?.items) && raw.order.items.length > 0;
+    const lines: InvoiceLineItem[] = hasOrderItems
+        ? buildOrderInvoiceLines(raw.order!.items!, raw.items)
+        : Array.isArray(raw.items) && raw.items.length > 0
+          ? raw.items.map(mapRawInvoiceItem)
+          : [];
 
     return {
         id: raw.id,

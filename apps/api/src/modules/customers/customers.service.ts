@@ -120,6 +120,10 @@ export class CustomersService {
 
     const mappedCustomers = customers.map((c) => ({
       ...c,
+      marketingConsent: Boolean(c.marketingConsent),
+      marketingConsentAt: c.marketingConsentAt ?? null,
+      marketingConsentChannel: c.marketingConsentChannel ?? null,
+      kvkkAcknowledgedAt: c.kvkkAcknowledgedAt ?? null,
       totalSpent: spentByCustomerId.get(c.id) ?? 0,
       orderCount: c._count?.orders || 0,
     }));
@@ -155,6 +159,10 @@ export class CustomersService {
 
     return {
       ...customer,
+      marketingConsent: Boolean(customer.marketingConsent),
+      marketingConsentAt: customer.marketingConsentAt ?? null,
+      marketingConsentChannel: customer.marketingConsentChannel ?? null,
+      kvkkAcknowledgedAt: customer.kvkkAcknowledgedAt ?? null,
       totalSpent: Number(orderStats._sum.totalAmount || 0),
       orderCount: customer._count?.orders || 0,
     };

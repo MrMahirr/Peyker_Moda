@@ -48,6 +48,11 @@ export const navigation: NavItem[] = [
         path: "/sales/returns/approvals",
         allowedRoles: ["admin", "manager"],
       },
+      {
+        title: "Ödeme İadeleri",
+        path: "/sales/payment-refunds",
+        allowedRoles: ["admin", "manager"],
+      },
     ],
   },
   {

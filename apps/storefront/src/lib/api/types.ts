@@ -1,3 +1,8 @@
+import type { OrderContractResponse } from "@/lib/legal/types";
+import type { ApiOrderStatus } from "@/lib/orders/orderStatus";
+
+export type { ApiOrderStatus, OrderContractResponse };
+
 export interface Category {
   id: string;
   name: string;
@@ -87,6 +92,39 @@ export interface CartCalculation {
   remainingForFreeShipping: number;
 }
 
+export interface CompanyInfo {
+  legalName: string;
+  tradeName: string;
+  mersisNo: string;
+  taxOffice: string;
+  taxNumber: string;
+  tradeRegistryNo: string;
+  address: string;
+  city: string;
+  district: string;
+  postalCode: string;
+  phone: string;
+  email: string;
+  kepAddress: string;
+  returnAddress: string;
+  customerServiceHours: string;
+  websiteUrl: string;
+  cargoCompany: string;
+  returnShippingPolicy: string;
+  isComplete: boolean;
+  missingFields: string[];
+}
+
+export interface CompanyInfoResponse extends CompanyInfo {
+  legalVersion: string;
+}
+
+export interface LegalConsentPayload {
+  version: string;
+  preInformationAccepted: true;
+  distanceSalesAccepted: true;
+}
+
 export interface CheckoutData {
   items: { variantId: string; quantity: number }[];
   shippingAddress: {
@@ -101,6 +139,20 @@ export interface CheckoutData {
   paymentMethod: "CASH" | "CREDIT_CARD" | "BANK_TRANSFER";
   couponCode?: string;
   notes?: string;
+  expectedTotal?: number;
+  legalConsent: LegalConsentPayload;
+}
+
+export type PaymentState = "PAID" | "PENDING" | "FAILED" | "CANCELLED";
+
+export interface PaymentStatusInfo {
+  orderId: string;
+  orderNumber: string;
+  paymentMethod: "CASH" | "CREDIT_CARD" | "BANK_TRANSFER" | string;
+  totalAmount: number;
+  paymentState: PaymentState;
+  canRetryPayment: boolean;
+  reservationExpiresAt: string | null;
 }
 
 export interface OrderResult {
@@ -131,6 +183,9 @@ export interface Order {
   paymentMethod?: string;
   cargoTrackingCode?: string;
   cargoProvider?: string;
+  canRetryPayment?: boolean;
+  hasContract?: boolean;
+  reservationExpiresAt?: string | null;
   items?: Array<{
     id?: string;
     variantId?: string;
@@ -192,12 +247,15 @@ export interface StoreUser {
   lastName?: string;
   email?: string;
   phone?: string;
+  marketingConsent?: boolean;
+  kvkkAcknowledgedAt?: string | null;
+  marketingConsentAt?: string | null;
 }
 
 export interface TrackedOrder {
   id: string;
   orderNumber: string;
-  status: "PENDING" | "PROCESSING" | "SHIPPED" | "DELIVERED" | "CANCELLED";
+  status: ApiOrderStatus;
   paymentStatus?: string;
   total: number;
   reservationExpiresAt?: string | null;
@@ -311,10 +369,9 @@ export interface AddressResponse extends ApiRecord {
 
 export type AddressPayload = Partial<AddressResponse> & ApiRecord;
 
-export interface InvoiceResponse extends ApiRecord {
-  success?: boolean;
-  url?: string;
-  message?: string;
+export interface InvoiceDownloadResult {
+  blob: Blob;
+  filename: string;
 }
 
 export interface ReturnResponse extends ApiRecord {

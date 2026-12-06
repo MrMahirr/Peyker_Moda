@@ -71,7 +71,7 @@ export const SidebarItem = ({ item, isSidebarOpen, Icon, isActiveParent, locatio
           <div
             className={cn(
               "overflow-hidden transition-all duration-200",
-              isOpen ? "max-h-40 opacity-100 mt-1" : "max-h-0 opacity-0"
+              isOpen ? "max-h-60 opacity-100 mt-1" : "max-h-0 opacity-0"
             )}
           >
             <ul className="ml-[30px] border-l-2 border-zinc-200 pl-3 space-y-1 py-1">

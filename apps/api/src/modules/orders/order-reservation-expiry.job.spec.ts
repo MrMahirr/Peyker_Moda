@@ -1,5 +1,6 @@
 import { OrderStatus, PaymentStatus } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
+import { PaymentService } from '../payment/payment.service';
 import { OrderReservationExpiryJob } from './order-reservation-expiry.job';
 import { OrdersService } from './orders.service';
 
@@ -57,7 +58,9 @@ describe('OrderReservationExpiryJob', () => {
   });
 
   it('logs at debug level when scanned=0 and at log level when scanned>0', async () => {
-    const logger = (job as unknown as { logger: { debug: jest.Mock; log: jest.Mock } }).logger;
+    const logger = (
+      job as unknown as { logger: { debug: jest.Mock; log: jest.Mock } }
+    ).logger;
     const debugSpy = jest.spyOn(logger, 'debug').mockImplementation();
     const logSpy = jest.spyOn(logger, 'log').mockImplementation();
 
@@ -78,5 +81,54 @@ describe('OrderReservationExpiryJob', () => {
     expect(nonEmptySummary.scanned).toBe(1);
     expect(logSpy).toHaveBeenCalledTimes(1);
     expect(debugSpy).not.toHaveBeenCalled();
+  });
+
+  it('reconciles order before cancelling and skips orders with confirmed or pending payment attempts', async () => {
+    const paymentService = {
+      reconcileOrder: jest
+        .fn()
+        .mockResolvedValueOnce({
+          orderConfirmed: true,
+          hasPendingAttempt: false,
+          reconciledCount: 1,
+        })
+        .mockResolvedValueOnce({
+          orderConfirmed: false,
+          hasPendingAttempt: true,
+          reconciledCount: 1,
+        })
+        .mockResolvedValueOnce({
+          orderConfirmed: false,
+          hasPendingAttempt: false,
+          reconciledCount: 1,
+        }),
+    };
+
+    const jobWithPayment = new OrderReservationExpiryJob(
+      prisma as unknown as PrismaService,
+      ordersService as unknown as OrdersService,
+      paymentService as unknown as PaymentService,
+    );
+
+    prisma.order.findMany.mockResolvedValueOnce([
+      { id: 'ord-confirmed', orderNumber: 'PM-C' },
+      { id: 'ord-pending', orderNumber: 'PM-P' },
+      { id: 'ord-cancel', orderNumber: 'PM-X' },
+    ]);
+    ordersService.cancelUnpaidExpired.mockResolvedValueOnce(true);
+
+    const summary = await jobWithPayment.cancelExpiredUnpaidOrders();
+
+    expect(paymentService.reconcileOrder).toHaveBeenCalledTimes(3);
+    expect(ordersService.cancelUnpaidExpired).toHaveBeenCalledTimes(1);
+    expect(ordersService.cancelUnpaidExpired).toHaveBeenCalledWith(
+      'ord-cancel',
+    );
+    expect(summary).toEqual({
+      scanned: 3,
+      cancelled: 1,
+      skipped: 2,
+      failed: 0,
+    });
   });
 });

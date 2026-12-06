@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { getOrderStepIndex } from "@/lib/orders/orderStatus";
 import { OrderStatus } from "./types";
 
 export interface TrackableOrder {
@@ -39,19 +40,24 @@ const TRACKING_STEPS: Array<{
   description: string;
 }> = [
   {
+    key: "confirmed",
+    label: "Onaylandı",
+    description: "Siparişiniz onaylandı ve işleme alındı.",
+  },
+  {
     key: "processing",
-    label: "Hazirlaniyor",
-    description: "Siparisiniz kargoya hazirlaniyor.",
+    label: "Hazırlanıyor",
+    description: "Siparişiniz kargoya hazırlanıyor.",
   },
   {
     key: "shipped",
     label: "Kargoda",
-    description: "Paket kargo firmasina teslim edildi.",
+    description: "Paket kargo firmasına teslim edildi.",
   },
   {
     key: "delivered",
     label: "Teslim Edildi",
-    description: "Siparis teslim edildi olarak gorunuyor.",
+    description: "Sipariş teslim edildi olarak görünüyor.",
   },
 ];
 
@@ -86,13 +92,16 @@ const getTrackingUrl = (
 };
 
 const getStepState = (step: OrderStatus, currentStatus: OrderStatus) => {
-  const order = ["pending", "processing", "shipped", "delivered"];
-  const stepIndex = order.indexOf(step);
-  const currentIndex = order.indexOf(currentStatus);
-
   if (currentStatus === "cancelled") return "idle";
+  const stepIndex = getOrderStepIndex(step);
+  const currentIndex = getOrderStepIndex(currentStatus);
+
   if (stepIndex < currentIndex) return "completed";
-  if (stepIndex === currentIndex) return "current";
+  if (stepIndex === currentIndex) {
+    return currentStatus === "completed" || currentStatus === "returned"
+      ? "completed"
+      : "current";
+  }
   return "idle";
 };
 

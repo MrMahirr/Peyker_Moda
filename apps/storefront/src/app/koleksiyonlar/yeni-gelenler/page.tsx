@@ -2,13 +2,14 @@
 
 import React, { useState, useEffect } from 'react';
 import Image from 'next/image';
+import Link from 'next/link';
 import { motion } from 'framer-motion';
 import { ArrowDown, Sparkles, Loader2 } from 'lucide-react';
 import Header from "@/components/layout/Header";
 import Footer from "@/components/layout/Footer";
 import ProductCard from "@/components/shared/ProductCard";
-import { newArrivals as fallbackArrivals } from "@/lib/data";
-import { storeApi, Product } from "@/lib/api";
+import { ProductSectionEmpty } from "@/components/home/products/ProductSectionEmpty";
+import { storeApi } from "@/lib/api";
 import { resolveProductImages } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 
@@ -39,7 +40,7 @@ const marqueeVariants = {
 };
 
 export default function NewArrivalsPage() {
-  const [products, setProducts] = useState<DisplayProduct[]>(fallbackArrivals);
+  const [products, setProducts] = useState<DisplayProduct[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -59,7 +60,7 @@ export default function NewArrivalsPage() {
           })));
         }
       } catch {
-        // Fallback data.ts products remain
+        setProducts([]);
       } finally {
         setLoading(false);
       }
@@ -151,64 +152,59 @@ export default function NewArrivalsPage() {
       </div>
 
       <main className="container mx-auto px-4 md:px-8 py-20">
-
-        {/* --- SPOTLIGHT SECTION (İlk 2 ürün büyük) --- */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
-          {products.slice(0, 2).map((product) => (
-            <div key={product.id} className="relative group overflow-hidden h-[600px]">
-              <Image
-                src={product.image}
-                alt={product.name}
-                fill
-                className="object-cover transition-transform duration-1000 group-hover:scale-105"
-              />
-              <div className="absolute inset-0 bg-black/20 group-hover:bg-black/40 transition-colors duration-500" />
-
-              <div className="absolute bottom-8 left-8 text-white transform translate-y-4 group-hover:translate-y-0 transition-transform duration-500">
-                <span className="bg-white text-black text-xs font-bold px-3 py-1 uppercase tracking-widest mb-3 inline-block">Editörün Seçimi</span>
-                <h3 className="text-4xl font-serif font-bold mb-2">{product.name}</h3>
-                <p className="text-lg opacity-90 mb-4">{product.category}</p>
-                <Button variant="link" className="text-white p-0 h-auto text-lg hover:text-amber-400 border-b border-white pb-1 rounded-none">
-                  İncele
-                </Button>
-              </div>
-            </div>
-          ))}
-        </div>
-
-        {/* --- STANDARD GRID (Diğer Ürünler) --- */}
-        <div className="flex items-center gap-4 my-16">
-          <h2 className="text-3xl font-serif font-bold text-stone-900 whitespace-nowrap">Haftanın Trendleri</h2>
-          <div className="h-[1px] w-full bg-stone-200"></div>
-        </div>
-
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-x-6 gap-y-12">
-          {products.slice(2).map((product) => (
-            <ProductCard key={product.id} product={product} />
-          ))}
-        </div>
-
-        {/* --- NEWSLETTER CTA --- */}
-        <div className="mt-32 bg-stone-900 text-white rounded-2xl p-12 text-center relative overflow-hidden">
-          <div className="absolute top-0 right-0 w-64 h-64 bg-amber-500/20 blur-[80px] rounded-full pointer-events-none" />
-          <div className="relative z-10 max-w-2xl mx-auto">
-            <h3 className="text-3xl md:text-4xl font-serif font-bold mb-4">İlk Bilen Siz Olun</h3>
-            <p className="text-stone-400 mb-8 font-light">
-              Yeni koleksiyonlar eklendiğinde bildirim almak için bültenimize abone olun.
-            </p>
-            <div className="flex flex-col sm:flex-row gap-3">
-              <input
-                type="email"
-                placeholder="E-posta adresiniz"
-                className="flex-1 bg-white/10 border border-white/20 rounded-md px-4 py-3 text-white placeholder:text-stone-500 focus:outline-none focus:border-amber-500"
-              />
-              <Button className="bg-amber-600 hover:bg-amber-700 text-white px-8 py-6 rounded-md">
-                Abone Ol
-              </Button>
-            </div>
+        {loading ? (
+          <div className="flex items-center justify-center py-24">
+            <Loader2 className="w-8 h-8 animate-spin text-stone-400" />
           </div>
-        </div>
+        ) : products.length === 0 ? (
+          <ProductSectionEmpty />
+        ) : (
+          <>
+            {/* --- SPOTLIGHT SECTION (İlk 2 ürün büyük) --- */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
+              {products.slice(0, 2).map((product) => (
+                <Link
+                  key={product.id}
+                  href={`/urun/${product.slug || `product-${product.id}`}`}
+                  className="relative group overflow-hidden h-[600px] block"
+                >
+                  <Image
+                    src={product.image}
+                    alt={product.name}
+                    fill
+                    className="object-cover transition-transform duration-1000 group-hover:scale-105"
+                  />
+                  <div className="absolute inset-0 bg-black/20 group-hover:bg-black/40 transition-colors duration-500" />
 
+                  <div className="absolute bottom-8 left-8 text-white transform translate-y-4 group-hover:translate-y-0 transition-transform duration-500">
+                    <span className="bg-white text-black text-xs font-bold px-3 py-1 uppercase tracking-widest mb-3 inline-block">Editörün Seçimi</span>
+                    <h3 className="text-4xl font-serif font-bold mb-2">{product.name}</h3>
+                    <p className="text-lg opacity-90 mb-4">{product.category}</p>
+                    <span className="inline-block text-white text-lg group-hover:text-amber-400 border-b border-white pb-1">
+                      İncele
+                    </span>
+                  </div>
+                </Link>
+              ))}
+            </div>
+
+            {/* --- STANDARD GRID (Diğer Ürünler) --- */}
+            {products.length > 2 && (
+              <>
+                <div className="flex items-center gap-4 my-16">
+                  <h2 className="text-3xl font-serif font-bold text-stone-900 whitespace-nowrap">Haftanın Trendleri</h2>
+                  <div className="h-[1px] w-full bg-stone-200"></div>
+                </div>
+
+                <div className="grid grid-cols-2 lg:grid-cols-4 gap-x-6 gap-y-12">
+                  {products.slice(2).map((product) => (
+                    <ProductCard key={product.id} product={product} />
+                  ))}
+                </div>
+              </>
+            )}
+          </>
+        )}
       </main>
 
       <Footer />

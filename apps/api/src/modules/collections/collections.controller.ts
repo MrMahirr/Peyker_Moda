@@ -32,6 +32,9 @@ export class CollectionsController {
   constructor(private readonly collectionsService: CollectionsService) {}
 
   @Get()
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin', 'manager', 'staff')
+  @ApiBearerAuth('JWT-auth')
   @ApiOperation({ summary: 'Koleksiyon listesi' })
   @ApiResponse({ status: 200, description: 'Koleksiyon listesi döner' })
   async findAll(@Query() query: CollectionQueryDto) {
@@ -39,6 +42,9 @@ export class CollectionsController {
   }
 
   @Get(':id')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin', 'manager', 'staff')
+  @ApiBearerAuth('JWT-auth')
   @ApiOperation({ summary: 'Koleksiyon detayı (ürünleriyle birlikte)' })
   @ApiResponse({ status: 200, description: 'Koleksiyon bulundu' })
   @ApiResponse({ status: 404, description: 'Koleksiyon bulunamadı' })

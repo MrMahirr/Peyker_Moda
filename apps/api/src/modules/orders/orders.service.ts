@@ -16,6 +16,7 @@ import {
   AddPaymentDto,
 } from './dto';
 import {
+  DEFAULT_BUSINESS_TIMEZONE,
   DEFAULT_TAX_RATE,
   allocateOrderVat,
   getPaginationParams,
@@ -28,6 +29,7 @@ import {
   calculateValidatedOrderLine,
   calculateValidatedOrderTotal,
   createRefundPayment,
+  toBusinessDayRange,
   findActivePosSessionId,
   fromCents,
   lockOrderRow,
@@ -36,15 +38,22 @@ import {
 import {
   OrderSource,
   OrderStatus,
+  PaymentAttemptStatus,
   PaymentKind,
   PaymentMethod,
   PaymentStatus,
   Prisma,
   ReturnStatus,
 } from '@prisma/client';
+import { AuditLogsService } from '../audit-logs/audit-logs.service';
 import { CargoService } from '../cargo/cargo.service';
 import { EmailService } from '../email/email.service';
 import { TaxSettingsService } from '../settings/tax-settings.service';
+import { PaymentService } from '../payment/payment.service';
+import {
+  ADMIN_PAYMENT_ATTEMPT_SELECT,
+  serializeAdminPaymentAttempt,
+} from '../payment/payment.types';
 import { NOT_DELETED } from '../products/products.constants';
 
 const ALLOWED_ORDER_STATUS_TRANSITIONS: Record<
@@ -95,6 +104,10 @@ export class OrdersService {
     private emailService: EmailService,
     @Optional()
     private readonly taxSettingsService?: TaxSettingsService,
+    @Optional()
+    private readonly paymentService?: PaymentService,
+    @Optional()
+    private readonly auditLogsService?: AuditLogsService,
   ) {}
 
   private async getCurrentTaxRate(): Promise<number> {
@@ -262,13 +275,11 @@ export class OrdersService {
 
     // Tarih aralığı
     if (query.startDate || query.endDate) {
-      where.createdAt = {};
-      if (query.startDate) {
-        where.createdAt.gte = new Date(query.startDate);
-      }
-      if (query.endDate) {
-        where.createdAt.lte = new Date(query.endDate + 'T23:59:59.999Z');
-      }
+      where.createdAt = toBusinessDayRange(
+        query.startDate,
+        query.endDate,
+        DEFAULT_BUSINESS_TIMEZONE,
+      );
     }
 
     // Sıralama (beyaz liste doğrulaması)
@@ -342,6 +353,10 @@ export class OrdersService {
         payments: {
           orderBy: { createdAt: 'desc' },
         },
+        paymentAttempts: {
+          orderBy: { createdAt: 'desc' },
+          select: ADMIN_PAYMENT_ATTEMPT_SELECT,
+        },
       },
     });
 
@@ -349,7 +364,13 @@ export class OrdersService {
       throw new NotFoundException('Sipariş bulunamadı');
     }
 
-    return order;
+    return {
+      ...order,
+      shippingTaxAmount: Number(order.shippingTaxAmount ?? 0),
+      paymentAttempts: (order.paymentAttempts ?? []).map(
+        serializeAdminPaymentAttempt,
+      ),
+    };
   }
 
   /**
@@ -666,12 +687,190 @@ export class OrdersService {
     return updatedOrder;
   }
 
+  private computeCancelPaymentBreakdown(order: {
+    paidAmount?: any;
+    payments?: Array<{
+      id?: string;
+      method: PaymentMethod;
+      kind?: PaymentKind;
+      status: PaymentStatus;
+      amount?: any;
+      providerPaymentId?: string | null;
+      attemptId?: string | null;
+    }>;
+  }) {
+    const payments = order.payments ?? [];
+    const completedChargePayments = payments.filter(
+      (payment) =>
+        payment.status === PaymentStatus.COMPLETED &&
+        payment.kind !== PaymentKind.REFUND,
+    );
+    const completedRefundPayments = payments.filter(
+      (payment) =>
+        payment.status === PaymentStatus.COMPLETED &&
+        payment.kind === PaymentKind.REFUND,
+    );
+    const orderPaidCents = toCents(Number(order.paidAmount ?? 0));
+    const completedChargeCents = completedChargePayments.reduce(
+      (sum, payment) => sum + toCents(Number(payment.amount ?? 0)),
+      0,
+    );
+    const alreadyRefundedCents = completedRefundPayments.reduce(
+      (sum, payment) => sum + toCents(Number(payment.amount ?? 0)),
+      0,
+    );
+    const totalChargedCents =
+      orderPaidCents > 0 ? orderPaidCents : completedChargeCents;
+    const refundAmountCents = Math.max(
+      0,
+      totalChargedCents - alreadyRefundedCents,
+    );
+    const isPaidOrder =
+      totalChargedCents > 0 || completedChargePayments.length > 0;
+
+    const relevantPayments =
+      completedChargePayments.length > 0
+        ? completedChargePayments
+        : payments.filter((p) => p.kind !== PaymentKind.REFUND);
+
+    const chargedByMethodCents = new Map<PaymentMethod, number>();
+    for (const payment of completedChargePayments) {
+      const cents = toCents(Number(payment.amount ?? 0));
+      if (cents <= 0) continue;
+      chargedByMethodCents.set(
+        payment.method,
+        (chargedByMethodCents.get(payment.method) ?? 0) + cents,
+      );
+    }
+
+    const refundedByMethodCents = new Map<PaymentMethod, number>();
+    for (const payment of completedRefundPayments) {
+      const cents = toCents(Number(payment.amount ?? 0));
+      if (cents <= 0) continue;
+      refundedByMethodCents.set(
+        payment.method,
+        (refundedByMethodCents.get(payment.method) ?? 0) + cents,
+      );
+    }
+
+    const refundAllocations: Array<{
+      method: PaymentMethod;
+      amountCents: number;
+    }> = [];
+    let remainingOrderRefundCents = refundAmountCents;
+
+    if (chargedByMethodCents.size > 0) {
+      for (const [method, chargedCents] of chargedByMethodCents.entries()) {
+        if (remainingOrderRefundCents <= 0) break;
+        const priorRefundCents = refundedByMethodCents.get(method) ?? 0;
+        const methodRemainingCents = Math.max(
+          0,
+          chargedCents - priorRefundCents,
+        );
+        const allocatedCents = Math.min(
+          methodRemainingCents,
+          remainingOrderRefundCents,
+        );
+        if (allocatedCents > 0) {
+          refundAllocations.push({ method, amountCents: allocatedCents });
+          remainingOrderRefundCents -= allocatedCents;
+        }
+      }
+    } else if (remainingOrderRefundCents > 0) {
+      const fallbackMethod = relevantPayments[0]?.method ?? PaymentMethod.OTHER;
+      refundAllocations.push({
+        method: fallbackMethod,
+        amountCents: remainingOrderRefundCents,
+      });
+    }
+
+    const providerCreditCardCharges = completedChargePayments.filter(
+      (payment) =>
+        payment.method === PaymentMethod.CREDIT_CARD &&
+        typeof payment.providerPaymentId === 'string' &&
+        payment.providerPaymentId.trim().length > 0,
+    );
+
+    const creditCardRefundAllocationCents =
+      refundAllocations.find(
+        (alloc) => alloc.method === PaymentMethod.CREDIT_CARD,
+      )?.amountCents ?? 0;
+
+    return {
+      isPaidOrder,
+      refundAmountCents,
+      refundAllocations,
+      relevantPayments,
+      providerCreditCardCharges,
+      creditCardRefundAllocationCents,
+    };
+  }
+
+  private assertCancellableOrder(
+    order: {
+      status: OrderStatus;
+    } | null,
+    isPaidOrder: boolean,
+    userRole?: string,
+  ): asserts order is { status: OrderStatus } {
+    if (!order) {
+      throw new NotFoundException('Sipariş bulunamadı');
+    }
+
+    if (order.status === OrderStatus.CANCELLED) {
+      throw new BadRequestException('Sipariş zaten iptal edilmiş');
+    }
+
+    if (NON_CANCELLABLE_FINAL_STATUSES.has(order.status)) {
+      throw new BadRequestException(
+        'Bu durumdaki sipariş iptal edilemez; tamamlanmış satışlar iade akışıyla geri alınır',
+      );
+    }
+
+    if (
+      isPaidOrder &&
+      (!userRole || !CANCEL_PAID_ORDER_ROLES.has(userRole.toLowerCase()))
+    ) {
+      throw new ForbiddenException(
+        'Ödenmiş siparişleri yalnızca yönetici veya mağaza müdürü iptal edebilir',
+      );
+    }
+  }
+
   /**
-   * Sipariş iptal et (atomik durum geçişi, iade edilen miktar düşülerek stok iadesi ve kupon serbest bırakma)
+   * Sipariş iptal et (atomik durum geçişi, kart sağlayıcı iadesi, iade edilen miktar düşülerek stok iadesi ve kupon serbest bırakma)
    */
-  async cancel(id: string, reason: string, userId: string, userRole?: string) {
-    const updatedOrder = await this.prisma.$transaction(async (tx) => {
-      const order = await tx.order.findUnique({
+  async cancel(
+    id: string,
+    reason: string,
+    userId: string,
+    userRole?: string,
+    options?: { providerRefundConfirmed?: boolean },
+  ) {
+    const providerRefundConfirmed = Boolean(options?.providerRefundConfirmed);
+    if (providerRefundConfirmed && userRole?.toLowerCase() !== 'admin') {
+      throw new ForbiddenException(
+        'Sağlayıcı iadesi doğrulaması yalnızca admin rolü tarafından yapılabilir',
+      );
+    }
+
+    if (providerRefundConfirmed && !this.paymentService) {
+      throw new BadRequestException(
+        'Ödeme sağlayıcısı servisi kullanılamıyor; iade doğrulaması yapılamadı',
+      );
+    }
+
+    let providerRefundedCardCents = 0;
+    const providerRefundRefs: string[] = [];
+    const providerRefundAttemptIds: string[] = [];
+    const confirmedManualRefunds: Array<{
+      attemptId: string;
+      providerPaymentId: string;
+      amountCents: number;
+    }> = [];
+
+    if (this.paymentService) {
+      const preOrder = await this.prisma.order.findUnique({
         where: { id },
         include: {
           items: true,
@@ -683,207 +882,314 @@ export class OrdersService {
         },
       });
 
-      if (!order) {
-        throw new NotFoundException('Sipariş bulunamadı');
-      }
+      const preBreakdown = preOrder
+        ? this.computeCancelPaymentBreakdown(preOrder)
+        : null;
+      this.assertCancellableOrder(
+        preOrder,
+        Boolean(preBreakdown?.isPaidOrder),
+        userRole,
+      );
 
-      if (order.status === OrderStatus.CANCELLED) {
-        throw new BadRequestException('Sipariş zaten iptal edilmiş');
-      }
+      const hasProviderCardRefund = Boolean(
+        preBreakdown &&
+          preBreakdown.isPaidOrder &&
+          preBreakdown.creditCardRefundAllocationCents > 0 &&
+          preBreakdown.providerCreditCardCharges.length > 0,
+      );
 
-      if (NON_CANCELLABLE_FINAL_STATUSES.has(order.status)) {
+      if (providerRefundConfirmed && !hasProviderCardRefund) {
         throw new BadRequestException(
-          'Bu durumdaki sipariş iptal edilemez; tamamlanmış satışlar iade akışıyla geri alınır',
+          'Sağlayıcı iade doğrulaması yalnızca REFUND_REQUIRED durumundaki kart ödemeleri için yapılabilir',
         );
       }
 
-      const payments = order.payments ?? [];
-      const completedChargePayments = payments.filter(
-        (payment) =>
-          payment.status === PaymentStatus.COMPLETED &&
-          payment.kind !== PaymentKind.REFUND,
-      );
-      const completedRefundPayments = payments.filter(
-        (payment) =>
-          payment.status === PaymentStatus.COMPLETED &&
-          payment.kind === PaymentKind.REFUND,
-      );
-      const orderPaidCents = toCents(Number(order.paidAmount ?? 0));
-      const completedChargeCents = completedChargePayments.reduce(
-        (sum, payment) => sum + toCents(Number(payment.amount ?? 0)),
-        0,
-      );
-      const alreadyRefundedCents = completedRefundPayments.reduce(
-        (sum, payment) => sum + toCents(Number(payment.amount ?? 0)),
-        0,
-      );
-      const totalChargedCents =
-        orderPaidCents > 0 ? orderPaidCents : completedChargeCents;
-      const refundAmountCents = Math.max(
-        0,
-        totalChargedCents - alreadyRefundedCents,
-      );
-      const isPaidOrder =
-        totalChargedCents > 0 || completedChargePayments.length > 0;
+      if (hasProviderCardRefund && preBreakdown) {
+        let remainingCardCents = preBreakdown.creditCardRefundAllocationCents;
 
-      if (
-        isPaidOrder &&
-        (!userRole || !CANCEL_PAID_ORDER_ROLES.has(userRole.toLowerCase()))
-      ) {
-        throw new ForbiddenException(
-          'Ödenmiş siparişleri yalnızca yönetici veya mağaza müdürü iptal edebilir',
-        );
-      }
+        for (const cardPayment of preBreakdown.providerCreditCardCharges) {
+          if (remainingCardCents <= 0) {
+            break;
+          }
+          const chargeCents = toCents(Number(cardPayment.amount ?? 0));
+          const targetRefundCents = Math.min(chargeCents, remainingCardCents);
+          if (targetRefundCents <= 0) {
+            continue;
+          }
 
-      const nextNotes = `${order.notes || ''}\n[İPTAL - ${new Date().toLocaleString('tr-TR')}] ${reason || 'Belirtilmedi'}`;
+          if (cardPayment.attemptId) {
+            providerRefundAttemptIds.push(cardPayment.attemptId);
+          }
 
-      const cancelResult = await tx.order.updateMany({
-        where: {
-          id,
-          status: { in: [...CANCELLABLE_ORDER_STATUSES] },
-        },
-        data: {
-          status: OrderStatus.CANCELLED,
-          reservationExpiresAt: null,
-          ...(isPaidOrder ? { paymentStatus: PaymentStatus.REFUNDED } : {}),
-          notes: nextNotes,
-        },
-      });
+          if (providerRefundConfirmed) {
+            const manualConfirmation =
+              await this.paymentService.confirmManualProviderRefund({
+                orderId: preOrder.id,
+                providerPaymentId: cardPayment.providerPaymentId!.trim(),
+                attemptId: cardPayment.attemptId ?? null,
+                userId,
+              });
 
-      if (cancelResult.count !== 1) {
-        throw new BadRequestException(
-          'Sipariş iptal edilemedi veya zaten iptal edilmiş',
-        );
-      }
+            providerRefundedCardCents += targetRefundCents;
+            remainingCardCents -= targetRefundCents;
+            if (manualConfirmation.providerRefId) {
+              providerRefundRefs.push(manualConfirmation.providerRefId);
+            }
+            if (
+              manualConfirmation.attemptId &&
+              !providerRefundAttemptIds.includes(manualConfirmation.attemptId)
+            ) {
+              providerRefundAttemptIds.push(manualConfirmation.attemptId);
+            }
+            confirmedManualRefunds.push({
+              attemptId: manualConfirmation.attemptId,
+              providerPaymentId: cardPayment.providerPaymentId!.trim(),
+              amountCents: targetRefundCents,
+            });
+            continue;
+          }
 
-      let refundMessage: string | undefined;
-      let cardRefundRequired = false;
-      let refundedAmount = fromCents(refundAmountCents);
+          const providerRefund =
+            await this.paymentService.refundOrderCardPayment({
+              orderId: preOrder.id,
+              providerPaymentId: cardPayment.providerPaymentId!.trim(),
+              attemptId: cardPayment.attemptId ?? null,
+              amount: fromCents(targetRefundCents),
+              isPartial: targetRefundCents < chargeCents,
+            });
 
-      if (isPaidOrder) {
-        // Orijinal CHARGE ödeme kayıtlarının durumu DEĞİŞTİRİLMEZ;
-        // her orijinal tahsilat yöntemi için (önceki iadeler düşülerek) ayrı REFUND ödeme kaydı oluşturulur.
-        const relevantPayments =
-          completedChargePayments.length > 0
-            ? completedChargePayments
-            : payments.filter((p) => p.kind !== PaymentKind.REFUND);
+          if (providerRefund.status === 'UNKNOWN') {
+            this.logger.error(
+              `Admin iptalinde sağlayıcı kart iade sonucu belirsiz (orderId=${preOrder.id}, providerPaymentId=${cardPayment.providerPaymentId}): ${providerRefund.errorMessage || 'Zaman aşımı'}`,
+            );
+            throw new BadRequestException(
+              "İade sonucu belirsiz, iyzico panelinden kontrol edip 'iade doğrulandı' ile iptal edebilirsiniz",
+            );
+          }
 
-        const chargedByMethodCents = new Map<PaymentMethod, number>();
-        for (const payment of completedChargePayments) {
-          const cents = toCents(Number(payment.amount ?? 0));
-          if (cents <= 0) continue;
-          chargedByMethodCents.set(
-            payment.method,
-            (chargedByMethodCents.get(payment.method) ?? 0) + cents,
-          );
+          if (providerRefund.status !== 'SUCCESS') {
+            this.logger.error(
+              `Admin iptalinde sağlayıcı kart iadesi başarısız oldu (orderId=${preOrder.id}, providerPaymentId=${cardPayment.providerPaymentId}): ${providerRefund.errorMessage || 'Bilinmeyen hata'}`,
+            );
+            throw new BadRequestException(
+              providerRefund.errorMessage
+                ? `Kart ödemesi sağlayıcıda iade edilemedi: ${providerRefund.errorMessage}`
+                : 'Kart ödemesi sağlayıcıda iade edilemedi; sipariş iptal edilmedi',
+            );
+          }
+
+          providerRefundedCardCents += targetRefundCents;
+          remainingCardCents -= targetRefundCents;
+          if (providerRefund.providerRefId) {
+            providerRefundRefs.push(providerRefund.providerRefId);
+          }
         }
 
-        const refundedByMethodCents = new Map<PaymentMethod, number>();
-        for (const payment of completedRefundPayments) {
-          const cents = toCents(Number(payment.amount ?? 0));
-          if (cents <= 0) continue;
-          refundedByMethodCents.set(
-            payment.method,
-            (refundedByMethodCents.get(payment.method) ?? 0) + cents,
-          );
-        }
+        if (providerRefundConfirmed && confirmedManualRefunds.length > 0) {
+          const auditPayload = {
+            userId,
+            action: 'MANUAL_PROVIDER_REFUND_CONFIRMED',
+            resource: 'Order',
+            resourceId: preOrder.id,
+            oldData: {
+              orderStatus: preOrder.status,
+              paymentStatus: preOrder.paymentStatus,
+              attemptStatus: PaymentAttemptStatus.REFUND_REQUIRED,
+              attemptIds: confirmedManualRefunds.map((item) => item.attemptId),
+            },
+            newData: {
+              attemptStatus: PaymentAttemptStatus.REFUNDED,
+              providerRefundConfirmed: true,
+              providerRefundRefs,
+              refundedCardAmount: fromCents(providerRefundedCardCents),
+              reason: reason || null,
+              note: `İade iyzico panelinde yönetici tarafından doğrulandı (${userId})`,
+            },
+          };
 
-        const refundAllocations: Array<{
-          method: PaymentMethod;
-          amountCents: number;
-        }> = [];
-        let remainingOrderRefundCents = refundAmountCents;
-
-        if (chargedByMethodCents.size > 0) {
-          for (const [method, chargedCents] of chargedByMethodCents.entries()) {
-            if (remainingOrderRefundCents <= 0) break;
-            const priorRefundCents = refundedByMethodCents.get(method) ?? 0;
-            const methodRemainingCents = Math.max(
-              0,
-              chargedCents - priorRefundCents,
-            );
-            const allocatedCents = Math.min(
-              methodRemainingCents,
-              remainingOrderRefundCents,
-            );
-            if (allocatedCents > 0) {
-              refundAllocations.push({ method, amountCents: allocatedCents });
-              remainingOrderRefundCents -= allocatedCents;
+          if (this.auditLogsService) {
+            await this.auditLogsService.log(auditPayload);
+          } else if (typeof this.prisma.auditLog?.create === 'function') {
+            try {
+              await this.prisma.auditLog.create({
+                data: {
+                  userId: auditPayload.userId,
+                  action: auditPayload.action,
+                  resource: auditPayload.resource,
+                  resourceId: auditPayload.resourceId,
+                  oldData: auditPayload.oldData,
+                  newData: auditPayload.newData,
+                },
+              });
+            } catch (auditErr: unknown) {
+              this.logger.error(
+                `Manuel sağlayıcı iade doğrulaması için audit log yazılamadı (orderId=${preOrder.id}, userId=${userId}): ${auditErr instanceof Error ? auditErr.message : String(auditErr)}`,
+              );
             }
           }
-        } else if (remainingOrderRefundCents > 0) {
-          const fallbackMethod =
-            relevantPayments[0]?.method ?? PaymentMethod.OTHER;
-          refundAllocations.push({
-            method: fallbackMethod,
-            amountCents: remainingOrderRefundCents,
-          });
+        }
+      }
+    }
+
+    let updatedOrder;
+    try {
+      updatedOrder = await this.prisma.$transaction(async (tx) => {
+        const order = await tx.order.findUnique({
+          where: { id },
+          include: {
+            items: true,
+            payments: true,
+            returns: {
+              where: { status: ReturnStatus.COMPLETED },
+              include: { items: true },
+            },
+          },
+        });
+
+        const breakdown = order
+          ? this.computeCancelPaymentBreakdown(order)
+          : null;
+        this.assertCancellableOrder(
+          order,
+          Boolean(breakdown?.isPaidOrder),
+          userRole,
+        );
+
+        const {
+          isPaidOrder,
+          refundAmountCents,
+          refundAllocations,
+          relevantPayments,
+          providerCreditCardCharges,
+          creditCardRefundAllocationCents,
+        } = breakdown!;
+
+        if (
+          !this.paymentService &&
+          isPaidOrder &&
+          creditCardRefundAllocationCents > 0 &&
+          providerCreditCardCharges.length > 0
+        ) {
+          throw new BadRequestException(
+            'Ödeme sağlayıcısı servisi kullanılamıyor; kart ödemesi iade edilemedi',
+          );
         }
 
-        const allocatedTotalCents = refundAllocations.reduce(
-          (sum, alloc) => sum + alloc.amountCents,
-          0,
-        );
-        refundedAmount = fromCents(allocatedTotalCents);
+        const nextNotes = `${order.notes || ''}\n[İPTAL - ${new Date().toLocaleString('tr-TR')}] ${reason || 'Belirtilmedi'}`;
 
-        cardRefundRequired =
-          refundAllocations.some(
-            (alloc) =>
-              alloc.method === PaymentMethod.CREDIT_CARD ||
-              alloc.method === PaymentMethod.DEBIT_CARD,
-          ) ||
-          (refundAllocations.length === 0 &&
+        const cancelResult = await tx.order.updateMany({
+          where: {
+            id,
+            status: { in: [...CANCELLABLE_ORDER_STATUSES] },
+          },
+          data: {
+            status: OrderStatus.CANCELLED,
+            reservationExpiresAt: null,
+            ...(isPaidOrder ? { paymentStatus: PaymentStatus.REFUNDED } : {}),
+            notes: nextNotes,
+          },
+        });
+
+        if (cancelResult.count !== 1) {
+          throw new BadRequestException(
+            'Sipariş iptal edilemedi veya zaten iptal edilmiş',
+          );
+        }
+
+        let refundMessage: string | undefined;
+        let cardRefundRequired = false;
+        let refundedAmount = fromCents(refundAmountCents);
+
+        if (isPaidOrder) {
+          const allocatedTotalCents = refundAllocations.reduce(
+            (sum, alloc) => sum + alloc.amountCents,
+            0,
+          );
+          refundedAmount = fromCents(allocatedTotalCents);
+
+          const hasDebitCardRefund = refundAllocations.some(
+            (alloc) => alloc.method === PaymentMethod.DEBIT_CARD,
+          );
+          const hasUncoveredCreditCardRefund =
+            creditCardRefundAllocationCents > providerRefundedCardCents;
+          const legacyCardFallback =
+            refundAllocations.length === 0 &&
             relevantPayments.some(
               (payment) =>
                 payment.method === PaymentMethod.CREDIT_CARD ||
                 payment.method === PaymentMethod.DEBIT_CARD,
-            ));
+            ) &&
+            providerRefundedCardCents === 0;
 
-        const needsCashSession = refundAllocations.some(
-          (alloc) => alloc.method === PaymentMethod.CASH,
-        );
-        const activePosSessionId = needsCashSession
-          ? await findActivePosSessionId(tx, userId)
-          : null;
+          cardRefundRequired =
+            hasDebitCardRefund ||
+            hasUncoveredCreditCardRefund ||
+            legacyCardFallback;
 
-        for (const allocation of refundAllocations) {
-          await createRefundPayment(tx, {
-            orderId: order.id,
-            amount: fromCents(allocation.amountCents),
-            method: allocation.method,
-            reference: `cancel:${order.id}:${allocation.method}`,
-            notes: reason
+          const needsCashSession = refundAllocations.some(
+            (alloc) => alloc.method === PaymentMethod.CASH,
+          );
+          const activePosSessionId = needsCashSession
+            ? await findActivePosSessionId(tx, userId)
+            : null;
+
+          for (const allocation of refundAllocations) {
+            const baseNotes = reason
               ? `Sipariş iptali (${order.orderNumber}): ${reason}`
-              : `Sipariş iptali iadesi (${order.orderNumber})`,
-            posSessionId:
-              allocation.method === PaymentMethod.CASH
-                ? activePosSessionId
-                : null,
-          });
+              : `Sipariş iptali iadesi (${order.orderNumber})`;
+            const notes =
+              allocation.method === PaymentMethod.CREDIT_CARD &&
+              providerRefundRefs.length > 0
+                ? `${baseNotes} [Sağlayıcı iade ref: ${providerRefundRefs.join(',')}]`
+                : baseNotes;
+
+            await createRefundPayment(tx, {
+              orderId: order.id,
+              amount: fromCents(allocation.amountCents),
+              method: allocation.method,
+              reference: `cancel:${order.id}:${allocation.method}`,
+              notes,
+              posSessionId:
+                allocation.method === PaymentMethod.CASH
+                  ? activePosSessionId
+                  : null,
+            });
+          }
+
+          refundMessage = cardRefundRequired
+            ? 'Sipariş iptal edildi ve ödeme iade olarak kaydedildi. Kart ödemesinin gerçek iadesi ödeme sağlayıcı panelinden yapılmalıdır.'
+            : providerRefundedCardCents > 0
+              ? 'Sipariş iptal edildi ve kart ödemesi ödeme sağlayıcı üzerinden iade edildi.'
+              : 'Sipariş iptal edildi ve ödeme iade olarak kaydedildi.';
         }
 
-        refundMessage = cardRefundRequired
-          ? 'Sipariş iptal edildi ve ödeme iade olarak kaydedildi. Kart ödemesinin gerçek iadesi ödeme sağlayıcı panelinden yapılmalıdır.'
-          : 'Sipariş iptal edildi ve ödeme iade olarak kaydedildi.';
+        await this.restockOrderItems(tx, order);
+        await this.releaseOrderCoupon(tx, order.couponCode);
+
+        return {
+          ...order,
+          status: OrderStatus.CANCELLED,
+          ...(isPaidOrder ? { paymentStatus: PaymentStatus.REFUNDED } : {}),
+          notes: nextNotes,
+          ...(isPaidOrder
+            ? {
+                refundedAmount,
+                cardRefundRequired,
+                message: refundMessage,
+              }
+            : {}),
+        };
+      });
+    } catch (error: unknown) {
+      if (providerRefundedCardCents > 0) {
+        const errorMessage =
+          error instanceof Error ? error.message : String(error);
+        this.logger.error(
+          `SAĞLAYICIDA İADE EDİLDİ, SİPARİŞ İPTAL EDİLEMEDİ (orderId=${id}, userId=${userId}, attemptId=${providerRefundAttemptIds.join(',') || 'yok'}, refundedCardCents=${providerRefundedCardCents}, refs=${providerRefundRefs.join(',') || 'yok'}, error=${errorMessage})`,
+        );
       }
-
-      await this.restockOrderItems(tx, order);
-      await this.releaseOrderCoupon(tx, order.couponCode);
-
-      return {
-        ...order,
-        status: OrderStatus.CANCELLED,
-        ...(isPaidOrder ? { paymentStatus: PaymentStatus.REFUNDED } : {}),
-        notes: nextNotes,
-        ...(isPaidOrder
-          ? {
-              refundedAmount,
-              cardRefundRequired,
-              message: refundMessage,
-            }
-          : {}),
-      };
-    });
+      throw error;
+    }
 
     this.logger.log(
       `Sipariş iptal edildi: ${updatedOrder.orderNumber} (user=${userId})`,
@@ -914,6 +1220,18 @@ export class OrdersService {
         return null;
       }
 
+      // Açık (INITIALIZED) ödeme denemesi varsa (ör. sağlayıcı sorgusu pending döndüyse) bu turda iptal etme
+      const openAttempt = await tx.paymentAttempt.findFirst({
+        where: {
+          orderId,
+          status: PaymentAttemptStatus.INITIALIZED,
+        },
+        select: { id: true },
+      });
+      if (openAttempt) {
+        return null;
+      }
+
       const now = new Date();
       const nextNotes = `${order.notes ? `${order.notes}\n` : ''}[OTOMATİK İPTAL - ${now.toLocaleString('tr-TR')}] Ödeme süresi dolduğu için sipariş otomatik iptal edildi`;
 
@@ -934,6 +1252,18 @@ export class OrdersService {
       if (cancelResult.count !== 1) {
         return null;
       }
+
+      await tx.payment.updateMany({
+        where: {
+          orderId,
+          status: PaymentStatus.PENDING,
+          kind: PaymentKind.CHARGE,
+        },
+        data: {
+          status: PaymentStatus.FAILED,
+          notes: 'Sipariş rezervasyon süresi dolduğu için ödeme iptal edildi',
+        },
+      });
 
       await this.restockOrderItems(tx, order);
       await this.releaseOrderCoupon(tx, order.couponCode);

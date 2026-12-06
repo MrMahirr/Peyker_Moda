@@ -1,4 +1,11 @@
 import api from "../../../lib/axios";
+import type {
+  CancelOrderPayload,
+  PaymentAttempt,
+  PaymentAttemptStatus,
+} from "../types";
+
+export type { CancelOrderPayload, PaymentAttempt, PaymentAttemptStatus };
 
 export interface OrderShippingAddress {
   address?: string;
@@ -43,6 +50,7 @@ export interface Order {
   subtotal: number;
   discountAmount: number;
   shippingCost: number;
+  shippingTaxAmount?: number;
   totalAmount: number;
   paidAmount: number;
   customer?: {
@@ -60,6 +68,7 @@ export interface Order {
   createdAt: string;
   updatedAt: string;
   payments?: OrderPayment[];
+  paymentAttempts?: PaymentAttempt[];
 }
 
 export interface OrderItem {
@@ -126,8 +135,20 @@ export const ordersService = {
     return response.data.data;
   },
 
-  async cancel(id: string, reason?: string): Promise<Order> {
-    const response = await api.post(`/orders/${id}/cancel`, { reason });
+  async cancel(
+    id: string,
+    options?: string | CancelOrderPayload,
+  ): Promise<Order> {
+    const payload: CancelOrderPayload =
+      typeof options === "string" ? { reason: options } : (options ?? {});
+    const body: CancelOrderPayload = {};
+    if (payload.reason && payload.reason.trim().length > 0) {
+      body.reason = payload.reason.trim();
+    }
+    if (payload.providerRefundConfirmed !== undefined) {
+      body.providerRefundConfirmed = payload.providerRefundConfirmed;
+    }
+    const response = await api.post(`/orders/${id}/cancel`, body);
     return response.data.data;
   },
 };

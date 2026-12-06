@@ -67,6 +67,24 @@ export const OrderItemsCard = ({ order }: OrderItemsCardProps) => {
                         </span>
                     </div>
                 )}
+                {Number(order.shippingCost) > 0 && (
+                    <div className="space-y-1">
+                        <div className="flex justify-between gap-3 text-zinc-600">
+                            <span>Kargo</span>
+                            <span className="font-mono tabular-nums">
+                                {formatCurrency(Number(order.shippingCost))}
+                            </span>
+                        </div>
+                        {Number(order.shippingTaxAmount) > 0 && (
+                            <div className="flex justify-between gap-3 pl-4 text-xs text-zinc-500">
+                                <span>Kargo KDV (dahil)</span>
+                                <span className="font-mono tabular-nums">
+                                    {formatCurrency(Number(order.shippingTaxAmount))}
+                                </span>
+                            </div>
+                        )}
+                    </div>
+                )}
                 <div className="flex justify-between gap-3 font-bold text-base sm:text-lg text-zinc-900 pt-1">
                     <span>Toplam</span>
                     <span className="font-mono tabular-nums">

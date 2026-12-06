@@ -1,3 +1,4 @@
+import { extractApiErrorMessage } from "./apiError";
 import { clearAuthStorage, getAccessToken } from "./authStorage";
 import { API_BASE_URL } from "./config";
 import { StoreUser } from "./types";
@@ -8,6 +9,8 @@ type RegisterPayload = {
   email: string;
   phone?: string;
   password: string;
+  kvkkAcknowledged: boolean;
+  marketingConsent?: boolean;
 };
 
 type ProfilePayload = {
@@ -15,6 +18,7 @@ type ProfilePayload = {
   lastName?: string;
   phone?: string;
   email?: string;
+  marketingConsent?: boolean;
 };
 
 export const authService = {
@@ -28,7 +32,8 @@ export const authService = {
       body: JSON.stringify({ email, password }),
     });
     const data = await response.json();
-    if (!response.ok) throw new Error(data.message || "Giris basarisiz");
+    if (!response.ok)
+      throw new Error(extractApiErrorMessage(data, "Giriş başarısız."));
     return data.data || data;
   },
 
@@ -41,7 +46,8 @@ export const authService = {
       body: JSON.stringify({ idToken }),
     });
     const data = await response.json();
-    if (!response.ok) throw new Error(data.message || "Google giris basarisiz");
+    if (!response.ok)
+      throw new Error(extractApiErrorMessage(data, "Google girişi başarısız."));
     return data.data || data;
   },
 
@@ -54,7 +60,8 @@ export const authService = {
       body: JSON.stringify(userData),
     });
     const data = await response.json();
-    if (!response.ok) throw new Error(data.message || "Kayit basarisiz");
+    if (!response.ok)
+      throw new Error(extractApiErrorMessage(data, "Kayıt başarısız."));
     return data;
   },
 
@@ -117,7 +124,10 @@ export const authService = {
     });
 
     const data = await response.json();
-    if (!response.ok) throw new Error(data.message || "Profil guncellenemedi");
+    if (!response.ok)
+      throw new Error(
+        extractApiErrorMessage(data, "Profil güncellenemedi."),
+      );
 
     const user = data.data || data.user || data;
     localStorage.setItem("user", JSON.stringify(user));

@@ -38,8 +38,13 @@ import {
   parseEnabledInstallments,
 } from './providers/iyzico.payment.provider';
 import { PaymentCallbackDto } from './dto';
-import { fromCents, toCents } from '../../common/utils';
+import {
+  fromCents,
+  normalizeTurkishMobilePhone,
+  toCents,
+} from '../../common/utils';
 import { sanitizeProviderResponse } from './payment.types';
+import { EmailService } from '../email/email.service';
 
 const STAFF_ROLES = new Set(['admin', 'manager', 'staff']);
 const EXPECTED_CURRENCY = 'TRY';
@@ -49,6 +54,12 @@ const RECONCILE_LOOKAHEAD_MS = 5 * 60_000;
 const STALE_ATTEMPT_GRACE_MS = 24 * 60 * 60_000;
 const REFUND_LOCK_TTL_MS = 10 * 60_000;
 const RECONCILE_BATCH_SIZE = 100;
+/**
+ * Bireysel e-ticaret ödemelerinde TCKN toplanmadığında iyzico'nun kabul ettiği
+ * varsayılan yer tutucu kimlik numarası.
+ */
+const DEFAULT_IYZICO_IDENTITY_NUMBER = '11111111111';
+const BASIC_EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const UNKNOWN_REFUND_ATTEMPT_NOTE =
   'Sağlayıcı yanıtı belirsiz (zaman aşımı), panelden kontrol edin';
 const UNKNOWN_REFUND_USER_MESSAGE =
@@ -158,6 +169,8 @@ export class PaymentService {
     provider?: PaymentProvider,
     @Optional()
     private readonly configService?: ConfigService,
+    @Optional()
+    private readonly emailService?: EmailService,
   ) {
     this.provider = provider ?? new IyzicoPaymentProvider();
   }
@@ -279,13 +292,28 @@ export class PaymentService {
     const email =
       (typeof shipping.email === 'string' && shipping.email.trim()) ||
       order.customer?.email?.trim() ||
-      actor?.email?.trim() ||
-      'guest@peykermoda.com';
+      '';
+    if (!email || !BASIC_EMAIL_REGEX.test(email)) {
+      throw new BadRequestException('Geçerli bir e-posta adresi gerekli');
+    }
 
+    const shippingPhone =
+      typeof shipping.phone === 'string' ? shipping.phone.trim() : '';
+    const customerPhone = order.customer?.phone?.trim() || '';
     const gsmNumber =
-      (typeof shipping.phone === 'string' && shipping.phone.trim()) ||
-      order.customer?.phone?.trim() ||
-      '+905555555555';
+      normalizeTurkishMobilePhone(shippingPhone) ??
+      normalizeTurkishMobilePhone(customerPhone);
+    if (!gsmNumber) {
+      throw new BadRequestException(
+        'Geçerli bir cep telefonu numarası gerekli',
+      );
+    }
+
+    const normalizedIp =
+      typeof ip === 'string' ? ip.trim().replace(/^::ffff:/i, '') : '';
+    if (!normalizedIp) {
+      throw new BadRequestException('İstemci IP adresi belirlenemedi');
+    }
 
     const city =
       (typeof shipping.city === 'string' && shipping.city.trim()) ||
@@ -314,9 +342,9 @@ export class PaymentService {
       surname: lastName,
       gsmNumber,
       email,
-      identityNumber: '11111111111',
+      identityNumber: DEFAULT_IYZICO_IDENTITY_NUMBER,
       registrationAddress: fullAddress,
-      ip: ip || '127.0.0.1',
+      ip: normalizedIp,
       city,
       country: 'Turkey',
       zipCode,
@@ -454,6 +482,10 @@ export class PaymentService {
       throw new BadRequestException('Sipariş tutarı geçersiz');
     }
 
+    // Alıcı ve adres doğrulamasını PaymentAttempt oluşturmadan ve sağlayıcıyı çağırmadan önce yap
+    const { buyer, shippingAddress, billingAddress } =
+      this.extractBuyerAndAddress(order, actor, ip);
+
     const attemptExpiresAt = new Date(now.getTime() + PAYMENT_ATTEMPT_TTL_MS);
     if (attemptExpiresAt.getTime() > reservationExpiresAt.getTime()) {
       await this.prisma.order.update({
@@ -477,9 +509,6 @@ export class PaymentService {
         expiresAt: attemptExpiresAt,
       },
     });
-
-    const { buyer, shippingAddress, billingAddress } =
-      this.extractBuyerAndAddress(order, actor, ip);
 
     const params: PaymentInitializeParams = {
       orderId: order.id,
@@ -729,6 +758,28 @@ export class PaymentService {
 
     const order = await this.prisma.order.findUnique({
       where: { id: resolvedOrderId },
+      include: {
+        customer: {
+          select: {
+            firstName: true,
+            lastName: true,
+            email: true,
+          },
+        },
+        items: {
+          include: {
+            variant: {
+              include: {
+                product: {
+                  select: {
+                    name: true,
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
     });
 
     if (!order) {
@@ -1082,11 +1133,89 @@ export class PaymentService {
       `Ödeme doğrulandı ve tamamlandı (kaynak=${context.source}, provider=${providerKey}): orderId=${order.id}, ref=${verification.transactionId}`,
     );
 
+    // Kart siparişlerinde onay e-postası yalnızca siparişi atomik olarak onaylayan işlem tarafından bir kez gönderilir
+    void this.sendOrderConfirmationEmailSafely(order);
+
     return {
       status: 'success',
       message: 'Ödeme başarılı',
       orderId: order.id,
     };
+  }
+
+  private async sendOrderConfirmationEmailSafely(order: {
+    id: string;
+    orderNumber?: string | null;
+    totalAmount: unknown;
+    shippingAddress?: unknown;
+    customer?: {
+      firstName?: string | null;
+      lastName?: string | null;
+      email?: string | null;
+    } | null;
+    items?: Array<{
+      quantity: number;
+      total: unknown;
+      variant?: {
+        product?: {
+          name?: string | null;
+        } | null;
+      } | null;
+    }>;
+  }): Promise<void> {
+    if (!this.emailService) {
+      return;
+    }
+
+    try {
+      const shipping =
+        order.shippingAddress &&
+        typeof order.shippingAddress === 'object' &&
+        !Array.isArray(order.shippingAddress)
+          ? (order.shippingAddress as Record<string, unknown>)
+          : {};
+
+      const toEmail =
+        (typeof shipping.email === 'string' && shipping.email.trim()) ||
+        order.customer?.email?.trim() ||
+        '';
+      if (!toEmail) {
+        return;
+      }
+
+      const customerName =
+        (typeof shipping.fullName === 'string' && shipping.fullName.trim()) ||
+        [order.customer?.firstName, order.customer?.lastName]
+          .filter(Boolean)
+          .join(' ')
+          .trim() ||
+        'Değerli Müşterimiz';
+
+      const street =
+        typeof shipping.address === 'string' ? shipping.address.trim() : '';
+      const district =
+        typeof shipping.district === 'string' ? shipping.district.trim() : '';
+      const city =
+        typeof shipping.city === 'string' ? shipping.city.trim() : '';
+      const locality = [district, city].filter(Boolean).join('/');
+      const shippingAddress = [street, locality].filter(Boolean).join(', ');
+
+      await this.emailService.sendOrderConfirmation(toEmail, {
+        orderNumber: order.orderNumber || order.id,
+        customerName,
+        items: (order.items ?? []).map((item) => ({
+          name: item.variant?.product?.name || 'Ürün',
+          quantity: item.quantity,
+          price: Number(item.total ?? 0),
+        })),
+        totalAmount: Number(order.totalAmount ?? 0),
+        shippingAddress,
+      });
+    } catch (emailError: unknown) {
+      this.logger.warn(
+        `Ödeme onayı e-postası gönderilemedi (orderId=${order.id}): ${emailError instanceof Error ? emailError.message : String(emailError)}`,
+      );
+    }
   }
 
   private async updateAttemptWithLog(

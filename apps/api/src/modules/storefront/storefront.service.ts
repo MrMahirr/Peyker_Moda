@@ -12,6 +12,7 @@ import { ConfigService } from '@nestjs/config';
 import * as bcrypt from 'bcryptjs';
 import { OAuth2Client } from 'google-auth-library';
 import { PrismaService } from '../../prisma/prisma.service';
+import { RedisService } from '../../redis/redis.service';
 import {
   StoreProductQueryDto,
   CheckoutDto,
@@ -39,6 +40,7 @@ import {
   calculateStorefrontPrice,
   calculateStorefrontProductHeadlinePrice,
   fromCents,
+  normalizeTurkishMobilePhone,
   sanitizePdfFilenameSegment,
   toCents,
 } from '../../common/utils';
@@ -54,6 +56,12 @@ import { PageHeaderStorageService } from '../banners/page-header.storage.service
 
 export const FREE_SHIPPING_THRESHOLD = 500;
 export const STANDARD_SHIPPING_COST = 29.99;
+export const CHECKOUT_IDEMPOTENCY_TTL_SECONDS = 24 * 60 * 60;
+export const CHECKOUT_IDEMPOTENCY_LOCK_TTL_SECONDS = 60;
+const CHECKOUT_TOTAL_TOLERANCE = 0.009;
+const IDEMPOTENCY_KEY_MAX_LENGTH = 64;
+const IDEMPOTENCY_KEY_UUID_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const OFFLINE_CHECKOUT_PAYMENT_METHODS = new Set<PaymentMethod>([
   PaymentMethod.CASH,
@@ -74,16 +82,31 @@ import { ORDER_RESERVATION_HOURS } from '../../config/env.validation';
 import {
   STOREFRONT_ACTIVE_IN_STOCK_VARIANT_WHERE,
   STOREFRONT_CUSTOMER_ORDER_SELECT,
+  STOREFRONT_ORDER_PAYMENT_STATUS_SELECT,
   STOREFRONT_PRODUCT_DETAIL_SELECT,
   STOREFRONT_PRODUCT_LIST_SELECT,
   STOREFRONT_RELATED_PRODUCT_SELECT,
   STOREFRONT_TRACK_ORDER_SELECT,
+  StorefrontOrderPaymentStatus,
   toPublicCustomer,
   toStorefrontCustomerOrder,
+  toStorefrontOrderPaymentStatus,
   toTrackedOrder,
 } from './storefront.mappers';
 
 export { ORDER_RESERVATION_HOURS };
+
+export interface CheckoutResponse {
+  success: true;
+  order: {
+    id: string;
+    orderNumber: string;
+    totalAmount: Prisma.Decimal | number;
+    status: OrderStatus;
+    reservationExpiresAt: Date | string | null;
+  };
+  message: string;
+}
 
 export interface NormalizedGuestIdentity {
   email: string | null;
@@ -125,6 +148,8 @@ export class StorefrontService {
     private paymentService?: PaymentService,
     @Optional()
     private taxSettingsService?: TaxSettingsService,
+    @Optional()
+    private redisService?: RedisService,
   ) {}
 
   private getOrderReservationHours(): number {
@@ -1237,6 +1262,60 @@ export class StorefrontService {
     return 'Kupon doğrulanamadı';
   }
 
+  private validateAndNormalizeIdempotencyKey(
+    rawKey?: string | string[],
+  ): string | null {
+    if (rawKey === undefined || rawKey === null) {
+      return null;
+    }
+    if (Array.isArray(rawKey)) {
+      throw new BadRequestException('Geçersiz Idempotency-Key başlığı');
+    }
+    const trimmed = rawKey.trim();
+    if (!trimmed) {
+      return null;
+    }
+    if (
+      trimmed.length > IDEMPOTENCY_KEY_MAX_LENGTH ||
+      !IDEMPOTENCY_KEY_UUID_REGEX.test(trimmed)
+    ) {
+      throw new BadRequestException('Geçersiz Idempotency-Key formatı');
+    }
+    return trimmed.toLowerCase();
+  }
+
+  private buildCheckoutIdempotencyRedisKey(
+    normalizedKey: string,
+    checkoutDto: CheckoutDto,
+    customerId?: string,
+  ): string | null {
+    if (customerId) {
+      return `checkout:idempotency:customer:${customerId}:${normalizedKey}`;
+    }
+
+    const guestIdentity = normalizeGuestIdentity(
+      checkoutDto.shippingAddress?.email,
+      checkoutDto.shippingAddress?.phone,
+    );
+    if (guestIdentity.email) {
+      return `checkout:idempotency:guest:${guestIdentity.email}:${normalizedKey}`;
+    }
+    if (guestIdentity.phone) {
+      return `checkout:idempotency:guest-phone:${guestIdentity.phone}:${normalizedKey}`;
+    }
+    return null;
+  }
+
+  private isRedisAvailableForIdempotency(): boolean {
+    if (!this.redisService) {
+      return false;
+    }
+    if (typeof this.redisService.isAvailable === 'function') {
+      return this.redisService.isAvailable();
+    }
+    return true;
+  }
+
   /**
    * Checkout (sipariş oluştur)
    */
@@ -1244,12 +1323,156 @@ export class StorefrontService {
     checkoutDto: CheckoutDto,
     customerId?: string,
     customerGroupId?: string | null,
-  ) {
+    rawIdempotencyKey?: string | string[],
+  ): Promise<CheckoutResponse> {
+    const normalizedIdempotencyKey =
+      this.validateAndNormalizeIdempotencyKey(rawIdempotencyKey);
+    const idempotencyRedisKey = normalizedIdempotencyKey
+      ? this.buildCheckoutIdempotencyRedisKey(
+          normalizedIdempotencyKey,
+          checkoutDto,
+          customerId,
+        )
+      : null;
+
+    let lockAcquired = false;
+
+    if (idempotencyRedisKey) {
+      if (!this.isRedisAvailableForIdempotency()) {
+        this.logger.warn(
+          'Redis erişilemez olduğu için checkout idempotency kontrolü atlandı',
+        );
+      } else {
+        let existingRaw: string | null | undefined;
+        let redisFailed = false;
+
+        try {
+          const inProgressPayload = JSON.stringify({
+            status: 'IN_PROGRESS',
+            startedAt: new Date().toISOString(),
+          });
+          lockAcquired = await this.redisService!.setIfNotExists(
+            idempotencyRedisKey,
+            inProgressPayload,
+            CHECKOUT_IDEMPOTENCY_LOCK_TTL_SECONDS,
+          );
+
+          if (!lockAcquired) {
+            existingRaw = await this.redisService!.get(idempotencyRedisKey);
+            if (existingRaw === null) {
+              // Kilit tam arada düştüyse bir kez daha atomik kilitlemeyi dene
+              lockAcquired = await this.redisService!.setIfNotExists(
+                idempotencyRedisKey,
+                inProgressPayload,
+                CHECKOUT_IDEMPOTENCY_LOCK_TTL_SECONDS,
+              );
+              if (!lockAcquired) {
+                existingRaw = await this.redisService!.get(idempotencyRedisKey);
+              }
+            }
+          }
+        } catch (redisError: unknown) {
+          redisFailed = true;
+          lockAcquired = false;
+          this.logger.warn(
+            `Redis hatası nedeniyle checkout idempotency kontrolü atlandı: ${redisError instanceof Error ? redisError.message : String(redisError)}`,
+          );
+        }
+
+        if (!redisFailed && !lockAcquired) {
+          let parsed: { status?: string; response?: CheckoutResponse } | null =
+            null;
+          if (existingRaw) {
+            try {
+              parsed = JSON.parse(existingRaw) as {
+                status?: string;
+                response?: CheckoutResponse;
+              };
+            } catch {
+              parsed = null;
+            }
+          }
+
+          if (parsed?.status === 'COMPLETED' && parsed.response) {
+            return parsed.response;
+          }
+
+          throw new ConflictException({
+            message:
+              'Sipariş işleminiz devam ediyor. Lütfen birkaç saniye bekleyin.',
+            code: 'CHECKOUT_IN_PROGRESS',
+          });
+        }
+      }
+    }
+
+    try {
+      const result = await this.executeCheckoutCore(
+        checkoutDto,
+        customerId,
+        customerGroupId,
+      );
+
+      if (lockAcquired && idempotencyRedisKey && this.redisService) {
+        const completedPayload = JSON.stringify({
+          status: 'COMPLETED',
+          response: result,
+        });
+        try {
+          await this.redisService.set(
+            idempotencyRedisKey,
+            completedPayload,
+            CHECKOUT_IDEMPOTENCY_TTL_SECONDS,
+          );
+        } catch {
+          try {
+            await this.redisService.set(
+              idempotencyRedisKey,
+              completedPayload,
+              CHECKOUT_IDEMPOTENCY_TTL_SECONDS,
+            );
+          } catch (retryError: unknown) {
+            this.logger.error(
+              `Checkout idempotency yanıtı yeniden denemeye rağmen Redis'e yazılamadı: ${retryError instanceof Error ? retryError.message : String(retryError)}`,
+            );
+          }
+        }
+      }
+
+      return result;
+    } catch (error) {
+      if (lockAcquired && idempotencyRedisKey && this.redisService) {
+        try {
+          await this.redisService.del(idempotencyRedisKey);
+        } catch (redisError: unknown) {
+          this.logger.warn(
+            `Checkout idempotency kilidi temizlenemedi: ${redisError instanceof Error ? redisError.message : String(redisError)}`,
+          );
+        }
+      }
+      throw error;
+    }
+  }
+
+  private async executeCheckoutCore(
+    checkoutDto: CheckoutDto,
+    customerId?: string,
+    customerGroupId?: string | null,
+  ): Promise<CheckoutResponse> {
     if (
       !OFFLINE_CHECKOUT_PAYMENT_METHODS.has(checkoutDto.paymentMethod) &&
       !this.paymentService?.getPaymentConfig().cardPaymentEnabled
     ) {
       throw new BadRequestException('Kartla ödeme şu an kullanılamıyor');
+    }
+
+    if (
+      checkoutDto.paymentMethod === PaymentMethod.CREDIT_CARD &&
+      !normalizeTurkishMobilePhone(checkoutDto.shippingAddress.phone)
+    ) {
+      throw new BadRequestException(
+        'Kartla ödeme için geçerli bir cep telefonu numarası gerekli (05XX XXX XX XX)',
+      );
     }
 
     const effectiveGroupId = await this.resolveCustomerGroupId(
@@ -1302,6 +1525,19 @@ export class StorefrontService {
       resolvedCustomerIdForCart,
       { throwOnCouponError: true },
     );
+
+    if (
+      checkoutDto.expectedTotal !== undefined &&
+      Math.abs(Number(cart.total) - checkoutDto.expectedTotal) >
+        CHECKOUT_TOTAL_TOLERANCE
+    ) {
+      throw new ConflictException({
+        message: 'Sepet tutarı değişti. Lütfen güncel tutarı kontrol edin.',
+        code: 'PRICE_CHANGED',
+        currentTotal: Number(cart.total),
+      });
+    }
+
     const variantQuantities = this.getCartVariantQuantities(checkoutDto.items);
     const currentTaxRate = await this.getCurrentTaxRate();
 
@@ -1473,24 +1709,26 @@ export class StorefrontService {
 
     this.logger.log(`Yeni online sipariş: ${order.orderNumber}`);
 
-    // Send order confirmation email
-    try {
-      const shippingAddr = checkoutDto.shippingAddress;
-      if (shippingAddr.email) {
-        await this.emailService.sendOrderConfirmation(shippingAddr.email, {
-          orderNumber: order.orderNumber,
-          customerName: shippingAddr.fullName,
-          items: cart.items.map((item) => ({
-            name: item.product.name,
-            quantity: item.quantity,
-            price: Number(item.total),
-          })),
-          totalAmount: Number(cart.total),
-          shippingAddress: `${shippingAddr.address}, ${shippingAddr.district}/${shippingAddr.city}`,
-        });
+    // Kart siparişlerinde onay e-postası checkout'ta değil, ödeme doğrulandığında (PaymentService) gider
+    if (checkoutDto.paymentMethod !== PaymentMethod.CREDIT_CARD) {
+      try {
+        const shippingAddr = checkoutDto.shippingAddress;
+        if (shippingAddr.email) {
+          await this.emailService.sendOrderConfirmation(shippingAddr.email, {
+            orderNumber: order.orderNumber,
+            customerName: shippingAddr.fullName,
+            items: cart.items.map((item) => ({
+              name: item.product.name,
+              quantity: item.quantity,
+              price: Number(item.total),
+            })),
+            totalAmount: Number(cart.total),
+            shippingAddress: `${shippingAddr.address}, ${shippingAddr.district}/${shippingAddr.city}`,
+          });
+        }
+      } catch (emailError: any) {
+        this.logger.warn(`Email gönderilemedi: ${emailError.message}`);
       }
-    } catch (emailError: any) {
-      this.logger.warn(`Email gönderilemedi: ${emailError.message}`);
     }
 
     return {
@@ -1523,6 +1761,28 @@ export class StorefrontService {
     return orders.map((order) =>
       toStorefrontCustomerOrder(order, returnSummaries.get(order.id)),
     );
+  }
+
+  /**
+   * Müşteri sipariş ödeme durumunu getir (id veya orderNumber, sahiplik kontrollü)
+   */
+  async getOrderPaymentStatus(
+    customerId: string,
+    orderId: string,
+  ): Promise<StorefrontOrderPaymentStatus> {
+    const order = await this.prisma.order.findFirst({
+      where: {
+        customerId,
+        OR: [{ id: orderId }, { orderNumber: orderId }],
+      },
+      select: STOREFRONT_ORDER_PAYMENT_STATUS_SELECT,
+    });
+
+    if (!order) {
+      throw new NotFoundException('Sipariş bulunamadı');
+    }
+
+    return toStorefrontOrderPaymentStatus(order);
   }
 
   /**

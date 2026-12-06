@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   NotFoundException,
   UnauthorizedException,
   ValidationPipe,
@@ -13,6 +14,7 @@ import { PassThrough } from 'stream';
 import type { Response } from 'express';
 import {
   OrderStatus,
+  PaymentAttemptStatus,
   PaymentKind,
   PaymentMethod,
   PaymentStatus,
@@ -29,8 +31,11 @@ import { CustomerJwtStrategy } from './strategies/customer-jwt.strategy';
 import {
   CUSTOMER_AUTH_SELECT,
   STOREFRONT_CUSTOMER_ORDER_SELECT,
+  STOREFRONT_ORDER_PAYMENT_STATUS_SELECT,
   STOREFRONT_PRODUCT_DETAIL_SELECT,
   STOREFRONT_TRACK_ORDER_SELECT,
+  canRetryOrderPayment,
+  resolveOrderPaymentState,
 } from './storefront.mappers';
 import {
   CheckoutDto,
@@ -48,6 +53,7 @@ import {
   PriceListScopeType,
 } from '../price-lists/price-lists.types';
 import { PaymentService } from '../payment/payment.service';
+import { RedisService } from '../../redis/redis.service';
 
 describe('StorefrontService - listing/detail/cart/checkout pricing, group price lists & card guard', () => {
   let service: StorefrontService;
@@ -2028,6 +2034,777 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
           fs.unlinkSync(tmpPdfPath);
         }
       }
+    });
+  });
+
+  describe('F1b - payment-status, canRetryPayment, expectedTotal, Idempotency-Key & card email gating', () => {
+    const validShippingAddress = {
+      fullName: 'Ayşe Demir',
+      phone: '05321234567',
+      email: 'ayse@example.com',
+      address: 'Bağdat Cd. No:12',
+      district: 'Kadıköy',
+      city: 'İstanbul',
+    };
+
+    const createServiceWithMocks = (opts?: {
+      emailService?: { sendOrderConfirmation: jest.Mock };
+      redisService?: Partial<RedisService>;
+    }) => {
+      const emailMock = opts?.emailService ?? {
+        sendOrderConfirmation: jest.fn().mockResolvedValue(true),
+      };
+      const svc = new StorefrontService(
+        prisma as unknown as PrismaService,
+        campaignsService as unknown as CampaignsService,
+        emailMock as any,
+        jwtService as any,
+        configService as any,
+        {} as any,
+        {} as any,
+        invoicesService as any,
+        returnsService as any,
+        priceListsService as unknown as PriceListsService,
+        {} as any,
+        paymentService as unknown as PaymentService,
+        taxSettingsService as unknown as TaxSettingsService,
+        opts?.redisService as unknown as RedisService | undefined,
+      );
+      return { svc, emailMock };
+    };
+
+    it('GET /store/orders/:id/payment-status returns PAID, PENDING, FAILED, CANCELLED and enforces ownership (404)', async () => {
+      const futureRes = new Date(Date.now() + 60 * 60_000);
+
+      // 1) PAID
+      prisma.order.findFirst.mockResolvedValueOnce({
+        id: 'ord-paid',
+        orderNumber: 'PM-PAID-1',
+        status: OrderStatus.CONFIRMED,
+        paymentStatus: PaymentStatus.COMPLETED,
+        totalAmount: 250,
+        paidAmount: 250,
+        reservationExpiresAt: null,
+        payments: [
+          {
+            method: PaymentMethod.CREDIT_CARD,
+            kind: PaymentKind.CHARGE,
+            status: PaymentStatus.COMPLETED,
+          },
+        ],
+        paymentAttempts: [
+          {
+            status: PaymentAttemptStatus.SUCCEEDED,
+            expiresAt: futureRes,
+            createdAt: new Date(),
+          },
+        ],
+      });
+      const paidRes = await service.getOrderPaymentStatus('cust-1', 'ord-paid');
+      expect(prisma.order.findFirst).toHaveBeenCalledWith({
+        where: {
+          customerId: 'cust-1',
+          OR: [{ id: 'ord-paid' }, { orderNumber: 'ord-paid' }],
+        },
+        select: STOREFRONT_ORDER_PAYMENT_STATUS_SELECT,
+      });
+      expect(paidRes).toEqual({
+        orderId: 'ord-paid',
+        orderNumber: 'PM-PAID-1',
+        paymentMethod: PaymentMethod.CREDIT_CARD,
+        totalAmount: 250,
+        paymentState: 'PAID',
+        canRetryPayment: false,
+        reservationExpiresAt: null,
+      });
+
+      // 2) PENDING (unexpired INITIALIZED attempt -> canRetryPayment: false)
+      prisma.order.findFirst.mockResolvedValueOnce({
+        id: 'ord-pending-init',
+        orderNumber: 'PM-PEND-1',
+        status: OrderStatus.PENDING,
+        paymentStatus: PaymentStatus.PENDING,
+        totalAmount: 300,
+        paidAmount: 0,
+        reservationExpiresAt: futureRes,
+        payments: [
+          {
+            method: PaymentMethod.CREDIT_CARD,
+            kind: PaymentKind.CHARGE,
+            status: PaymentStatus.PENDING,
+          },
+        ],
+        paymentAttempts: [
+          {
+            status: PaymentAttemptStatus.INITIALIZED,
+            expiresAt: new Date(Date.now() + 20 * 60_000),
+            createdAt: new Date(),
+          },
+        ],
+      });
+      const pendingInitRes = await service.getOrderPaymentStatus(
+        'cust-1',
+        'PM-PEND-1',
+      );
+      expect(pendingInitRes).toEqual({
+        orderId: 'ord-pending-init',
+        orderNumber: 'PM-PEND-1',
+        paymentMethod: PaymentMethod.CREDIT_CARD,
+        totalAmount: 300,
+        paymentState: 'PENDING',
+        canRetryPayment: false,
+        reservationExpiresAt: futureRes.toISOString(),
+      });
+
+      // 3) PENDING (card order not started yet -> canRetryPayment: true)
+      prisma.order.findFirst.mockResolvedValueOnce({
+        id: 'ord-pending-new',
+        orderNumber: 'PM-PEND-2',
+        status: OrderStatus.PENDING,
+        paymentStatus: PaymentStatus.PENDING,
+        totalAmount: 300,
+        paidAmount: 0,
+        reservationExpiresAt: futureRes,
+        payments: [
+          {
+            method: PaymentMethod.CREDIT_CARD,
+            kind: PaymentKind.CHARGE,
+            status: PaymentStatus.PENDING,
+          },
+        ],
+        paymentAttempts: [],
+      });
+      const pendingNewRes = await service.getOrderPaymentStatus(
+        'cust-1',
+        'ord-pending-new',
+      );
+      expect(pendingNewRes.paymentState).toBe('PENDING');
+      expect(pendingNewRes.canRetryPayment).toBe(true);
+
+      // 4) FAILED (latest attempt FAILED, no open attempt -> canRetryPayment: true)
+      prisma.order.findFirst.mockResolvedValueOnce({
+        id: 'ord-failed-1',
+        orderNumber: 'PM-FAIL-1',
+        status: OrderStatus.PENDING,
+        paymentStatus: PaymentStatus.PENDING,
+        totalAmount: 300,
+        paidAmount: 0,
+        reservationExpiresAt: futureRes,
+        payments: [
+          {
+            method: PaymentMethod.CREDIT_CARD,
+            kind: PaymentKind.CHARGE,
+            status: PaymentStatus.PENDING,
+          },
+        ],
+        paymentAttempts: [
+          {
+            status: PaymentAttemptStatus.FAILED,
+            expiresAt: new Date(Date.now() - 60_000),
+            createdAt: new Date(),
+          },
+        ],
+      });
+      const failedRes = await service.getOrderPaymentStatus(
+        'cust-1',
+        'ord-failed-1',
+      );
+      expect(failedRes.paymentState).toBe('FAILED');
+      expect(failedRes.canRetryPayment).toBe(true);
+
+      // 5) FAILED (latest attempt EXPIRED, no open attempt)
+      prisma.order.findFirst.mockResolvedValueOnce({
+        id: 'ord-expired-1',
+        orderNumber: 'PM-EXP-1',
+        status: OrderStatus.PENDING,
+        paymentStatus: PaymentStatus.PENDING,
+        totalAmount: 300,
+        paidAmount: 0,
+        reservationExpiresAt: futureRes,
+        payments: [
+          {
+            method: PaymentMethod.CREDIT_CARD,
+            kind: PaymentKind.CHARGE,
+            status: PaymentStatus.PENDING,
+          },
+        ],
+        paymentAttempts: [
+          {
+            status: PaymentAttemptStatus.EXPIRED,
+            expiresAt: new Date(Date.now() - 60_000),
+            createdAt: new Date(),
+          },
+        ],
+      });
+      const expiredRes = await service.getOrderPaymentStatus(
+        'cust-1',
+        'ord-expired-1',
+      );
+      expect(expiredRes.paymentState).toBe('FAILED');
+      expect(expiredRes.canRetryPayment).toBe(true);
+
+      // 6) CANCELLED
+      prisma.order.findFirst.mockResolvedValueOnce({
+        id: 'ord-cancelled-1',
+        orderNumber: 'PM-CAN-1',
+        status: OrderStatus.CANCELLED,
+        paymentStatus: PaymentStatus.PENDING,
+        totalAmount: 300,
+        paidAmount: 0,
+        reservationExpiresAt: null,
+        payments: [
+          {
+            method: PaymentMethod.CREDIT_CARD,
+            kind: PaymentKind.CHARGE,
+            status: PaymentStatus.PENDING,
+          },
+        ],
+        paymentAttempts: [],
+      });
+      const cancelledRes = await service.getOrderPaymentStatus(
+        'cust-1',
+        'ord-cancelled-1',
+      );
+      expect(cancelledRes.paymentState).toBe('CANCELLED');
+      expect(cancelledRes.canRetryPayment).toBe(false);
+
+      // 7) Another customer's order -> 404 NotFoundException
+      prisma.order.findFirst.mockResolvedValueOnce(null);
+      await expect(
+        service.getOrderPaymentStatus('cust-other', 'ord-paid'),
+      ).rejects.toThrow(NotFoundException);
+    });
+
+    it('canRetryOrderPayment handles all edge cases and is exposed consistently on GET /store/orders', async () => {
+      const now = new Date('2026-12-06T12:00:00.000Z');
+      const base = {
+        status: OrderStatus.PENDING,
+        paymentStatus: PaymentStatus.PENDING,
+        paidAmount: 0,
+        reservationExpiresAt: new Date(now.getTime() + 10 * 60_000),
+        payments: [
+          {
+            method: PaymentMethod.CREDIT_CARD,
+            kind: PaymentKind.CHARGE,
+            status: PaymentStatus.PENDING,
+          },
+        ],
+        paymentAttempts: [] as Array<{
+          status: PaymentAttemptStatus;
+          expiresAt: Date;
+          createdAt: Date;
+        }>,
+      };
+
+      expect(canRetryOrderPayment(base, now)).toBe(true);
+
+      // CASH / BANK_TRANSFER -> false
+      expect(
+        canRetryOrderPayment(
+          {
+            ...base,
+            payments: [
+              {
+                method: PaymentMethod.CASH,
+                kind: PaymentKind.CHARGE,
+                status: PaymentStatus.PENDING,
+              },
+            ],
+          },
+          now,
+        ),
+      ).toBe(false);
+      expect(
+        canRetryOrderPayment(
+          {
+            ...base,
+            payments: [
+              {
+                method: PaymentMethod.BANK_TRANSFER,
+                kind: PaymentKind.CHARGE,
+                status: PaymentStatus.PENDING,
+              },
+            ],
+          },
+          now,
+        ),
+      ).toBe(false);
+
+      // paidAmount > 0 -> false
+      expect(canRetryOrderPayment({ ...base, paidAmount: 10 }, now)).toBe(
+        false,
+      );
+
+      // reservationExpiresAt <= now + 5m or null -> false
+      expect(
+        canRetryOrderPayment(
+          {
+            ...base,
+            reservationExpiresAt: new Date(now.getTime() + 5 * 60_000),
+          },
+          now,
+        ),
+      ).toBe(false);
+      expect(
+        canRetryOrderPayment({ ...base, reservationExpiresAt: null }, now),
+      ).toBe(false);
+
+      // Open unexpired INITIALIZED attempt -> false
+      expect(
+        canRetryOrderPayment(
+          {
+            ...base,
+            paymentAttempts: [
+              {
+                status: PaymentAttemptStatus.INITIALIZED,
+                expiresAt: new Date(now.getTime() + 60_000),
+                createdAt: now,
+              },
+            ],
+          },
+          now,
+        ),
+      ).toBe(false);
+
+      // Expired INITIALIZED attempt (token expired) -> true
+      expect(
+        canRetryOrderPayment(
+          {
+            ...base,
+            paymentAttempts: [
+              {
+                status: PaymentAttemptStatus.INITIALIZED,
+                expiresAt: new Date(now.getTime() - 1000),
+                createdAt: new Date(now.getTime() - 40 * 60_000),
+              },
+            ],
+          },
+          now,
+        ),
+      ).toBe(true);
+
+      // GET /store/orders includes canRetryPayment using same logic
+      prisma.order.findMany.mockResolvedValueOnce([
+        {
+          id: 'ord-retry-ok',
+          orderNumber: 'PM-RETRY-1',
+          status: OrderStatus.PENDING,
+          paymentStatus: PaymentStatus.PENDING,
+          subtotal: 200,
+          discountAmount: 0,
+          shippingCost: 29.99,
+          totalAmount: 229.99,
+          paidAmount: 0,
+          reservationExpiresAt: new Date(Date.now() + 30 * 60_000),
+          createdAt: new Date(),
+          updatedAt: new Date(),
+          items: [],
+          payments: [
+            {
+              method: PaymentMethod.CREDIT_CARD,
+              kind: PaymentKind.CHARGE,
+              status: PaymentStatus.PENDING,
+              amount: 229.99,
+            },
+          ],
+          paymentAttempts: [
+            {
+              status: PaymentAttemptStatus.FAILED,
+              expiresAt: new Date(Date.now() - 60_000),
+              createdAt: new Date(),
+            },
+          ],
+        },
+      ]);
+
+      const customerOrders = await service.getCustomerOrders('cust-1');
+      expect(customerOrders[0].canRetryPayment).toBe(true);
+    });
+
+    it('POST /store/checkout rejects expectedTotal mismatch (>0.009) with 409 PRICE_CHANGED and accepts within tolerance', async () => {
+      setupProductMocks({
+        id: 'prod-price-1',
+        name: 'Tunik',
+        slug: 'tunik',
+        basePrice: 600,
+        salePrice: null,
+        categoryId: 'cat-1',
+      });
+
+      // Mismatch -> 409 ConflictException with code & currentTotal
+      try {
+        await service.checkout(
+          {
+            items: [{ variantId: 'var-1', quantity: 1 }],
+            shippingAddress: validShippingAddress,
+            paymentMethod: PaymentMethod.CASH,
+            expectedTotal: 550,
+          },
+          'cust-1',
+        );
+        fail('Expected ConflictException');
+      } catch (err) {
+        expect(err).toBeInstanceOf(ConflictException);
+        expect((err as ConflictException).getResponse()).toEqual({
+          message: 'Sepet tutarı değişti. Lütfen güncel tutarı kontrol edin.',
+          code: 'PRICE_CHANGED',
+          currentTotal: 600,
+        });
+      }
+      expect(tx.order.create).not.toHaveBeenCalled();
+
+      // Within tolerance (0.005 <= 0.009) -> succeeds
+      const okRes = await service.checkout(
+        {
+          items: [{ variantId: 'var-1', quantity: 1 }],
+          shippingAddress: validShippingAddress,
+          paymentMethod: PaymentMethod.CASH,
+          expectedTotal: 600.005,
+        },
+        'cust-1',
+      );
+      expect(okRes.success).toBe(true);
+      expect(tx.order.create).toHaveBeenCalledTimes(1);
+
+      // DTO validation: negative expectedTotal rejected
+      const pipe = new ValidationPipe({
+        whitelist: true,
+        forbidNonWhitelisted: true,
+        transform: true,
+        transformOptions: { enableImplicitConversion: true },
+      });
+      await expect(
+        pipe.transform(
+          {
+            items: [
+              {
+                variantId: '11111111-1111-4111-8111-111111111111',
+                quantity: 1,
+              },
+            ],
+            shippingAddress: validShippingAddress,
+            paymentMethod: PaymentMethod.CASH,
+            expectedTotal: -10,
+          },
+          { type: 'body', metatype: CheckoutDto },
+        ),
+      ).rejects.toBeInstanceOf(BadRequestException);
+    });
+
+    it('POST /store/checkout Idempotency-Key: returns cached response on repeat, 409 CHECKOUT_IN_PROGRESS on concurrent, and skips safely when Redis unavailable', async () => {
+      const store = new Map<string, string>();
+      const redisMock = {
+        isAvailable: jest.fn().mockReturnValue(true),
+        setIfNotExists: jest.fn(async (key: string, value: string) => {
+          if (store.has(key)) return false;
+          store.set(key, value);
+          return true;
+        }),
+        get: jest.fn(async (key: string) => store.get(key) ?? null),
+        set: jest.fn(async (key: string, value: string) => {
+          store.set(key, value);
+        }),
+        del: jest.fn(async (key: string) => {
+          store.delete(key);
+        }),
+      };
+
+      const { svc } = createServiceWithMocks({ redisService: redisMock });
+      setupProductMocks({
+        id: 'prod-idem-1',
+        name: 'Kaban',
+        slug: 'kaban',
+        basePrice: 600,
+        salePrice: null,
+        categoryId: 'cat-1',
+      });
+
+      const key1 = '11111111-2222-4333-8444-555555555555';
+      const dto: CheckoutDto = {
+        items: [{ variantId: 'var-1', quantity: 1 }],
+        shippingAddress: validShippingAddress,
+        paymentMethod: PaymentMethod.CASH,
+      };
+
+      // 1) İlk istek sipariş oluşturur ve yanıtı 24 saat (86400s) cache'ler
+      const firstRes = await svc.checkout(dto, 'cust-1', null, key1);
+      expect(tx.order.create).toHaveBeenCalledTimes(1);
+      expect(redisMock.set).toHaveBeenCalledWith(
+        `checkout:idempotency:customer:cust-1:${key1}`,
+        expect.any(String),
+        86400,
+      );
+
+      // 2) Aynı key ile ikinci istek yeni sipariş OLUŞTURMAZ, aynı yanıtı döner
+      const secondRes = await svc.checkout(dto, 'cust-1', null, key1);
+      expect(tx.order.create).toHaveBeenCalledTimes(1);
+      expect(secondRes).toEqual(JSON.parse(JSON.stringify(firstRes)));
+
+      // 3) Eşzamanlı aynı key (IN_PROGRESS) -> 409 CHECKOUT_IN_PROGRESS
+      const keyConcurrent = '22222222-2222-4333-8444-555555555555';
+      store.set(
+        `checkout:idempotency:customer:cust-1:${keyConcurrent}`,
+        JSON.stringify({ status: 'IN_PROGRESS' }),
+      );
+      try {
+        await svc.checkout(dto, 'cust-1', null, keyConcurrent);
+        fail('Expected ConflictException CHECKOUT_IN_PROGRESS');
+      } catch (err) {
+        expect(err).toBeInstanceOf(ConflictException);
+        expect((err as ConflictException).getResponse()).toMatchObject({
+          code: 'CHECKOUT_IN_PROGRESS',
+        });
+      }
+
+      // 4) Geçersiz Idempotency-Key formatı -> 400 BadRequestException
+      await expect(
+        svc.checkout(dto, 'cust-1', null, 'not-a-uuid'),
+      ).rejects.toBeInstanceOf(BadRequestException);
+
+      // 5) Redis erişilemez (isAvailable=false) -> checkout engellenmez, normal çalışır
+      redisMock.isAvailable.mockReturnValueOnce(false);
+      const noRedisRes = await svc.checkout(
+        dto,
+        'cust-1',
+        null,
+        '33333333-2222-4333-8444-555555555555',
+      );
+      expect(noRedisRes.success).toBe(true);
+      expect(tx.order.create).toHaveBeenCalledTimes(2);
+
+      // 6) Redis servisi hiç yoksa (undefined) -> checkout engellenmez
+      const { svc: svcNoRedis } = createServiceWithMocks();
+      const withoutRedisRes = await svcNoRedis.checkout(
+        dto,
+        'cust-1',
+        null,
+        '44444444-2222-4333-8444-555555555555',
+      );
+      expect(withoutRedisRes.success).toBe(true);
+      expect(tx.order.create).toHaveBeenCalledTimes(3);
+    });
+
+    it('POST /store/checkout skips confirmation email for CREDIT_CARD and sends it for CASH / BANK_TRANSFER', async () => {
+      const { svc, emailMock } = createServiceWithMocks();
+      setupProductMocks({
+        id: 'prod-email-1',
+        name: 'Etek',
+        slug: 'etek',
+        basePrice: 600,
+        salePrice: null,
+        categoryId: 'cat-1',
+      });
+
+      // CREDIT_CARD -> checkout'ta e-posta GİTMEZ
+      await svc.checkout(
+        {
+          items: [{ variantId: 'var-1', quantity: 1 }],
+          shippingAddress: validShippingAddress,
+          paymentMethod: PaymentMethod.CREDIT_CARD,
+        },
+        'cust-1',
+      );
+      expect(emailMock.sendOrderConfirmation).not.toHaveBeenCalled();
+
+      // CASH -> checkout'ta e-posta GİDER
+      await svc.checkout(
+        {
+          items: [{ variantId: 'var-1', quantity: 1 }],
+          shippingAddress: validShippingAddress,
+          paymentMethod: PaymentMethod.CASH,
+        },
+        'cust-1',
+      );
+      expect(emailMock.sendOrderConfirmation).toHaveBeenCalledTimes(1);
+
+      // BANK_TRANSFER -> checkout'ta e-posta GİDER
+      await svc.checkout(
+        {
+          items: [{ variantId: 'var-1', quantity: 1 }],
+          shippingAddress: validShippingAddress,
+          paymentMethod: PaymentMethod.BANK_TRANSFER,
+        },
+        'cust-1',
+      );
+      expect(emailMock.sendOrderConfirmation).toHaveBeenCalledTimes(2);
+    });
+
+    it('POST /store/checkout validates Turkish mobile phone BEFORE creating order for CREDIT_CARD (Y3)', async () => {
+      const { svc } = createServiceWithMocks();
+      setupProductMocks({
+        id: 'prod-phone-1',
+        name: 'Ceket',
+        slug: 'ceket',
+        basePrice: 600,
+        salePrice: null,
+        categoryId: 'cat-1',
+      });
+
+      await expect(
+        svc.checkout(
+          {
+            items: [{ variantId: 'var-1', quantity: 1 }],
+            shippingAddress: {
+              ...validShippingAddress,
+              phone: '02121234567',
+            },
+            paymentMethod: PaymentMethod.CREDIT_CARD,
+          },
+          'cust-1',
+        ),
+      ).rejects.toThrow(
+        new BadRequestException(
+          'Kartla ödeme için geçerli bir cep telefonu numarası gerekli (05XX XXX XX XX)',
+        ),
+      );
+      expect(tx.order.create).not.toHaveBeenCalled();
+
+      // CASH ile sabit hat engellenmez
+      const cashRes = await svc.checkout(
+        {
+          items: [{ variantId: 'var-1', quantity: 1 }],
+          shippingAddress: {
+            ...validShippingAddress,
+            phone: '02121234567',
+          },
+          paymentMethod: PaymentMethod.CASH,
+        },
+        'cust-1',
+      );
+      expect(cashRes.success).toBe(true);
+      expect(tx.order.create).toHaveBeenCalledTimes(1);
+    });
+
+    it('resolveOrderPaymentState and canRetryOrderPayment handle terminal/refund/succeeded attempts (O1)', () => {
+      const now = new Date('2026-12-06T12:00:00.000Z');
+      const base = {
+        status: OrderStatus.PENDING,
+        paymentStatus: PaymentStatus.PENDING,
+        paidAmount: 0,
+        reservationExpiresAt: new Date(now.getTime() + 15 * 60_000),
+        payments: [
+          {
+            method: PaymentMethod.CREDIT_CARD,
+            kind: PaymentKind.CHARGE,
+            status: PaymentStatus.PENDING,
+          },
+        ],
+      };
+
+      const failedAttemptStatuses = [
+        PaymentAttemptStatus.FAILED,
+        PaymentAttemptStatus.EXPIRED,
+        PaymentAttemptStatus.CANCELLED,
+        PaymentAttemptStatus.REFUNDED,
+        PaymentAttemptStatus.REFUND_REQUIRED,
+        PaymentAttemptStatus.REFUND_IN_PROGRESS,
+      ];
+
+      for (const status of failedAttemptStatuses) {
+        expect(
+          resolveOrderPaymentState(
+            {
+              ...base,
+              paymentAttempts: [
+                {
+                  status,
+                  expiresAt: new Date(now.getTime() - 60_000),
+                  createdAt: now,
+                },
+              ],
+            },
+            now,
+          ),
+        ).toBe('FAILED');
+      }
+
+      const blockingStatuses = [
+        PaymentAttemptStatus.REFUND_REQUIRED,
+        PaymentAttemptStatus.REFUND_IN_PROGRESS,
+        PaymentAttemptStatus.SUCCEEDED,
+      ];
+
+      for (const blockingStatus of blockingStatuses) {
+        expect(
+          canRetryOrderPayment(
+            {
+              ...base,
+              paymentAttempts: [
+                {
+                  status: PaymentAttemptStatus.FAILED,
+                  expiresAt: new Date(now.getTime() - 10_000),
+                  createdAt: new Date(now.getTime() - 1_000),
+                },
+                {
+                  status: blockingStatus,
+                  expiresAt: new Date(now.getTime() - 60_000),
+                  createdAt: new Date(now.getTime() - 60_000),
+                },
+              ],
+            },
+            now,
+          ),
+        ).toBe(false);
+      }
+    });
+
+    it('POST /store/checkout retries Redis idempotency write once on failure and logs error if retry fails (D1)', async () => {
+      const redisMock = {
+        isAvailable: jest.fn().mockReturnValue(true),
+        setIfNotExists: jest.fn().mockResolvedValue(true),
+        get: jest.fn().mockResolvedValue(null),
+        set: jest
+          .fn()
+          .mockRejectedValueOnce(new Error('transient redis timeout'))
+          .mockResolvedValueOnce(undefined),
+        del: jest.fn().mockResolvedValue(undefined),
+      };
+
+      const { svc } = createServiceWithMocks({ redisService: redisMock });
+      const errorSpy = jest
+        .spyOn((svc as any).logger, 'error')
+        .mockImplementation(() => undefined);
+
+      setupProductMocks({
+        id: 'prod-idem-retry-1',
+        name: 'Kazak',
+        slug: 'kazak',
+        basePrice: 600,
+        salePrice: null,
+        categoryId: 'cat-1',
+      });
+
+      const dto: CheckoutDto = {
+        items: [{ variantId: 'var-1', quantity: 1 }],
+        shippingAddress: validShippingAddress,
+        paymentMethod: PaymentMethod.CASH,
+      };
+
+      // 1) İlk yazım hata verirse bir kez daha dener ve başarılı olursa error loglamaz
+      const res1 = await svc.checkout(
+        dto,
+        'cust-1',
+        null,
+        '55555555-2222-4333-8444-555555555555',
+      );
+      expect(res1.success).toBe(true);
+      expect(redisMock.set).toHaveBeenCalledTimes(2);
+      expect(errorSpy).not.toHaveBeenCalled();
+
+      // 2) İkinci deneme de başarısız olursa error loglar ama checkout sonucunu döner
+      redisMock.set
+        .mockRejectedValueOnce(new Error('redis down 1'))
+        .mockRejectedValueOnce(new Error('redis down 2'));
+
+      const res2 = await svc.checkout(
+        dto,
+        'cust-1',
+        null,
+        '66666666-2222-4333-8444-555555555555',
+      );
+      expect(res2.success).toBe(true);
+      expect(redisMock.set).toHaveBeenCalledTimes(4);
+      expect(errorSpy).toHaveBeenCalledTimes(1);
     });
   });
 });

@@ -29,7 +29,8 @@ describe('CORS configuration (cors.options.ts)', () => {
       origin: ['http://localhost:5173', 'https://admin.example.com'],
       methods: 'GET,HEAD,PUT,PATCH,POST,DELETE,OPTIONS',
       credentials: true,
-      allowedHeaders: 'Content-Type,Accept,Authorization,X-Requested-With',
+      allowedHeaders:
+        'Content-Type,Accept,Authorization,X-Requested-With,Idempotency-Key',
       exposedHeaders: CORS_EXPOSED_HEADERS,
     });
     expect(options.exposedHeaders).toEqual(

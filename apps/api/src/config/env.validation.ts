@@ -7,6 +7,7 @@ const logger = new Logger('EnvValidation');
 export const DEFAULT_JWT_EXPIRES_IN = '15m';
 export const DEFAULT_JWT_REFRESH_EXPIRES_IN = '7d';
 export const ORDER_RESERVATION_HOURS = 24;
+export const DEFAULT_TRUST_PROXY_HOPS = 1;
 export { DEFAULT_BUSINESS_TIMEZONE };
 
 function isValidTimeZone(tz: string): boolean {
@@ -27,6 +28,10 @@ export const envSchema = z.object({
     .default('development'),
   PORT: z.coerce.number().default(3000),
   API_PREFIX: z.string().default('api'),
+  TRUST_PROXY_HOPS: z.preprocess(
+    emptyStringToUndefined,
+    z.coerce.number().int().min(0).default(DEFAULT_TRUST_PROXY_HOPS),
+  ),
 
   // Security
   JWT_SECRET: z

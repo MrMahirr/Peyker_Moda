@@ -1,4 +1,45 @@
-import { Prisma } from '@prisma/client';
+import {
+  OrderStatus,
+  PaymentAttemptStatus,
+  PaymentKind,
+  PaymentMethod,
+  PaymentStatus,
+  Prisma,
+} from '@prisma/client';
+import { toCents } from '../../common/utils';
+
+export const MIN_PAYMENT_RETRY_RESERVATION_WINDOW_MS = 5 * 60_000;
+
+const FAILED_PAYMENT_ATTEMPT_STATUSES: ReadonlySet<unknown> = new Set([
+  PaymentAttemptStatus.FAILED,
+  PaymentAttemptStatus.EXPIRED,
+  PaymentAttemptStatus.CANCELLED,
+  PaymentAttemptStatus.REFUNDED,
+  PaymentAttemptStatus.REFUND_REQUIRED,
+  PaymentAttemptStatus.REFUND_IN_PROGRESS,
+]);
+
+const RETRY_BLOCKING_PAYMENT_ATTEMPT_STATUSES: ReadonlySet<unknown> = new Set([
+  PaymentAttemptStatus.REFUND_REQUIRED,
+  PaymentAttemptStatus.REFUND_IN_PROGRESS,
+  PaymentAttemptStatus.SUCCEEDED,
+]);
+
+export type StorefrontOrderPaymentState =
+  | 'PAID'
+  | 'PENDING'
+  | 'FAILED'
+  | 'CANCELLED';
+
+export interface StorefrontOrderPaymentStatus {
+  orderId: string;
+  orderNumber: string;
+  paymentMethod: PaymentMethod | string;
+  totalAmount: number;
+  paymentState: StorefrontOrderPaymentState;
+  canRetryPayment: boolean;
+  reservationExpiresAt: string | null;
+}
 
 // ========== CUSTOMER PROJECTIONS & MAPPERS ==========
 
@@ -163,9 +204,45 @@ export const STOREFRONT_CUSTOMER_ORDER_SELECT = {
   payments: {
     select: {
       method: true,
+      kind: true,
       status: true,
       amount: true,
     },
+    orderBy: { createdAt: 'asc' },
+  },
+  paymentAttempts: {
+    select: {
+      status: true,
+      expiresAt: true,
+      createdAt: true,
+    },
+    orderBy: { createdAt: 'desc' },
+  },
+} as const satisfies Prisma.OrderSelect;
+
+export const STOREFRONT_ORDER_PAYMENT_STATUS_SELECT = {
+  id: true,
+  orderNumber: true,
+  status: true,
+  paymentStatus: true,
+  totalAmount: true,
+  paidAmount: true,
+  reservationExpiresAt: true,
+  payments: {
+    select: {
+      method: true,
+      kind: true,
+      status: true,
+    },
+    orderBy: { createdAt: 'asc' },
+  },
+  paymentAttempts: {
+    select: {
+      status: true,
+      expiresAt: true,
+      createdAt: true,
+    },
+    orderBy: { createdAt: 'desc' },
   },
 } as const satisfies Prisma.OrderSelect;
 
@@ -199,6 +276,214 @@ export const STOREFRONT_TRACK_ORDER_SELECT = {
     },
   },
 } as const satisfies Prisma.OrderSelect;
+
+export interface OrderPaymentComputationInput {
+  status: unknown;
+  paymentStatus: unknown;
+  paidAmount?: unknown;
+  reservationExpiresAt?: Date | string | null;
+  payments?: Array<{
+    method?: unknown;
+    kind?: unknown;
+    status?: unknown;
+  }>;
+  paymentAttempts?: Array<{
+    status?: unknown;
+    expiresAt?: Date | string | null;
+    createdAt?: Date | string | null;
+  }>;
+}
+
+export function resolveOrderPaymentMethod(
+  order: Pick<OrderPaymentComputationInput, 'payments' | 'paymentAttempts'>,
+): PaymentMethod | string {
+  const payments = order.payments ?? [];
+  const chargePayments = payments.filter(
+    (p) => !p.kind || p.kind === PaymentKind.CHARGE,
+  );
+
+  const completedCharge = chargePayments.find(
+    (p) => p.status === PaymentStatus.COMPLETED && typeof p.method === 'string',
+  );
+  if (completedCharge && typeof completedCharge.method === 'string') {
+    return completedCharge.method;
+  }
+
+  const firstCharge = chargePayments.find((p) => typeof p.method === 'string');
+  if (firstCharge && typeof firstCharge.method === 'string') {
+    return firstCharge.method;
+  }
+
+  const anyPayment = payments.find((p) => typeof p.method === 'string');
+  if (anyPayment && typeof anyPayment.method === 'string') {
+    return anyPayment.method;
+  }
+
+  if ((order.paymentAttempts?.length ?? 0) > 0) {
+    return PaymentMethod.CREDIT_CARD;
+  }
+
+  return PaymentMethod.OTHER;
+}
+
+function getSortedAttemptsDesc(
+  attempts: OrderPaymentComputationInput['paymentAttempts'],
+) {
+  const list = attempts ?? [];
+  if (list.length <= 1) {
+    return list;
+  }
+
+  const allHaveCreatedAt = list.every(
+    (a) =>
+      a.createdAt !== undefined &&
+      a.createdAt !== null &&
+      !Number.isNaN(new Date(a.createdAt).getTime()),
+  );
+  if (!allHaveCreatedAt) {
+    return list;
+  }
+
+  return [...list].sort(
+    (a, b) =>
+      new Date(b.createdAt as Date | string).getTime() -
+      new Date(a.createdAt as Date | string).getTime(),
+  );
+}
+
+function isUnexpiredInitializedAttempt(
+  attempt: { status?: unknown; expiresAt?: Date | string | null },
+  nowMs: number,
+): boolean {
+  if (attempt.status !== PaymentAttemptStatus.INITIALIZED) {
+    return false;
+  }
+  if (!attempt.expiresAt) {
+    return true;
+  }
+  const expiresMs = new Date(attempt.expiresAt).getTime();
+  return !Number.isNaN(expiresMs) && expiresMs > nowMs;
+}
+
+/**
+ * Sipariş için kartla ödeme yeniden deneme (retry) uygunluğunu hesaplar.
+ * Hem GET /store/orders hem GET /store/orders/:id/payment-status tarafından ortak kullanılır (DRY).
+ */
+export function canRetryOrderPayment(
+  order: OrderPaymentComputationInput,
+  now: Date = new Date(),
+): boolean {
+  if (resolveOrderPaymentMethod(order) !== PaymentMethod.CREDIT_CARD) {
+    return false;
+  }
+
+  if (
+    order.status !== OrderStatus.PENDING ||
+    order.paymentStatus !== PaymentStatus.PENDING
+  ) {
+    return false;
+  }
+
+  if (toCents(Number(order.paidAmount ?? 0)) !== 0) {
+    return false;
+  }
+
+  if (!order.reservationExpiresAt) {
+    return false;
+  }
+  const reservationExpiresMs = new Date(order.reservationExpiresAt).getTime();
+  const nowMs = now.getTime();
+  if (
+    Number.isNaN(reservationExpiresMs) ||
+    reservationExpiresMs <= nowMs + MIN_PAYMENT_RETRY_RESERVATION_WINDOW_MS
+  ) {
+    return false;
+  }
+
+  const attempts = order.paymentAttempts ?? [];
+  const hasBlockingAttempt = attempts.some((attempt) =>
+    RETRY_BLOCKING_PAYMENT_ATTEMPT_STATUSES.has(attempt.status),
+  );
+  if (hasBlockingAttempt) {
+    return false;
+  }
+
+  const hasOpenAttempt = attempts.some((attempt) =>
+    isUnexpiredInitializedAttempt(attempt, nowMs),
+  );
+
+  return !hasOpenAttempt;
+}
+
+export function resolveOrderPaymentState(
+  order: OrderPaymentComputationInput,
+  now: Date = new Date(),
+): StorefrontOrderPaymentState {
+  if (order.status === OrderStatus.CANCELLED) {
+    return 'CANCELLED';
+  }
+
+  if (order.paymentStatus === PaymentStatus.COMPLETED) {
+    return 'PAID';
+  }
+
+  if (order.paymentStatus === PaymentStatus.FAILED) {
+    return 'FAILED';
+  }
+
+  if (
+    order.status === OrderStatus.PENDING &&
+    order.paymentStatus === PaymentStatus.PENDING
+  ) {
+    const nowMs = now.getTime();
+    const sortedAttempts = getSortedAttemptsDesc(order.paymentAttempts);
+    const hasOpenAttempt = sortedAttempts.some((attempt) =>
+      isUnexpiredInitializedAttempt(attempt, nowMs),
+    );
+    if (hasOpenAttempt) {
+      return 'PENDING';
+    }
+
+    const latestAttempt = sortedAttempts[0];
+    if (
+      latestAttempt &&
+      FAILED_PAYMENT_ATTEMPT_STATUSES.has(latestAttempt.status)
+    ) {
+      return 'FAILED';
+    }
+
+    return 'PENDING';
+  }
+
+  return 'PENDING';
+}
+
+export function toStorefrontOrderPaymentStatus(
+  order: OrderPaymentComputationInput & {
+    id: string;
+    orderNumber: string;
+    totalAmount: unknown;
+  },
+  now: Date = new Date(),
+): StorefrontOrderPaymentStatus {
+  const reservationDate = order.reservationExpiresAt
+    ? new Date(order.reservationExpiresAt)
+    : null;
+  const reservationExpiresAt =
+    reservationDate && !Number.isNaN(reservationDate.getTime())
+      ? reservationDate.toISOString()
+      : null;
+
+  return {
+    orderId: order.id,
+    orderNumber: order.orderNumber,
+    paymentMethod: resolveOrderPaymentMethod(order),
+    totalAmount: Number(order.totalAmount),
+    paymentState: resolveOrderPaymentState(order, now),
+    canRetryPayment: canRetryOrderPayment(order, now),
+    reservationExpiresAt,
+  };
+}
 
 export function toStorefrontCustomerOrder(
   order: {
@@ -234,11 +519,18 @@ export function toStorefrontCustomerOrder(
     }>;
     payments?: Array<{
       method: unknown;
+      kind?: unknown;
       status: unknown;
       amount: unknown;
     }>;
+    paymentAttempts?: Array<{
+      status?: unknown;
+      expiresAt?: Date | string | null;
+      createdAt?: Date | string | null;
+    }>;
   },
   returnInfo?: unknown,
+  now: Date = new Date(),
 ) {
   return {
     id: order.id,
@@ -254,6 +546,7 @@ export function toStorefrontCustomerOrder(
     cargoTrackingCode: order.cargoTrackingCode ?? null,
     cargoProvider: order.cargoProvider ?? null,
     reservationExpiresAt: order.reservationExpiresAt ?? null,
+    canRetryPayment: canRetryOrderPayment(order, now),
     createdAt: order.createdAt,
     updatedAt: order.updatedAt ?? order.createdAt,
     items: (order.items ?? []).map((item) => ({

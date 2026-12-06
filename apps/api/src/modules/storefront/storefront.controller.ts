@@ -7,6 +7,7 @@ import {
   Patch,
   Param,
   Query,
+  Headers,
   UseGuards,
   Req,
   Res,
@@ -280,11 +281,16 @@ export class StorefrontController {
   @Throttle({ default: { limit: 5, ttl: 60000 } })
   @ApiOperation({ summary: 'Sipariş oluştur' })
   @ApiResponse({ status: 201, description: 'Sipariş oluşturuldu' })
-  async checkout(@Req() req: any, @Body() checkoutDto: CheckoutDto) {
+  async checkout(
+    @Req() req: any,
+    @Body() checkoutDto: CheckoutDto,
+    @Headers('idempotency-key') idempotencyKey?: string,
+  ) {
     return this.storefrontService.checkout(
       checkoutDto,
       req.user?.id,
       req.user?.groupId ?? null,
+      idempotencyKey,
     );
   }
 
@@ -296,6 +302,14 @@ export class StorefrontController {
   @ApiOperation({ summary: 'Müşterinin Siparişleri' })
   async getOrders(@Req() req: any) {
     return this.storefrontService.getCustomerOrders(req.user.id);
+  }
+
+  @Get('orders/:id/payment-status')
+  @UseGuards(CustomerJwtAuthGuard)
+  @ApiBearerAuth('JWT-customer')
+  @ApiOperation({ summary: 'Sipariş Ödeme Durumu' })
+  async getOrderPaymentStatus(@Req() req: any, @Param('id') orderId: string) {
+    return this.storefrontService.getOrderPaymentStatus(req.user.id, orderId);
   }
 
   @Post('orders/track')

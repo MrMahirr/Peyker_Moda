@@ -20,7 +20,8 @@ export function buildCorsOptions(corsOrigin: string) {
     origin: corsOrigin.split(',').map((o) => o.trim()),
     methods: 'GET,HEAD,PUT,PATCH,POST,DELETE,OPTIONS',
     credentials: true,
-    allowedHeaders: 'Content-Type,Accept,Authorization,X-Requested-With',
+    allowedHeaders:
+      'Content-Type,Accept,Authorization,X-Requested-With,Idempotency-Key',
     exposedHeaders: CORS_EXPOSED_HEADERS,
   };
 }

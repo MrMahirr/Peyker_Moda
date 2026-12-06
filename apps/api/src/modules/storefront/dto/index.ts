@@ -137,6 +137,16 @@ export class CheckoutDto {
   @MaxLength(1000, { message: 'Sipariş notu en fazla 1000 karakter olabilir' })
   @IsOptional()
   notes?: string;
+
+  @ApiPropertyOptional({
+    example: 529.99,
+    description:
+      'İstemcinin beklediği toplam tutar (fiyat değişikliği kontrolü için)',
+  })
+  @IsOptional()
+  @IsNumber({}, { message: 'Beklenen toplam tutar sayısal olmalıdır' })
+  @Min(0, { message: 'Beklenen toplam tutar negatif olamaz' })
+  expectedTotal?: number;
 }
 
 // ========== PRODUCT QUERY ==========

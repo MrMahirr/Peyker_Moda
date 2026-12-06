@@ -51,7 +51,7 @@ export class PaymentController {
   async initializePayment(@Body() body: InitializePaymentDto, @Req() req: any) {
     return this.paymentService.initializePayment(
       body.orderId,
-      req.ip,
+      req.ip || req.socket?.remoteAddress,
       req.user,
     );
   }

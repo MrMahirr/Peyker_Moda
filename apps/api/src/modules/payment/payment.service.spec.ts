@@ -801,10 +801,17 @@ describe('PaymentService, PaymentController & IyzicoPaymentProvider (C1, L5, D2)
         totalAmount: 200,
         paidAmount: 0,
         reservationExpiresAt: new Date(Date.now() + 60 * 60_000),
+        customer: {
+          id: 'cust-owner',
+          firstName: 'Ayşe',
+          lastName: 'Yılmaz',
+          email: 'owner@example.com',
+          phone: '05321234567',
+        },
         items: [],
       });
 
-      const res = await service.initializePayment('order-1', '127.0.0.1', {
+      const res = await service.initializePayment('order-1', '10.0.0.2', {
         id: 'staff-1',
         email: 'staff@peyker.com',
         roleName: 'staff',
@@ -844,6 +851,13 @@ describe('PaymentService, PaymentController & IyzicoPaymentProvider (C1, L5, D2)
         totalAmount: 200,
         paidAmount: 0,
         reservationExpiresAt: new Date(Date.now() + 60 * 60_000),
+        customer: {
+          id: 'cust-owner',
+          firstName: 'Ayşe',
+          lastName: 'Yılmaz',
+          email: 'owner@example.com',
+          phone: '05321234567',
+        },
         items: [],
       });
       provider.initializePayment.mockResolvedValue({
@@ -852,7 +866,7 @@ describe('PaymentService, PaymentController & IyzicoPaymentProvider (C1, L5, D2)
       });
 
       await expect(
-        service.initializePayment('order-1', '127.0.0.1', {
+        service.initializePayment('order-1', '10.0.0.3', {
           id: 'cust-owner',
         }),
       ).rejects.toThrow('İyzico hata verdi');
@@ -1786,10 +1800,17 @@ describe('PaymentService, PaymentController & IyzicoPaymentProvider (C1, L5, D2)
         totalAmount: 100,
         paidAmount: 0,
         reservationExpiresAt: tenMinLater,
+        customer: {
+          id: 'cust-1',
+          firstName: 'Ayşe',
+          lastName: 'Yılmaz',
+          email: 'cust1@example.com',
+          phone: '05321234567',
+        },
         items: [],
       });
 
-      await service.initializePayment('order-extend', '127.0.0.1', {
+      await service.initializePayment('order-extend', '10.0.0.5', {
         id: 'cust-1',
       });
 
@@ -3048,6 +3069,345 @@ describe('PaymentService, PaymentController & IyzicoPaymentProvider (C1, L5, D2)
         status: 'UNKNOWN',
         errorMessage: 'socket hang up',
       });
+    });
+  });
+
+  describe('F1b - Buyer validation, phone E.164 normalization, real IP & post-payment confirmation email', () => {
+    const baseValidOrder = (overrides: Record<string, any> = {}) => ({
+      id: 'order-f1b-1',
+      orderNumber: 'PM-2026-F1B',
+      customerId: 'cust-f1b',
+      status: OrderStatus.PENDING,
+      paymentStatus: PaymentStatus.PENDING,
+      totalAmount: 350,
+      paidAmount: 0,
+      reservationExpiresAt: new Date(Date.now() + 60 * 60_000),
+      shippingAddress: {
+        fullName: 'Zeynep Kaya',
+        phone: '0532 123 45 67',
+        email: 'zeynep@example.com',
+        address: 'İstiklal Cd. No:5',
+        district: 'Beyoğlu',
+        city: 'İstanbul',
+        postalCode: '34430',
+      },
+      customer: {
+        id: 'cust-f1b',
+        firstName: 'Zeynep',
+        lastName: 'Kaya',
+        email: 'customer-fallback@example.com',
+        phone: '5329998877',
+      },
+      items: [
+        {
+          id: 'oi-f1b-1',
+          quantity: 2,
+          total: 350,
+          variant: {
+            product: {
+              name: 'İpek Elbise',
+              category: { name: 'Elbise' },
+            },
+          },
+        },
+      ],
+      ...overrides,
+    });
+
+    it('normalizes Turkish mobile phones to E.164, strips ::ffff: from IP, and falls back to customer email', async () => {
+      prisma.order.findUnique.mockResolvedValueOnce(
+        baseValidOrder({
+          shippingAddress: {
+            fullName: 'Zeynep Kaya',
+            phone: '0532 123 45 67',
+            address: 'Moda Cd.',
+            district: 'Kadıköy',
+            city: 'İstanbul',
+          },
+        }),
+      );
+
+      await service.initializePayment('order-f1b-1', '::ffff:203.0.113.42', {
+        id: 'cust-f1b',
+      });
+
+      expect(provider.initializePayment).toHaveBeenCalledWith(
+        expect.objectContaining({
+          buyer: expect.objectContaining({
+            gsmNumber: '+905321234567',
+            email: 'customer-fallback@example.com',
+            ip: '203.0.113.42',
+            identityNumber: '11111111111',
+          }),
+        }),
+      );
+    });
+
+    it('falls back to customer phone when shippingAddress phone is invalid (Y3)', async () => {
+      prisma.order.findUnique.mockResolvedValueOnce(
+        baseValidOrder({
+          shippingAddress: {
+            fullName: 'Zeynep Kaya',
+            phone: '02121234567', // sabit hat - geçersiz GSM
+            email: 'zeynep@example.com',
+          },
+          customer: {
+            id: 'cust-f1b',
+            firstName: 'Zeynep',
+            lastName: 'Kaya',
+            email: 'customer-fallback@example.com',
+            phone: '5329998877',
+          },
+        }),
+      );
+
+      await service.initializePayment('order-f1b-1', '198.51.100.10', {
+        id: 'cust-f1b',
+      });
+
+      expect(provider.initializePayment).toHaveBeenCalledWith(
+        expect.objectContaining({
+          buyer: expect.objectContaining({
+            gsmNumber: '+905329998877',
+          }),
+        }),
+      );
+    });
+
+    it('rejects invalid phone (both shipping and customer) with BadRequest before creating PaymentAttempt or calling provider', async () => {
+      prisma.order.findUnique.mockResolvedValueOnce(
+        baseValidOrder({
+          shippingAddress: {
+            fullName: 'Zeynep Kaya',
+            phone: '02121234567', // sabit hat - geçersiz GSM
+            email: 'zeynep@example.com',
+          },
+          customer: {
+            id: 'cust-f1b',
+            firstName: 'Zeynep',
+            lastName: 'Kaya',
+            email: 'customer-fallback@example.com',
+            phone: '02161234567', // geçersiz GSM
+          },
+        }),
+      );
+
+      await expect(
+        service.initializePayment('order-f1b-1', '198.51.100.10', {
+          id: 'cust-f1b',
+        }),
+      ).rejects.toThrow(
+        new BadRequestException('Geçerli bir cep telefonu numarası gerekli'),
+      );
+
+      expect(prisma.paymentAttempt.create).not.toHaveBeenCalled();
+      expect(provider.initializePayment).not.toHaveBeenCalled();
+    });
+
+    it('rejects missing email (both shipping and customer) with BadRequest without fake guest@peykermoda.com fallback', async () => {
+      prisma.order.findUnique.mockResolvedValueOnce(
+        baseValidOrder({
+          shippingAddress: {
+            fullName: 'Zeynep Kaya',
+            phone: '5321234567',
+          },
+          customer: {
+            id: 'cust-f1b',
+            firstName: 'Zeynep',
+            lastName: 'Kaya',
+            email: null,
+            phone: '5321234567',
+          },
+        }),
+      );
+
+      await expect(
+        service.initializePayment('order-f1b-1', '198.51.100.10', {
+          id: 'cust-f1b',
+        }),
+      ).rejects.toThrow(BadRequestException);
+
+      expect(prisma.paymentAttempt.create).not.toHaveBeenCalled();
+      expect(provider.initializePayment).not.toHaveBeenCalled();
+    });
+
+    it('rejects missing IP with BadRequest without 127.0.0.1 fallback', async () => {
+      prisma.order.findUnique.mockResolvedValueOnce(baseValidOrder());
+
+      await expect(
+        service.initializePayment('order-f1b-1', '', { id: 'cust-f1b' }),
+      ).rejects.toThrow(BadRequestException);
+
+      expect(prisma.paymentAttempt.create).not.toHaveBeenCalled();
+      expect(provider.initializePayment).not.toHaveBeenCalled();
+    });
+
+    it('passes req.ip from PaymentController.initializePayment to PaymentService', async () => {
+      const initSpy = jest
+        .spyOn(service, 'initializePayment')
+        .mockResolvedValueOnce({
+          token: 'tok-ip',
+          paymentPageUrl: 'https://pay.example/tok-ip',
+        });
+
+      await controller.initializePayment(
+        { orderId: 'order-ip-1' },
+        { ip: '198.51.100.77', user: { id: 'cust-1' } },
+      );
+
+      expect(initSpy).toHaveBeenCalledWith('order-ip-1', '198.51.100.77', {
+        id: 'cust-1',
+      });
+    });
+
+    it('sends order confirmation email ONCE when payment confirms order and does NOT send for race loser', async () => {
+      const emailService = {
+        sendOrderConfirmation: jest.fn().mockResolvedValue(true),
+      };
+      const serviceWithEmail = new PaymentService(
+        prisma as unknown as PrismaService,
+        provider,
+        configService as unknown as ConfigService,
+        emailService as any,
+      );
+
+      const orderForEmail = baseValidOrder();
+      const attempt = {
+        id: 'att-email-1',
+        orderId: orderForEmail.id,
+        provider: 'iyzico',
+        token: 'tok-email-1',
+        conversationId: `${orderForEmail.id}:att-email-1`,
+        status: PaymentAttemptStatus.INITIALIZED,
+        price: 350,
+        currency: 'TRY',
+        expiresAt: new Date(Date.now() + 30 * 60_000),
+      };
+      const verification = {
+        status: 'SUCCESS' as const,
+        paymentStatus: 'SUCCESS',
+        orderId: orderForEmail.id,
+        basketId: orderForEmail.id,
+        conversationId: attempt.conversationId,
+        transactionId: 'iyz-tx-email-1',
+        price: 350,
+        paidPrice: 350,
+        currency: 'TRY',
+        fraudStatus: 1,
+      };
+
+      // 1) Kazanan işlem (updated.count === 1) -> e-posta bir kez gider
+      prisma.paymentAttempt.findUnique.mockResolvedValueOnce(attempt);
+      prisma.order.findUnique.mockResolvedValueOnce(orderForEmail);
+      tx.order.updateMany.mockResolvedValueOnce({ count: 1 });
+
+      const winnerRes = await serviceWithEmail.processVerificationResult(
+        verification,
+        { source: 'callback', token: 'tok-email-1', ip: '198.51.100.1' },
+      );
+
+      expect(winnerRes.status).toBe('success');
+      expect(emailService.sendOrderConfirmation).toHaveBeenCalledTimes(1);
+      expect(emailService.sendOrderConfirmation).toHaveBeenCalledWith(
+        'zeynep@example.com',
+        expect.objectContaining({
+          orderNumber: 'PM-2026-F1B',
+          customerName: 'Zeynep Kaya',
+          totalAmount: 350,
+          items: [{ name: 'İpek Elbise', quantity: 2, price: 350 }],
+          shippingAddress: 'İstiklal Cd. No:5, Beyoğlu/İstanbul',
+        }),
+      );
+
+      // 2) Yarışta kaybeden / tekrarlayan webhook (updated.count === 0) -> e-posta GÖNDERİLMEZ
+      prisma.paymentAttempt.findUnique.mockResolvedValueOnce(attempt);
+      prisma.order.findUnique
+        .mockResolvedValueOnce(orderForEmail)
+        .mockResolvedValueOnce({
+          ...orderForEmail,
+          status: OrderStatus.CONFIRMED,
+          paymentStatus: PaymentStatus.COMPLETED,
+        });
+      tx.order.updateMany.mockResolvedValueOnce({ count: 0 });
+      prisma.payment.findFirst.mockResolvedValueOnce({
+        id: 'pay-existing',
+        orderId: orderForEmail.id,
+        kind: PaymentKind.CHARGE,
+        status: PaymentStatus.COMPLETED,
+        reference: 'iyz-tx-email-1',
+      });
+
+      const loserRes = await serviceWithEmail.processVerificationResult(
+        verification,
+        { source: 'webhook', token: 'tok-email-1', ip: '198.51.100.2' },
+      );
+
+      expect(loserRes.status).toBe('success');
+      expect(emailService.sendOrderConfirmation).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not block processVerificationResult on slow confirmation email and catches email rejections safely (O3)', async () => {
+      let rejectEmail!: (err: Error) => void;
+      const pendingEmailPromise = new Promise<boolean>((_resolve, reject) => {
+        rejectEmail = reject;
+      });
+      const emailService = {
+        sendOrderConfirmation: jest.fn().mockReturnValue(pendingEmailPromise),
+      };
+      const serviceWithEmail = new PaymentService(
+        prisma as unknown as PrismaService,
+        provider,
+        configService as unknown as ConfigService,
+        emailService as any,
+      );
+      const warnSpy = jest
+        .spyOn((serviceWithEmail as any).logger, 'warn')
+        .mockImplementation(() => undefined);
+
+      const orderForEmail = baseValidOrder();
+      const attempt = {
+        id: 'att-email-async-1',
+        orderId: orderForEmail.id,
+        provider: 'iyzico',
+        token: 'tok-email-async-1',
+        conversationId: `${orderForEmail.id}:att-email-async-1`,
+        status: PaymentAttemptStatus.INITIALIZED,
+        price: 350,
+        currency: 'TRY',
+        expiresAt: new Date(Date.now() + 30 * 60_000),
+      };
+      const verification = {
+        status: 'SUCCESS' as const,
+        paymentStatus: 'SUCCESS',
+        orderId: orderForEmail.id,
+        basketId: orderForEmail.id,
+        conversationId: attempt.conversationId,
+        transactionId: 'iyz-tx-email-async-1',
+        price: 350,
+        paidPrice: 350,
+        currency: 'TRY',
+        fraudStatus: 1,
+      };
+
+      prisma.paymentAttempt.findUnique.mockResolvedValueOnce(attempt);
+      prisma.order.findUnique.mockResolvedValueOnce(orderForEmail);
+      tx.order.updateMany.mockResolvedValueOnce({ count: 1 });
+
+      // E-posta henüz tamamlanmadan processVerificationResult dönmeli
+      const res = await serviceWithEmail.processVerificationResult(
+        verification,
+        { source: 'callback', token: 'tok-email-async-1', ip: '198.51.100.1' },
+      );
+
+      expect(res.status).toBe('success');
+      expect(emailService.sendOrderConfirmation).toHaveBeenCalledTimes(1);
+
+      // E-posta reject olduğunda unhandled rejection oluşmamalı, warn loglanmalı
+      rejectEmail(new Error('SMTP timeout'));
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(warnSpy).toHaveBeenCalledWith(
+        expect.stringContaining('SMTP timeout'),
+      );
     });
   });
 });

@@ -5,11 +5,14 @@ import {
   IsNumber,
   IsInt,
   Min,
+  Max,
+  MaxLength,
   IsUUID,
   IsArray,
+  ArrayNotEmpty,
+  ArrayMaxSize,
   ValidateNested,
   IsEmail,
-  IsEnum,
   IsIn,
   IsBoolean,
   IsBooleanString,
@@ -17,6 +20,12 @@ import {
 import { ApiProperty, ApiPropertyOptional, PartialType } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import { PaymentMethod } from '@prisma/client';
+
+export const ALLOWED_CHECKOUT_PAYMENT_METHODS = [
+  PaymentMethod.CASH,
+  PaymentMethod.CREDIT_CARD,
+  PaymentMethod.BANK_TRANSFER,
+] as const;
 
 // ========== CART ==========
 
@@ -28,18 +37,22 @@ export class CartItemDto {
   @ApiProperty({ example: 1 })
   @IsInt()
   @Min(1)
+  @Max(99)
   quantity: number;
 }
 
 export class UpdateCartDto {
   @ApiProperty({ type: [CartItemDto] })
   @IsArray()
+  @ArrayNotEmpty({ message: 'Sepet boş olamaz' })
+  @ArrayMaxSize(50, { message: 'Sepette en fazla 50 ürün bulunabilir' })
   @ValidateNested({ each: true })
   @Type(() => CartItemDto)
   items: CartItemDto[];
 
   @ApiPropertyOptional({ example: 'SUMMER20' })
   @IsString()
+  @MaxLength(64)
   @IsOptional()
   couponCode?: string;
 }
@@ -49,32 +62,43 @@ export class UpdateCartDto {
 export class ShippingAddressDto {
   @ApiProperty({ example: 'Ahmet Yılmaz' })
   @IsString()
+  @IsNotEmpty({ message: 'Ad soyad zorunludur' })
+  @MaxLength(100)
   fullName: string;
 
   @ApiProperty({ example: '05551234567' })
   @IsString()
+  @IsNotEmpty({ message: 'Telefon numarası zorunludur' })
+  @MaxLength(20)
   phone: string;
 
   @ApiPropertyOptional({ example: 'ahmet@email.com' })
   @IsEmail()
+  @MaxLength(254)
   @IsOptional()
   email?: string;
 
   @ApiProperty({ example: 'Atatürk Mah. Cumhuriyet Cad. No:123' })
   @IsString()
+  @IsNotEmpty({ message: 'Açık adres zorunludur' })
+  @MaxLength(500)
   address: string;
 
   @ApiProperty({ example: 'İstanbul' })
   @IsString()
+  @IsNotEmpty({ message: 'Şehir zorunludur' })
+  @MaxLength(100)
   city: string;
 
   @ApiPropertyOptional({ example: 'Kadıköy' })
   @IsString()
+  @MaxLength(100)
   @IsOptional()
   district?: string;
 
   @ApiPropertyOptional({ example: '34000' })
   @IsString()
+  @MaxLength(20)
   @IsOptional()
   postalCode?: string;
 }
@@ -82,6 +106,8 @@ export class ShippingAddressDto {
 export class CheckoutDto {
   @ApiProperty({ type: [CartItemDto] })
   @IsArray()
+  @ArrayNotEmpty({ message: 'Sipariş kalemleri boş olamaz' })
+  @ArrayMaxSize(50, { message: 'Bir siparişte en fazla 50 ürün bulunabilir' })
   @ValidateNested({ each: true })
   @Type(() => CartItemDto)
   items: CartItemDto[];
@@ -91,17 +117,24 @@ export class CheckoutDto {
   @Type(() => ShippingAddressDto)
   shippingAddress: ShippingAddressDto;
 
-  @ApiProperty({ enum: PaymentMethod, example: 'CREDIT_CARD' })
-  @IsEnum(PaymentMethod)
+  @ApiProperty({
+    enum: ALLOWED_CHECKOUT_PAYMENT_METHODS,
+    example: 'CREDIT_CARD',
+  })
+  @IsIn(ALLOWED_CHECKOUT_PAYMENT_METHODS, {
+    message: 'Geçersiz ödeme yöntemi',
+  })
   paymentMethod: PaymentMethod;
 
   @ApiPropertyOptional({ example: 'SUMMER20' })
   @IsString()
+  @MaxLength(64)
   @IsOptional()
   couponCode?: string;
 
   @ApiPropertyOptional({ example: 'Lütfen kapıya bırakın' })
   @IsString()
+  @MaxLength(1000)
   @IsOptional()
   notes?: string;
 }
@@ -186,33 +219,40 @@ export class StoreProductQueryDto {
 export class CustomerLoginDto {
   @ApiProperty({ example: 'musteri@example.com' })
   @IsEmail()
+  @MaxLength(254)
   email: string;
 
   @ApiProperty({ example: 'Sifre123!' })
   @IsString()
+  @MaxLength(128)
   password: string;
 }
 
 export class CustomerRegisterDto {
   @ApiProperty({ example: 'Ahmet' })
   @IsString()
+  @MaxLength(100)
   firstName: string;
 
   @ApiProperty({ example: 'Yılmaz' })
   @IsString()
+  @MaxLength(100)
   lastName: string;
 
   @ApiProperty({ example: 'ahmet@example.com' })
   @IsEmail()
+  @MaxLength(254)
   email: string;
 
   @ApiPropertyOptional({ example: '05551234567' })
   @IsString()
+  @MaxLength(20)
   @IsOptional()
   phone?: string;
 
   @ApiProperty({ example: 'Sifre123!' })
   @IsString()
+  @MaxLength(128)
   password: string;
 }
 

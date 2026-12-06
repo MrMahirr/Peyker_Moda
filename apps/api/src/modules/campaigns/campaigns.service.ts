@@ -12,7 +12,7 @@ import {
   UpdateCampaignDto,
   CreateCouponDto,
   UpdateCouponDto,
-  ValidateCouponDto,
+  ValidateCouponInput,
 } from './dto';
 import {
   DEFAULT_BUSINESS_TIMEZONE,
@@ -388,7 +388,7 @@ export class CampaignsService {
    * Kupon veya kodlu kampanya doğrula
    */
   async validateCoupon(
-    validateDto: ValidateCouponDto,
+    validateDto: ValidateCouponInput,
     client: Prisma.TransactionClient | PrismaService = this.prisma,
   ) {
     const normalizedCode = validateDto.code.trim().toUpperCase();
@@ -439,7 +439,10 @@ export class CampaignsService {
       const hasScope = productIds.length > 0 || categoryIds.length > 0;
 
       if (hasScope) {
-        if (!Array.isArray(validateDto.items) || validateDto.items.length === 0) {
+        if (
+          !Array.isArray(validateDto.items) ||
+          validateDto.items.length === 0
+        ) {
           eligibleSubtotalCents = 0;
         } else {
           eligibleSubtotalCents = validateDto.items
@@ -453,7 +456,10 @@ export class CampaignsService {
               (sum, item) => sum + Math.max(0, toCents(Number(item.total))),
               0,
             );
-          eligibleSubtotalCents = Math.min(eligibleSubtotalCents, cartTotalCents);
+          eligibleSubtotalCents = Math.min(
+            eligibleSubtotalCents,
+            cartTotalCents,
+          );
         }
 
         if (eligibleSubtotalCents <= 0) {
@@ -588,10 +594,7 @@ export class CampaignsService {
               },
             ]
           : coupon.usageLimit !== null && coupon.usageLimit !== undefined
-            ? [
-                { usageLimit: null },
-                { usageCount: { lt: coupon.usageLimit } },
-              ]
+            ? [{ usageLimit: null }, { usageCount: { lt: coupon.usageLimit } }]
             : [{ usageLimit: null }];
 
       const updated = await client.coupon.updateMany({

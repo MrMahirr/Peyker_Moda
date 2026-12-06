@@ -1,15 +1,23 @@
-import { BadRequestException, ConflictException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  ValidationPipe,
+} from '@nestjs/common';
+import { GUARDS_METADATA } from '@nestjs/common/constants';
 import { ConfigService } from '@nestjs/config';
 import { DiscountType, OrderStatus } from '@prisma/client';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import { PrismaService } from '../../prisma/prisma.service';
+import { OptionalCustomerJwtAuthGuard } from '../../common/guards';
+import { CampaignsController } from './campaigns.controller';
 import { CampaignsService } from './campaigns.service';
 import {
   CreateCampaignDto,
   CreateCouponDto,
   UpdateCampaignDto,
   UpdateCouponDto,
+  ValidateCouponDto,
 } from './dto';
 
 describe('CampaignsService', () => {
@@ -404,9 +412,9 @@ describe('CampaignsService', () => {
         endDate: '2026-06-30',
       });
       const badCampaignErrors = await validate(badCampaign);
-      expect(badCampaignErrors.some((e) => e.property === 'discountValue')).toBe(
-        true,
-      );
+      expect(
+        badCampaignErrors.some((e) => e.property === 'discountValue'),
+      ).toBe(true);
 
       const badCoupon = plainToInstance(CreateCouponDto, {
         code: 'OVER100',
@@ -553,7 +561,11 @@ describe('CampaignsService', () => {
       prisma.coupon.updateMany.mockResolvedValueOnce({ count: 0 });
 
       await expect(
-        service.useCoupon('limit1', prisma as unknown as PrismaService, 'cust-1'),
+        service.useCoupon(
+          'limit1',
+          prisma as unknown as PrismaService,
+          'cust-1',
+        ),
       ).rejects.toThrow(new BadRequestException('Kupon kullanım limiti doldu'));
 
       expect(prisma.coupon.updateMany).toHaveBeenCalledWith({
@@ -570,10 +582,12 @@ describe('CampaignsService', () => {
       const now = new Date();
       const callOrder: string[] = [];
       const txMock = {
-        $queryRaw: jest.fn((strings: TemplateStringsArray, ...values: unknown[]) => {
-          callOrder.push(`lock:${strings.join('$')}:${values.join(',')}`);
-          return Promise.resolve([{ id: 'cp-lock' }]);
-        }),
+        $queryRaw: jest.fn(
+          (strings: TemplateStringsArray, ...values: unknown[]) => {
+            callOrder.push(`lock:${strings.join('$')}:${values.join(',')}`);
+            return Promise.resolve([{ id: 'cp-lock' }]);
+          },
+        ),
         coupon: {
           findUnique: jest.fn(() => {
             callOrder.push('coupon.findUnique');
@@ -622,10 +636,12 @@ describe('CampaignsService', () => {
       const now = new Date();
       const callOrder: string[] = [];
       const txMock = {
-        $queryRaw: jest.fn((strings: TemplateStringsArray, ...values: unknown[]) => {
-          callOrder.push(`lock:${strings.join('$')}:${values.join(',')}`);
-          return Promise.resolve([]);
-        }),
+        $queryRaw: jest.fn(
+          (strings: TemplateStringsArray, ...values: unknown[]) => {
+            callOrder.push(`lock:${strings.join('$')}:${values.join(',')}`);
+            return Promise.resolve([]);
+          },
+        ),
         coupon: {
           findUnique: jest.fn(() => {
             callOrder.push('coupon.findUnique');
@@ -662,6 +678,66 @@ describe('CampaignsService', () => {
         'lock:SELECT id FROM campaigns WHERE code = $ FOR UPDATE:CAMP1',
         'campaign.findUnique',
       ]);
+    });
+  });
+
+  describe('A6 - POST /coupons/validate hardening', () => {
+    it('rejects customerId in ValidateCouponDto via ValidationPipe', async () => {
+      const pipe = new ValidationPipe({
+        whitelist: true,
+        forbidNonWhitelisted: true,
+        transform: true,
+      });
+
+      await expect(
+        pipe.transform(
+          {
+            code: 'SUMMER20',
+            cartTotal: 500,
+            customerId: '11111111-1111-4111-8111-111111111111',
+          },
+          { type: 'body', metatype: ValidateCouponDto },
+        ),
+      ).rejects.toBeInstanceOf(BadRequestException);
+    });
+
+    it('uses OptionalCustomerJwtAuthGuard, 10/min throttle, and ignores body customerId in favor of req.user.id', async () => {
+      const handler = CampaignsController.prototype.validateCoupon;
+      const guards =
+        (Reflect.getMetadata(GUARDS_METADATA, handler) as unknown[]) ?? [];
+      expect(guards).toContain(OptionalCustomerJwtAuthGuard);
+      expect(Reflect.getMetadata('THROTTLER:LIMITdefault', handler)).toBe(10);
+      expect(Reflect.getMetadata('THROTTLER:TTLdefault', handler)).toBe(60000);
+
+      const mockValidate = jest.fn().mockResolvedValue({ valid: true });
+      const controller = new CampaignsController({
+        validateCoupon: mockValidate,
+      } as unknown as CampaignsService);
+
+      // Anonymous request with forged customerId in body must NOT pass customerId
+      await controller.validateCoupon({}, {
+        code: 'SUMMER20',
+        cartTotal: 300,
+        customerId: 'forged-victim-id',
+      } as unknown as ValidateCouponDto);
+      expect(mockValidate).toHaveBeenLastCalledWith({
+        code: 'SUMMER20',
+        cartTotal: 300,
+        items: undefined,
+      });
+
+      // Authenticated customer uses req.user.id only
+      await controller.validateCoupon({ user: { id: 'real-customer-id' } }, {
+        code: 'SUMMER20',
+        cartTotal: 300,
+        customerId: 'forged-victim-id',
+      } as unknown as ValidateCouponDto);
+      expect(mockValidate).toHaveBeenLastCalledWith({
+        code: 'SUMMER20',
+        cartTotal: 300,
+        items: undefined,
+        customerId: 'real-customer-id',
+      });
     });
   });
 });

@@ -39,6 +39,7 @@ import {
   calculateStorefrontPrice,
   calculateStorefrontProductHeadlinePrice,
   fromCents,
+  sanitizePdfFilenameSegment,
   toCents,
 } from '../../common/utils';
 import {
@@ -70,6 +71,17 @@ import { CollectionsService } from '../collections/collections.service';
 import { NOT_DELETED } from '../products/products.constants';
 import { PaymentService } from '../payment/payment.service';
 import { ORDER_RESERVATION_HOURS } from '../../config/env.validation';
+import {
+  STOREFRONT_ACTIVE_IN_STOCK_VARIANT_WHERE,
+  STOREFRONT_CUSTOMER_ORDER_SELECT,
+  STOREFRONT_PRODUCT_DETAIL_SELECT,
+  STOREFRONT_PRODUCT_LIST_SELECT,
+  STOREFRONT_RELATED_PRODUCT_SELECT,
+  STOREFRONT_TRACK_ORDER_SELECT,
+  toPublicCustomer,
+  toStorefrontCustomerOrder,
+  toTrackedOrder,
+} from './storefront.mappers';
 
 export { ORDER_RESERVATION_HOURS };
 
@@ -173,6 +185,12 @@ export class StorefrontService {
       );
     }
 
+    if (payload.email_verified !== true) {
+      throw new UnauthorizedException(
+        'Google hesabınızın e-posta adresi doğrulanmamış.',
+      );
+    }
+
     const email = payload.email;
     const googleId = payload.sub;
     const firstName = payload.given_name || 'Google';
@@ -219,13 +237,7 @@ export class StorefrontService {
 
     return {
       accessToken,
-      user: {
-        id: customer.id,
-        firstName: customer.firstName,
-        lastName: customer.lastName,
-        email: customer.email,
-        phone: customer.phone,
-      },
+      user: toPublicCustomer(customer),
     };
   }
 
@@ -269,13 +281,7 @@ export class StorefrontService {
 
     return {
       accessToken,
-      user: {
-        id: customer.id,
-        firstName: customer.firstName,
-        lastName: customer.lastName,
-        email: customer.email,
-        phone: customer.phone,
-      },
+      user: toPublicCustomer(customer),
     };
   }
 
@@ -327,8 +333,9 @@ export class StorefrontService {
   async getAttributes(categorySlug?: string) {
     // Tüm varyantlardan benzersiz beden ve renkleri çek
     const where: any = {
-      stock: { gt: 0 },
+      ...STOREFRONT_ACTIVE_IN_STOCK_VARIANT_WHERE,
       product: {
+        isActive: true,
         ...NOT_DELETED,
         ...(categorySlug ? { category: { slug: categorySlug } } : {}),
       },
@@ -436,27 +443,7 @@ export class StorefrontService {
       include: {
         products: {
           where: { isActive: true, ...NOT_DELETED },
-          select: {
-            id: true,
-            name: true,
-            slug: true,
-            description: true,
-            basePrice: true,
-            salePrice: true,
-            images: true,
-            category: { select: { id: true, name: true, slug: true } },
-            variants: {
-              where: { stock: { gt: 0 } },
-              select: {
-                id: true,
-                size: true,
-                color: true,
-                stock: true,
-                price: true,
-              },
-            },
-            _count: { select: { variants: true } },
-          },
+          select: STOREFRONT_PRODUCT_LIST_SELECT,
         },
       },
     });
@@ -534,7 +521,7 @@ export class StorefrontService {
     if (query.sizes || query.colors) {
       where.variants = {
         some: {
-          stock: { gt: 0 },
+          ...STOREFRONT_ACTIVE_IN_STOCK_VARIANT_WHERE,
         },
       };
       if (query.sizes) {
@@ -551,27 +538,7 @@ export class StorefrontService {
       this.getActivePriceLists(customerGroupId),
     ]);
 
-    const productSelect = {
-      id: true,
-      name: true,
-      slug: true,
-      description: true,
-      basePrice: true,
-      salePrice: true,
-      images: true,
-      category: { select: { id: true, name: true, slug: true } },
-      variants: {
-        where: { stock: { gt: 0 } },
-        select: {
-          id: true,
-          size: true,
-          color: true,
-          stock: true,
-          price: true,
-        },
-      },
-      _count: { select: { variants: true } },
-    } as const;
+    const productSelect = STOREFRONT_PRODUCT_LIST_SELECT;
 
     const usesComputedPrice =
       query.sort === 'price_asc' ||
@@ -749,21 +716,7 @@ export class StorefrontService {
 
     const product = await this.prisma.product.findFirst({
       where: { slug, isActive: true, ...NOT_DELETED },
-      include: {
-        category: { select: { id: true, name: true, slug: true } },
-        variants: {
-          where: { stock: { gt: 0 } },
-          select: {
-            id: true,
-            sku: true,
-            size: true,
-            color: true,
-            stock: true,
-            price: true,
-          },
-          orderBy: [{ size: 'asc' }, { color: 'asc' }],
-        },
-      },
+      select: STOREFRONT_PRODUCT_DETAIL_SELECT,
     });
 
     if (!product) {
@@ -777,34 +730,22 @@ export class StorefrontService {
     });
 
     // İlgili ürünler
-    const relatedProducts = await this.prisma.product.findMany({
-      where: {
-        categoryId: product.categoryId,
-        id: { not: product.id },
-        isActive: true,
-        ...NOT_DELETED,
-      },
-      take: 4,
-      select: {
-        id: true,
-        name: true,
-        slug: true,
-        basePrice: true,
-        salePrice: true,
-        images: true,
-        category: { select: { id: true, name: true, slug: true } },
-        variants: {
-          where: { stock: { gt: 0 } },
-          select: {
-            id: true,
-            size: true,
-            color: true,
-            stock: true,
-            price: true,
+    const productCategoryId =
+      product.category?.id ??
+      (product as { categoryId?: string | null }).categoryId ??
+      null;
+    const relatedProducts = productCategoryId
+      ? await this.prisma.product.findMany({
+          where: {
+            categoryId: productCategoryId,
+            id: { not: product.id },
+            isActive: true,
+            ...NOT_DELETED,
           },
-        },
-      },
-    });
+          take: 4,
+          select: STOREFRONT_RELATED_PRODUCT_SELECT,
+        })
+      : [];
 
     const headlinePricing = calculateStorefrontProductHeadlinePrice(
       product,
@@ -820,7 +761,11 @@ export class StorefrontService {
         variant.price,
       );
       return {
-        ...variant,
+        id: variant.id,
+        sku: variant.sku,
+        size: variant.size,
+        color: variant.color,
+        stock: variant.stock,
         price: variantPricing.finalPrice,
         listPrice: variantPricing.basePrice,
       };
@@ -833,7 +778,15 @@ export class StorefrontService {
     );
 
     return {
-      ...product,
+      id: product.id,
+      name: product.name,
+      slug: product.slug,
+      description: product.description,
+      sku: product.sku,
+      brand: product.brand,
+      images: product.images,
+      createdAt: product.createdAt,
+      category: product.category,
       basePrice: headlinePricing.basePrice,
       salePrice: headlinePricing.effectiveSalePrice,
       variants: pricedVariants,
@@ -874,8 +827,7 @@ export class StorefrontService {
       },
     });
 
-    const { password, ...result } = updated;
-    return result;
+    return toPublicCustomer(updated);
   }
 
   // ========== HOME / SETTINGS ==========
@@ -891,7 +843,7 @@ export class StorefrontService {
     ]);
 
     const favorites = await this.prisma.favorite.findMany({
-      where: { customerId, product: NOT_DELETED },
+      where: { customerId, product: { isActive: true, ...NOT_DELETED } },
       include: {
         product: {
           select: {
@@ -903,7 +855,7 @@ export class StorefrontService {
             images: true,
             category: { select: { id: true, name: true, slug: true } },
             variants: {
-              where: { stock: { gt: 0 } },
+              where: STOREFRONT_ACTIVE_IN_STOCK_VARIANT_WHERE,
               select: { price: true },
             },
           },
@@ -1133,7 +1085,13 @@ export class StorefrontService {
     for (const item of items) {
       const variant = await this.prisma.variant.findFirst({
         where: { id: item.variantId, product: NOT_DELETED },
-        include: {
+        select: {
+          id: true,
+          size: true,
+          color: true,
+          stock: true,
+          price: true,
+          isActive: true,
           product: {
             select: {
               id: true,
@@ -1143,6 +1101,7 @@ export class StorefrontService {
               basePrice: true,
               salePrice: true,
               categoryId: true,
+              isActive: true,
             },
           },
         },
@@ -1150,6 +1109,12 @@ export class StorefrontService {
 
       if (!variant) {
         throw new BadRequestException(`Ürün bulunamadı: ${item.variantId}`);
+      }
+
+      if (variant.isActive === false || variant.product.isActive === false) {
+        throw new BadRequestException(
+          `Ürün şu an satışta değil: ${variant.product.name}`,
+        );
       }
 
       if (variant.stock < item.quantity) {
@@ -1169,9 +1134,19 @@ export class StorefrontService {
       const itemTotal = fromCents(itemTotalCents);
       subtotalCents += itemTotalCents;
 
+      const publicCartProduct = {
+        id: variant.product.id,
+        name: variant.product.name,
+        slug: variant.product.slug,
+        images: variant.product.images,
+        basePrice: variant.product.basePrice,
+        salePrice: variant.product.salePrice,
+        categoryId: variant.product.categoryId,
+      };
+
       cartItems.push({
         variantId: variant.id,
-        product: variant.product,
+        product: publicCartProduct,
         variant: { size: variant.size, color: variant.color },
         quantity: item.quantity,
         unitPrice: price,
@@ -1476,15 +1451,19 @@ export class StorefrontService {
         const stockUpdate = await tx.variant.updateMany({
           where: {
             id: variantId,
+            isActive: true,
             stock: { gte: quantity },
-            product: NOT_DELETED,
+            product: {
+              ...NOT_DELETED,
+              isActive: true,
+            },
           },
           data: { stock: { decrement: quantity } },
         });
 
         if (stockUpdate.count !== 1) {
           throw new BadRequestException(
-            `Yetersiz stok veya urun bulunamadi: ${variantId}`,
+            `Yetersiz stok veya ürün satışta değil: ${variantId}`,
           );
         }
       }
@@ -1533,18 +1512,7 @@ export class StorefrontService {
   async getCustomerOrders(customerId: string) {
     const orders = await this.prisma.order.findMany({
       where: { customerId },
-      include: {
-        items: {
-          include: {
-            variant: {
-              include: {
-                product: { select: { name: true, images: true } },
-              },
-            },
-          },
-        },
-        payments: true,
-      },
+      select: STOREFRONT_CUSTOMER_ORDER_SELECT,
       orderBy: { createdAt: 'desc' },
     });
 
@@ -1552,10 +1520,9 @@ export class StorefrontService {
       orders.map((order) => order.id),
     );
 
-    return orders.map((order) => ({
-      ...order,
-      returnInfo: returnSummaries.get(order.id),
-    }));
+    return orders.map((order) =>
+      toStorefrontCustomerOrder(order, returnSummaries.get(order.id)),
+    );
   }
 
   /**
@@ -1567,47 +1534,17 @@ export class StorefrontService {
         orderNumber,
         customer: { phone },
       },
-      include: {
-        items: {
-          include: {
-            variant: {
-              include: {
-                product: { select: { name: true, images: true } },
-              },
-            },
-          },
-        },
-        returns: {
-          where: { status: { not: 'REJECTED' } },
-          include: { items: true },
-          orderBy: { createdAt: 'desc' },
-        },
-      },
+      select: STOREFRONT_TRACK_ORDER_SELECT,
     });
 
     if (!order) {
       throw new NotFoundException('Sipariş bulunamadı');
     }
 
-    return {
-      id: order.id,
-      orderNumber: order.orderNumber,
-      status: order.status,
-      paymentStatus: order.paymentStatus,
-      totalAmount: order.totalAmount,
-      reservationExpiresAt: order.reservationExpiresAt ?? null,
-      createdAt: order.createdAt,
-      returnInfo: await this.returnsService.getOrderReturnSummary(order.id),
-      items: order.items.map((item) => ({
-        product: item.variant.product.name,
-        variantId: item.variantId,
-        image: (item.variant.product.images as any)?.[0],
-        size: item.variant.size,
-        color: item.variant.color,
-        quantity: item.quantity,
-        price: item.total,
-      })),
-    };
+    const returnInfo = await this.returnsService.getOrderReturnSummary(
+      order.id,
+    );
+    return toTrackedOrder(order, returnInfo);
   }
 
   async createReturn(
@@ -1618,7 +1555,10 @@ export class StorefrontService {
     return this.returnsService.createCustomerReturn(customerId, orderId, body);
   }
 
-  async getOrderInvoice(customerId: string, orderId: string) {
+  private async resolveEligibleOrderInvoice(
+    customerId: string,
+    orderId: string,
+  ) {
     const order = await this.prisma.order.findFirst({
       where: {
         customerId,
@@ -1627,7 +1567,9 @@ export class StorefrontService {
       include: { invoice: true },
     });
 
-    if (!order) throw new NotFoundException('Sipariş bulunamadı');
+    if (!order) {
+      throw new NotFoundException('Sipariş bulunamadı');
+    }
 
     const isEligibleStatus =
       order.status === OrderStatus.DELIVERED ||
@@ -1642,34 +1584,48 @@ export class StorefrontService {
       order.invoice ||
       (await this.invoicesService.create({ orderId: order.id }));
     const pdfPath = await this.invoicesService.getPdfPath(invoice.id);
-    const updatedInvoice = await this.prisma.invoice.findUnique({
-      where: { id: invoice.id },
-    });
-    const pdfFileName = pdfPath.replace(/\\/g, '/').split('/').pop();
-    const pdfUrl =
-      updatedInvoice?.pdfUrl ||
-      invoice.pdfUrl ||
-      (pdfFileName ? `/uploads/invoices/${pdfFileName}` : null);
+
+    return { order, invoice, pdfPath };
+  }
+
+  async getOrderInvoice(customerId: string, orderId: string) {
+    const { order, pdfPath } = await this.resolveEligibleOrderInvoice(
+      customerId,
+      orderId,
+    );
+
+    if (!pdfPath) {
+      return {
+        success: false,
+        downloadPath: null,
+        message: 'Fatura PDF dosyası oluşturulamadı.',
+      };
+    }
 
     return {
-      success: Boolean(pdfUrl),
-      url: pdfUrl,
-      message: updatedInvoice?.pdfUrl
-        ? undefined
-        : 'Fatura PDF dosyası oluşturulamadı.',
+      success: true,
+      downloadPath: `/store/orders/${order.id}/invoice/pdf`,
     };
+  }
 
-    /*
-        if (!updatedInvoice?.pdfUrl) {
-            return {
-                success: false,
-                url: null,
-                message: 'Faturanız henüz sistemde PDF olarak oluşturulmamış. Lütfen daha sonra tekrar deneyin.'
-            };
-        }
+  async getOrderInvoicePdf(customerId: string, orderId: string) {
+    const { order, pdfPath } = await this.resolveEligibleOrderInvoice(
+      customerId,
+      orderId,
+    );
 
+    if (!pdfPath) {
+      throw new NotFoundException('Fatura PDF dosyası bulunamadı');
     }
-        */
+
+    const safeOrderNumber = sanitizePdfFilenameSegment(
+      order.orderNumber || order.id,
+    );
+
+    return {
+      filePath: pdfPath,
+      filename: `fatura-${safeOrderNumber}.pdf`,
+    };
   }
 
   private getCartVariantQuantities(items: CartItemDto[]): Map<string, number> {

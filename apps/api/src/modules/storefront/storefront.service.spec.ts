@@ -1,8 +1,16 @@
 import {
   BadRequestException,
   NotFoundException,
+  UnauthorizedException,
   ValidationPipe,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { OAuth2Client } from 'google-auth-library';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+import { PassThrough } from 'stream';
+import type { Response } from 'express';
 import {
   OrderStatus,
   PaymentKind,
@@ -17,7 +25,19 @@ import {
   normalizeGuestIdentity,
 } from './storefront.service';
 import { StorefrontController } from './storefront.controller';
-import { CreateCustomerAddressDto, UpdateCustomerAddressDto } from './dto';
+import { CustomerJwtStrategy } from './strategies/customer-jwt.strategy';
+import {
+  CUSTOMER_AUTH_SELECT,
+  STOREFRONT_CUSTOMER_ORDER_SELECT,
+  STOREFRONT_PRODUCT_DETAIL_SELECT,
+  STOREFRONT_TRACK_ORDER_SELECT,
+} from './storefront.mappers';
+import {
+  CheckoutDto,
+  CreateCustomerAddressDto,
+  UpdateCartDto,
+  UpdateCustomerAddressDto,
+} from './dto';
 import { PrismaService } from '../../prisma/prisma.service';
 import { CampaignsService } from '../campaigns/campaigns.service';
 import { PriceListsService } from '../price-lists/price-lists.service';
@@ -33,7 +53,11 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
   let service: StorefrontService;
   let tx: {
     order: { findUnique: jest.Mock; create: jest.Mock };
-    customer: { findUnique: jest.Mock; findFirst: jest.Mock; create: jest.Mock };
+    customer: {
+      findUnique: jest.Mock;
+      findFirst: jest.Mock;
+      create: jest.Mock;
+    };
     variant: { updateMany: jest.Mock };
     $executeRaw: jest.Mock;
   };
@@ -45,7 +69,12 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
       findFirst: jest.Mock;
       update: jest.Mock;
     };
-    customer: { findUnique: jest.Mock; findFirst: jest.Mock };
+    customer: {
+      findUnique: jest.Mock;
+      findFirst: jest.Mock;
+      update: jest.Mock;
+      create: jest.Mock;
+    };
     customerAddress: {
       count: jest.Mock;
       updateMany: jest.Mock;
@@ -53,10 +82,16 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
       findFirst: jest.Mock;
       update: jest.Mock;
     };
-    order: { findFirst: jest.Mock };
+    order: { findFirst: jest.Mock; findMany: jest.Mock };
     invoice: { findUnique: jest.Mock };
     $transaction: jest.Mock;
   };
+  let returnsService: {
+    getOrderReturnSummaries: jest.Mock;
+    getOrderReturnSummary: jest.Mock;
+  };
+  let jwtService: { sign: jest.Mock };
+  let configService: { get: jest.Mock };
   let invoicesService: { create: jest.Mock; getPdfPath: jest.Mock };
   let taxSettingsService: { getTaxRate: jest.Mock };
   let campaignsService: {
@@ -109,11 +144,15 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
       customer: {
         findUnique: jest.fn().mockResolvedValue(null),
         findFirst: jest.fn().mockResolvedValue(null),
+        update: jest.fn(),
+        create: jest.fn(),
       },
       customerAddress: {
         count: jest.fn().mockResolvedValue(0),
         updateMany: jest.fn().mockResolvedValue({ count: 0 }),
-        create: jest.fn(({ data }) => Promise.resolve({ id: 'addr-1', ...data })),
+        create: jest.fn(({ data }) =>
+          Promise.resolve({ id: 'addr-1', ...data }),
+        ),
         findFirst: jest.fn(),
         update: jest.fn(({ where, data }) =>
           Promise.resolve({ id: where.id, ...data }),
@@ -121,12 +160,25 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
       },
       order: {
         findFirst: jest.fn(),
+        findMany: jest.fn().mockResolvedValue([]),
       },
       invoice: {
         findUnique: jest.fn(),
       },
       $transaction: jest.fn((cb: (client: typeof tx) => Promise<unknown>) =>
         cb(tx),
+      ),
+    };
+    returnsService = {
+      getOrderReturnSummaries: jest.fn().mockResolvedValue(new Map()),
+      getOrderReturnSummary: jest.fn().mockResolvedValue(undefined),
+    };
+    jwtService = {
+      sign: jest.fn().mockReturnValue('mock-jwt-token'),
+    };
+    configService = {
+      get: jest.fn((key: string) =>
+        key === 'app.googleClientId' ? 'test-google-client-id' : undefined,
       ),
     };
     invoicesService = {
@@ -152,12 +204,12 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
       prisma as unknown as PrismaService,
       campaignsService as unknown as CampaignsService,
       { sendOrderConfirmation: jest.fn().mockResolvedValue(undefined) } as any,
-      {} as any,
-      {} as any,
+      jwtService as any,
+      configService as any,
       {} as any,
       {} as any,
       invoicesService as any,
-      {} as any,
+      returnsService as any,
       priceListsService as unknown as PriceListsService,
       {} as any,
       paymentService as unknown as PaymentService,
@@ -248,7 +300,9 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
 
     const listing = await service.getProducts({});
     const detail = await service.getProductBySlug('elbise');
-    const cart = await service.calculateCart([{ variantId: 'var-1', quantity: 1 }]);
+    const cart = await service.calculateCart([
+      { variantId: 'var-1', quantity: 1 },
+    ]);
     const checkoutRes = await service.checkout({
       items: [{ variantId: 'var-1', quantity: 1 }],
       shippingAddress: {
@@ -315,12 +369,16 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
 
     const listing = await service.getProducts({});
     const detail = await service.getProductBySlug('elbise');
-    const cart = await service.calculateCart([{ variantId: 'var-1', quantity: 1 }]);
+    const cart = await service.calculateCart([
+      { variantId: 'var-1', quantity: 1 },
+    ]);
 
     const listingDisplayed =
       listing.data[0].salePrice ?? Number(listing.data[0].basePrice);
     const detailDisplayed =
-      detail.salePrice !== null ? Number(detail.salePrice) : Number(detail.basePrice);
+      detail.salePrice !== null
+        ? Number(detail.salePrice)
+        : Number(detail.basePrice);
 
     expect(listingDisplayed).toBe(80);
     expect(detailDisplayed).toBe(80);
@@ -345,8 +403,12 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
 
     const listing = await service.getProducts({});
     const detail = await service.getProductBySlug('kaban');
-    const cartStd = await service.calculateCart([{ variantId: 'var-std', quantity: 1 }]);
-    const cartOvr = await service.calculateCart([{ variantId: 'var-ovr', quantity: 1 }]);
+    const cartStd = await service.calculateCart([
+      { variantId: 'var-std', quantity: 1 },
+    ]);
+    const cartOvr = await service.calculateCart([
+      { variantId: 'var-ovr', quantity: 1 },
+    ]);
 
     // Headline is cheapest variant = 80
     expect(listing.data[0].salePrice).toBe(80);
@@ -373,7 +435,9 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
 
     const listing = await service.getProducts({});
     const detail = await service.getProductBySlug('ozel-kaban');
-    const cart = await service.calculateCart([{ variantId: 'var-1', quantity: 1 }]);
+    const cart = await service.calculateCart([
+      { variantId: 'var-1', quantity: 1 },
+    ]);
 
     expect(listing.data[0].basePrice).toBe(120);
     expect(listing.data[0].salePrice).toBeNull();
@@ -406,7 +470,9 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
 
     const listing = await service.getProducts({});
     const detail = await service.getProductBySlug('elbise');
-    const cart = await service.calculateCart([{ variantId: 'var-1', quantity: 2 }]);
+    const cart = await service.calculateCart([
+      { variantId: 'var-1', quantity: 2 },
+    ]);
 
     expect(listing.data[0].salePrice).toBe(70);
     expect(Number(detail.salePrice)).toBe(70);
@@ -428,7 +494,9 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
 
     const listing = await service.getProducts({});
     const detail = await service.getProductBySlug('bluz');
-    const cart = await service.calculateCart([{ variantId: 'var-1', quantity: 1 }]);
+    const cart = await service.calculateCart([
+      { variantId: 'var-1', quantity: 1 },
+    ]);
 
     expect(listing.data[0].salePrice).toBeNull();
     expect(detail.salePrice).toBeNull();
@@ -469,7 +537,9 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
 
     const listing = await service.getProducts({});
     const detail = await service.getProductBySlug('ceket');
-    const cart = await service.calculateCart([{ variantId: 'var-1', quantity: 1 }]);
+    const cart = await service.calculateCart([
+      { variantId: 'var-1', quantity: 1 },
+    ]);
 
     // min(salePrice=180, active price list 200*0.75=150) => 150 everywhere (expired 50% ignored)
     expect(listing.data[0].salePrice).toBe(150);
@@ -522,7 +592,9 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
 
       const listing = await service.getProducts({});
       const detail = await service.getProductBySlug('tunik');
-      const cart = await service.calculateCart([{ variantId: 'var-1', quantity: 1 }]);
+      const cart = await service.calculateCart([
+        { variantId: 'var-1', quantity: 1 },
+      ]);
 
       // Only 10% public list applies -> 180
       expect(listing.data[0].salePrice).toBe(180);
@@ -767,7 +839,11 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
       });
       campaignsService.validateCoupon.mockResolvedValue({
         valid: true,
-        coupon: { code: 'IND60', discountType: 'FIXED_AMOUNT', discountValue: 60 },
+        coupon: {
+          code: 'IND60',
+          discountType: 'FIXED_AMOUNT',
+          discountValue: 60,
+        },
         discount: 60,
         finalTotal: 480,
       });
@@ -867,7 +943,11 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
       });
       campaignsService.validateCoupon.mockResolvedValue({
         valid: true,
-        coupon: { code: 'ZERO', discountType: 'FIXED_AMOUNT', discountValue: 0 },
+        coupon: {
+          code: 'ZERO',
+          discountType: 'FIXED_AMOUNT',
+          discountValue: 0,
+        },
         discount: 0,
         finalTotal: 120,
       });
@@ -953,19 +1033,19 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
 
       prisma.order.findFirst.mockResolvedValueOnce({
         id: 'ord-ok',
+        orderNumber: 'PM-2026-001',
         status: OrderStatus.DELIVERED,
         paymentStatus: PaymentStatus.COMPLETED,
         invoice: { id: 'inv-1', pdfUrl: '/uploads/invoices/inv-1.pdf' },
       });
-      invoicesService.getPdfPath.mockResolvedValue('/app/uploads/invoices/inv-1.pdf');
-      prisma.invoice.findUnique.mockResolvedValue({
-        id: 'inv-1',
-        pdfUrl: '/uploads/invoices/inv-1.pdf',
-      });
+      invoicesService.getPdfPath.mockResolvedValue(
+        '/app/uploads/invoices/inv-1.pdf',
+      );
 
       const res = await service.getOrderInvoice('cust-1', 'ord-ok');
       expect(res.success).toBe(true);
-      expect(res.url).toBe('/uploads/invoices/inv-1.pdf');
+      expect(res.downloadPath).toBe('/store/orders/ord-ok/invoice/pdf');
+      expect('url' in res).toBe(false);
     });
   });
 
@@ -1073,10 +1153,7 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
         where: {
           password: null,
           googleId: null,
-          OR: [
-            { phone: '05559998877' },
-            { email: 'registered@example.com' },
-          ],
+          OR: [{ phone: '05559998877' }, { email: 'registered@example.com' }],
         },
         select: { id: true },
       });
@@ -1111,7 +1188,10 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
 
     it('normalises guest identity once and takes pg_advisory_xact_lock before lookup/create, coupon lock, and stock decrement', async () => {
       expect(
-        normalizeGuestIdentity('  Ayse.Yilmaz@Example.COM  ', '+90 (555) 111-22-33'),
+        normalizeGuestIdentity(
+          '  Ayse.Yilmaz@Example.COM  ',
+          '+90 (555) 111-22-33',
+        ),
       ).toEqual({
         email: 'ayse.yilmaz@example.com',
         phone: '905551112233',
@@ -1134,7 +1214,11 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
       });
       campaignsService.validateCoupon.mockResolvedValue({
         valid: true,
-        coupon: { code: 'ONCE100', discountType: 'FIXED_AMOUNT', discountValue: 100 },
+        coupon: {
+          code: 'ONCE100',
+          discountType: 'FIXED_AMOUNT',
+          discountValue: 100,
+        },
         discount: 100,
         finalTotal: 500,
       });
@@ -1182,10 +1266,7 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
         where: {
           password: null,
           googleId: null,
-          OR: [
-            { phone: '05551112233' },
-            { email: 'ayse@example.com' },
-          ],
+          OR: [{ phone: '05551112233' }, { email: 'ayse@example.com' }],
         },
         select: { id: true },
       });
@@ -1220,6 +1301,733 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
         'auth-cust-1',
       );
       expect(tx.$executeRaw).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('Faz 0 API Security Fixes (A1-A4, A6, A7)', () => {
+    it('A1 - CustomerJwtStrategy uses explicit select and /store/auth/me + profile return only public customer fields', async () => {
+      const strategy = new CustomerJwtStrategy(
+        {
+          get: jest.fn().mockReturnValue('test-secret'),
+        } as unknown as ConfigService,
+        prisma as unknown as PrismaService,
+      );
+
+      prisma.customer.findUnique.mockResolvedValueOnce({
+        id: 'cust-1',
+        email: 'ayse@example.com',
+        firstName: 'Ayşe',
+        lastName: 'Yılmaz',
+        phone: '05551234567',
+        isActive: true,
+        groupId: 'grp-vip',
+      });
+
+      const validated = await strategy.validate({
+        sub: 'cust-1',
+        email: 'ayse@example.com',
+        type: 'CUSTOMER',
+      });
+
+      expect(prisma.customer.findUnique).toHaveBeenCalledWith({
+        where: { id: 'cust-1' },
+        select: CUSTOMER_AUTH_SELECT,
+      });
+      expect(validated).toEqual({
+        id: 'cust-1',
+        email: 'ayse@example.com',
+        firstName: 'Ayşe',
+        lastName: 'Yılmaz',
+        phone: '05551234567',
+        isActive: true,
+        groupId: 'grp-vip',
+      });
+
+      // /store/auth/me must NEVER leak password, googleId, notes, groupId, totalSpent, loyaltyPoints
+      const controller = new StorefrontController(service);
+      const profile = await controller.getProfile({
+        user: {
+          ...validated,
+          password: '$2a$12$hashedpassword',
+          googleId: 'google-sub-123',
+          notes: 'VIP internal note',
+          totalSpent: 9999,
+          loyaltyPoints: 500,
+        },
+      });
+
+      expect(profile).toEqual({
+        id: 'cust-1',
+        firstName: 'Ayşe',
+        lastName: 'Yılmaz',
+        email: 'ayse@example.com',
+        phone: '05551234567',
+      });
+      expect(profile).not.toHaveProperty('password');
+      expect(profile).not.toHaveProperty('googleId');
+      expect(profile).not.toHaveProperty('notes');
+      expect(profile).not.toHaveProperty('groupId');
+      expect(profile).not.toHaveProperty('totalSpent');
+      expect(profile).not.toHaveProperty('loyaltyPoints');
+
+      // updateCustomerProfile also returns public customer shape only
+      prisma.customer.findUnique.mockResolvedValueOnce({
+        id: 'cust-1',
+        firstName: 'Ayşe',
+        lastName: 'Yılmaz',
+        phone: '05551234567',
+      });
+      prisma.customer.update.mockResolvedValueOnce({
+        id: 'cust-1',
+        firstName: 'Fatma',
+        lastName: 'Yılmaz',
+        email: 'ayse@example.com',
+        phone: '05551234567',
+        password: '$2a$12$hashedpassword',
+        googleId: 'google-sub-123',
+        notes: 'secret',
+        totalSpent: 500,
+        groupId: 'grp-1',
+        loyaltyPoints: 10,
+      });
+
+      const updated = await service.updateCustomerProfile('cust-1', {
+        firstName: 'Fatma',
+      });
+      expect(updated).toEqual({
+        id: 'cust-1',
+        firstName: 'Fatma',
+        lastName: 'Yılmaz',
+        email: 'ayse@example.com',
+        phone: '05551234567',
+      });
+    });
+
+    it('A2 - getProductBySlug uses explicit select and never leaks cost/barcode/viewCount/isFeatured', async () => {
+      prisma.product.findFirst.mockResolvedValueOnce({
+        id: 'prod-sec-1',
+        name: 'İpek Elbise',
+        slug: 'ipek-elbise',
+        description: 'Şık elbise',
+        sku: 'SKU-IPEK',
+        brand: 'Peyker',
+        basePrice: 1200,
+        salePrice: 950,
+        images: ['/img1.jpg'],
+        createdAt: new Date('2026-01-01T00:00:00.000Z'),
+        category: { id: 'cat-1', name: 'Elbise', slug: 'elbise' },
+        // Simulate accidental extra fields to ensure response mapper also strips them
+        cost: 350,
+        barcode: '8690000111222',
+        viewCount: 420,
+        isFeatured: true,
+        variants: [
+          {
+            id: 'var-sec-1',
+            sku: 'SKU-IPEK-M',
+            size: 'M',
+            color: 'Siyah',
+            stock: 4,
+            price: 1200,
+            barcode: '8690000111223',
+            cost: 350,
+          },
+        ],
+      });
+      prisma.product.findMany.mockResolvedValueOnce([]);
+
+      const detail = await service.getProductBySlug('ipek-elbise');
+
+      expect(prisma.product.findFirst).toHaveBeenCalledWith({
+        where: { slug: 'ipek-elbise', isActive: true, deletedAt: null },
+        select: STOREFRONT_PRODUCT_DETAIL_SELECT,
+      });
+      expect(STOREFRONT_PRODUCT_DETAIL_SELECT.variants.where).toEqual({
+        isActive: true,
+        stock: { gt: 0 },
+      });
+
+      expect(detail).not.toHaveProperty('cost');
+      expect(detail).not.toHaveProperty('barcode');
+      expect(detail).not.toHaveProperty('viewCount');
+      expect(detail).not.toHaveProperty('isFeatured');
+      expect(detail.variants[0]).not.toHaveProperty('barcode');
+      expect(detail.variants[0]).not.toHaveProperty('cost');
+      expect(detail.sku).toBe('SKU-IPEK');
+      expect(detail.variants[0]).toMatchObject({
+        id: 'var-sec-1',
+        sku: 'SKU-IPEK-M',
+        size: 'M',
+        color: 'Siyah',
+        stock: 4,
+        price: 950,
+        listPrice: 1200,
+      });
+    });
+
+    it('A2 - calculateCart and checkout reject inactive products and inactive variants', async () => {
+      // Inactive product
+      prisma.variant.findFirst.mockResolvedValueOnce({
+        id: 'var-inactive-prod',
+        size: 'M',
+        color: 'Siyah',
+        stock: 5,
+        price: 500,
+        isActive: true,
+        product: {
+          id: 'prod-off',
+          name: 'Pasif Ürün',
+          slug: 'pasif-urun',
+          images: [],
+          basePrice: 500,
+          salePrice: null,
+          categoryId: 'cat-1',
+          isActive: false,
+        },
+      });
+
+      await expect(
+        service.calculateCart([
+          { variantId: 'var-inactive-prod', quantity: 1 },
+        ]),
+      ).rejects.toThrow(
+        new BadRequestException('Ürün şu an satışta değil: Pasif Ürün'),
+      );
+
+      // Inactive variant
+      prisma.variant.findFirst.mockResolvedValueOnce({
+        id: 'var-off',
+        size: 'S',
+        color: 'Kırmızı',
+        stock: 5,
+        price: 500,
+        isActive: false,
+        product: {
+          id: 'prod-on',
+          name: 'Aktif Ürün',
+          slug: 'aktif-urun',
+          images: [],
+          basePrice: 500,
+          salePrice: null,
+          categoryId: 'cat-1',
+          isActive: true,
+        },
+      });
+
+      await expect(
+        service.checkout({
+          items: [{ variantId: 'var-off', quantity: 1 }],
+          shippingAddress: {
+            fullName: 'Ayşe Yılmaz',
+            phone: '05551234567',
+            address: 'Moda Cd.',
+            city: 'İstanbul',
+          },
+          paymentMethod: PaymentMethod.CASH,
+        }),
+      ).rejects.toThrow(
+        new BadRequestException('Ürün şu an satışta değil: Aktif Ürün'),
+      );
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+
+      // Atomic stock decrement inside checkout also enforces variant.isActive & product.isActive
+      prisma.variant.findFirst.mockResolvedValueOnce({
+        id: 'var-race',
+        size: 'M',
+        color: 'Mavi',
+        stock: 5,
+        price: 500,
+        isActive: true,
+        product: {
+          id: 'prod-race',
+          name: 'Yarış Ürünü',
+          slug: 'yaris-urunu',
+          images: [],
+          basePrice: 500,
+          salePrice: null,
+          categoryId: 'cat-1',
+          isActive: true,
+        },
+      });
+      tx.variant.updateMany.mockResolvedValueOnce({ count: 0 });
+
+      await expect(
+        service.checkout({
+          items: [{ variantId: 'var-race', quantity: 1 }],
+          shippingAddress: {
+            fullName: 'Ayşe Yılmaz',
+            phone: '05551234567',
+            address: 'Moda Cd.',
+            city: 'İstanbul',
+          },
+          paymentMethod: PaymentMethod.CASH,
+        }),
+      ).rejects.toThrow(
+        new BadRequestException(
+          'Yetersiz stok veya ürün satışta değil: var-race',
+        ),
+      );
+      expect(tx.variant.updateMany).toHaveBeenCalledWith({
+        where: {
+          id: 'var-race',
+          isActive: true,
+          stock: { gte: 1 },
+          product: { deletedAt: null, isActive: true },
+        },
+        data: { stock: { decrement: 1 } },
+      });
+    });
+
+    it('A3 - getCustomerOrders and trackOrder use explicit select and strip internal order/payment fields', async () => {
+      const createdAt = new Date('2026-02-01T10:00:00.000Z');
+      prisma.order.findMany.mockResolvedValueOnce([
+        {
+          id: 'ord-1',
+          orderNumber: 'PM-2026-100',
+          status: OrderStatus.SHIPPED,
+          paymentStatus: PaymentStatus.COMPLETED,
+          subtotal: 500,
+          discountAmount: 50,
+          shippingCost: 0,
+          totalAmount: 450,
+          paidAmount: 450,
+          shippingAddress: {
+            address: 'Moda Cd.',
+            district: 'Kadıköy',
+            city: 'İstanbul',
+          },
+          cargoTrackingCode: 'TRK123',
+          cargoProvider: 'YURTICI',
+          reservationExpiresAt: null,
+          createdAt,
+          updatedAt: createdAt,
+          // Internal fields that must NEVER leak
+          userId: 'staff-user-99',
+          notes: 'Dahili personel notu',
+          barcodeValue: 'BC-SECRET-1',
+          posSessionId: 'pos-sess-1',
+          items: [
+            {
+              id: 'oi-1',
+              variantId: 'var-1',
+              quantity: 1,
+              unitPrice: 500,
+              total: 500,
+              variant: {
+                size: 'M',
+                color: 'Siyah',
+                barcode: 'VAR-BC',
+                product: { name: 'Elbise', images: ['/img.jpg'] },
+              },
+            },
+          ],
+          payments: [
+            {
+              id: 'pay-1',
+              method: PaymentMethod.CREDIT_CARD,
+              status: PaymentStatus.COMPLETED,
+              amount: 450,
+              reference: 'iyzico-internal-ref',
+              notes: 'payment internal note',
+              posSessionId: 'pos-sess-1',
+            },
+          ],
+        },
+      ]);
+
+      const orders = await service.getCustomerOrders('cust-1');
+
+      expect(prisma.order.findMany).toHaveBeenCalledWith({
+        where: { customerId: 'cust-1' },
+        select: STOREFRONT_CUSTOMER_ORDER_SELECT,
+        orderBy: { createdAt: 'desc' },
+      });
+
+      expect(orders).toHaveLength(1);
+      expect(orders[0]).not.toHaveProperty('userId');
+      expect(orders[0]).not.toHaveProperty('notes');
+      expect(orders[0]).not.toHaveProperty('barcodeValue');
+      expect(orders[0]).not.toHaveProperty('posSessionId');
+      expect(orders[0].payments[0]).toEqual({
+        method: PaymentMethod.CREDIT_CARD,
+        status: PaymentStatus.COMPLETED,
+        amount: 450,
+      });
+      expect(orders[0].payments[0]).not.toHaveProperty('reference');
+      expect(orders[0].payments[0]).not.toHaveProperty('notes');
+      expect(orders[0].items[0].variant).not.toHaveProperty('barcode');
+      expect(orders[0]).toMatchObject({
+        id: 'ord-1',
+        orderNumber: 'PM-2026-100',
+        cargoTrackingCode: 'TRK123',
+        cargoProvider: 'YURTICI',
+      });
+
+      // trackOrder explicit select & safe output
+      prisma.order.findFirst.mockResolvedValueOnce({
+        id: 'ord-1',
+        orderNumber: 'PM-2026-100',
+        status: OrderStatus.SHIPPED,
+        paymentStatus: PaymentStatus.COMPLETED,
+        totalAmount: 450,
+        reservationExpiresAt: null,
+        cargoTrackingCode: 'TRK123',
+        cargoProvider: 'YURTICI',
+        createdAt,
+        userId: 'staff-user-99',
+        notes: 'internal',
+        barcodeValue: 'BC-1',
+        posSessionId: 'pos-1',
+        items: [
+          {
+            variantId: 'var-1',
+            quantity: 1,
+            total: 450,
+            variant: {
+              size: 'M',
+              color: 'Siyah',
+              product: { name: 'Elbise', images: ['/img.jpg'] },
+            },
+          },
+        ],
+      });
+
+      const tracked = await service.trackOrder('PM-2026-100', '05551234567');
+      expect(prisma.order.findFirst).toHaveBeenCalledWith({
+        where: {
+          orderNumber: 'PM-2026-100',
+          customer: { phone: '05551234567' },
+        },
+        select: STOREFRONT_TRACK_ORDER_SELECT,
+      });
+      expect(tracked).not.toHaveProperty('userId');
+      expect(tracked).not.toHaveProperty('notes');
+      expect(tracked).not.toHaveProperty('barcodeValue');
+      expect(tracked).not.toHaveProperty('posSessionId');
+      expect(tracked.trackingNumber).toBe('TRK123');
+    });
+
+    it('A4 - loginGoogle rejects unverified Google emails and links only when email_verified === true', async () => {
+      const verifySpy = jest.spyOn(OAuth2Client.prototype, 'verifyIdToken');
+
+      try {
+        verifySpy.mockImplementationOnce(
+          async () =>
+            ({
+              getPayload: () => ({
+                sub: 'google-1',
+                email: 'victim@example.com',
+                email_verified: false,
+                given_name: 'Saldırgan',
+                family_name: 'Test',
+              }),
+            }) as any,
+        );
+
+        await expect(
+          service.loginGoogle({ idToken: 'unverified-token' }),
+        ).rejects.toThrow(
+          new UnauthorizedException(
+            'Google hesabınızın e-posta adresi doğrulanmamış.',
+          ),
+        );
+        expect(prisma.customer.findFirst).not.toHaveBeenCalled();
+
+        // Missing email_verified also rejected
+        verifySpy.mockImplementationOnce(
+          async () =>
+            ({
+              getPayload: () => ({
+                sub: 'google-2',
+                email: 'victim@example.com',
+              }),
+            }) as any,
+        );
+
+        await expect(
+          service.loginGoogle({ idToken: 'missing-verified-token' }),
+        ).rejects.toThrow(UnauthorizedException);
+        expect(prisma.customer.findFirst).not.toHaveBeenCalled();
+
+        // Verified email succeeds and returns public customer projection
+        verifySpy.mockImplementationOnce(
+          async () =>
+            ({
+              getPayload: () => ({
+                sub: 'google-3',
+                email: 'verified@example.com',
+                email_verified: true,
+                given_name: 'Ayşe',
+                family_name: 'Kaya',
+              }),
+            }) as any,
+        );
+        prisma.customer.findFirst.mockResolvedValueOnce({
+          id: 'cust-g-1',
+          email: 'verified@example.com',
+          googleId: 'google-3',
+          firstName: 'Ayşe',
+          lastName: 'Kaya',
+          phone: null,
+          isActive: true,
+          password: 'hashed-password',
+          notes: 'secret',
+          totalSpent: 1000,
+        });
+
+        const res = await service.loginGoogle({ idToken: 'verified-token' });
+        expect(res.accessToken).toBe('mock-jwt-token');
+        expect(res.user).toEqual({
+          id: 'cust-g-1',
+          firstName: 'Ayşe',
+          lastName: 'Kaya',
+          email: 'verified@example.com',
+          phone: null,
+        });
+        expect(res.user).not.toHaveProperty('password');
+        expect(res.user).not.toHaveProperty('notes');
+      } finally {
+        verifySpy.mockRestore();
+      }
+    });
+
+    it('A6 - validates checkout/cart DTO bounds, allowed payment methods, and checkout throttle', async () => {
+      const pipe = new ValidationPipe({
+        whitelist: true,
+        forbidNonWhitelisted: true,
+        transform: true,
+      });
+
+      const validItem = {
+        variantId: '11111111-1111-4111-8111-111111111111',
+        quantity: 1,
+      };
+      const validAddress = {
+        fullName: 'Ayşe Yılmaz',
+        phone: '05551234567',
+        email: 'ayse@example.com',
+        address: 'Moda Cad. No:10',
+        city: 'İstanbul',
+        district: 'Kadıköy',
+      };
+
+      // Empty items rejected on UpdateCartDto & CheckoutDto
+      await expect(
+        pipe.transform(
+          { items: [] },
+          { type: 'body', metatype: UpdateCartDto },
+        ),
+      ).rejects.toBeInstanceOf(BadRequestException);
+
+      await expect(
+        pipe.transform(
+          {
+            items: [],
+            shippingAddress: validAddress,
+            paymentMethod: PaymentMethod.CASH,
+          },
+          { type: 'body', metatype: CheckoutDto },
+        ),
+      ).rejects.toBeInstanceOf(BadRequestException);
+
+      // > 50 items rejected
+      await expect(
+        pipe.transform(
+          {
+            items: Array.from({ length: 51 }, () => validItem),
+            shippingAddress: validAddress,
+            paymentMethod: PaymentMethod.CASH,
+          },
+          { type: 'body', metatype: CheckoutDto },
+        ),
+      ).rejects.toBeInstanceOf(BadRequestException);
+
+      // quantity > 99 rejected
+      await expect(
+        pipe.transform(
+          {
+            items: [{ ...validItem, quantity: 100 }],
+            shippingAddress: validAddress,
+            paymentMethod: PaymentMethod.CASH,
+          },
+          { type: 'body', metatype: CheckoutDto },
+        ),
+      ).rejects.toBeInstanceOf(BadRequestException);
+
+      // Oversized strings rejected
+      await expect(
+        pipe.transform(
+          {
+            items: [validItem],
+            shippingAddress: { ...validAddress, fullName: 'A'.repeat(101) },
+            paymentMethod: PaymentMethod.CASH,
+          },
+          { type: 'body', metatype: CheckoutDto },
+        ),
+      ).rejects.toBeInstanceOf(BadRequestException);
+
+      await expect(
+        pipe.transform(
+          {
+            items: [validItem],
+            shippingAddress: { ...validAddress, address: 'B'.repeat(501) },
+            paymentMethod: PaymentMethod.CASH,
+          },
+          { type: 'body', metatype: CheckoutDto },
+        ),
+      ).rejects.toBeInstanceOf(BadRequestException);
+
+      await expect(
+        pipe.transform(
+          {
+            items: [validItem],
+            shippingAddress: { ...validAddress, phone: '5'.repeat(21) },
+            paymentMethod: PaymentMethod.CASH,
+          },
+          { type: 'body', metatype: CheckoutDto },
+        ),
+      ).rejects.toBeInstanceOf(BadRequestException);
+
+      await expect(
+        pipe.transform(
+          {
+            items: [validItem],
+            shippingAddress: validAddress,
+            paymentMethod: PaymentMethod.CASH,
+            notes: 'N'.repeat(1001),
+          },
+          { type: 'body', metatype: CheckoutDto },
+        ),
+      ).rejects.toBeInstanceOf(BadRequestException);
+
+      // Disallowed paymentMethod rejected
+      await expect(
+        pipe.transform(
+          {
+            items: [validItem],
+            shippingAddress: validAddress,
+            paymentMethod: PaymentMethod.DEBIT_CARD,
+          },
+          { type: 'body', metatype: CheckoutDto },
+        ),
+      ).rejects.toBeInstanceOf(BadRequestException);
+
+      // Valid payload passes
+      const transformed = await pipe.transform(
+        {
+          items: [validItem],
+          shippingAddress: validAddress,
+          paymentMethod: PaymentMethod.BANK_TRANSFER,
+          notes: 'Kapıya bırakın',
+        },
+        { type: 'body', metatype: CheckoutDto },
+      );
+      expect(transformed.paymentMethod).toBe(PaymentMethod.BANK_TRANSFER);
+
+      // Checkout throttle metadata: 5/60s
+      const checkoutHandler = StorefrontController.prototype.checkout;
+      expect(
+        Reflect.getMetadata('THROTTLER:LIMITdefault', checkoutHandler),
+      ).toBe(5);
+      expect(Reflect.getMetadata('THROTTLER:TTLdefault', checkoutHandler)).toBe(
+        60000,
+      );
+    });
+
+    it('A7 - streams customer invoice PDF with ownership/eligibility checks and sanitized filename', async () => {
+      // Other customer's order -> 404
+      prisma.order.findFirst.mockResolvedValueOnce(null);
+      await expect(
+        service.getOrderInvoicePdf('cust-other', 'ord-owned-by-someone-else'),
+      ).rejects.toThrow(NotFoundException);
+
+      // Eligible order without existing invoice -> creates invoice & returns sanitized filename
+      prisma.order.findFirst.mockResolvedValueOnce({
+        id: 'ord-pdf-1',
+        orderNumber: 'PM-2026/001',
+        status: OrderStatus.COMPLETED,
+        paymentStatus: PaymentStatus.COMPLETED,
+        invoice: null,
+      });
+      invoicesService.create.mockResolvedValueOnce({ id: 'inv-new-1' });
+      invoicesService.getPdfPath.mockResolvedValueOnce(
+        '/srv/uploads/invoices/invoice-1.pdf',
+      );
+
+      const pdfMeta = await service.getOrderInvoicePdf('cust-1', 'ord-pdf-1');
+      expect(invoicesService.create).toHaveBeenCalledWith({
+        orderId: 'ord-pdf-1',
+      });
+      expect(pdfMeta).toEqual({
+        filePath: '/srv/uploads/invoices/invoice-1.pdf',
+        filename: 'fatura-PM-2026001.pdf',
+      });
+
+      // Controller streams PDF with proper headers and raw PDF bytes
+      const tmpPdfPath = path.join(
+        os.tmpdir(),
+        `peyker-test-invoice-${Date.now()}.pdf`,
+      );
+      fs.writeFileSync(tmpPdfPath, '%PDF-1.4\n%test-invoice-content');
+
+      try {
+        const headers: Record<string, string> = {};
+        const output = new PassThrough();
+        const chunks: Buffer[] = [];
+        output.on('data', (chunk: Buffer) => chunks.push(chunk));
+        const streamDone = new Promise<void>((resolve, reject) => {
+          output.on('end', resolve);
+          output.on('error', reject);
+        });
+
+        const res = Object.assign(output, {
+          setHeader: jest.fn((name: string, value: string) => {
+            headers[name] = value;
+          }),
+        }) as unknown as Response;
+
+        const controller = new StorefrontController({
+          getOrderInvoicePdf: jest.fn().mockResolvedValue({
+            filePath: tmpPdfPath,
+            filename: pdfMeta.filename,
+          }),
+        } as unknown as StorefrontService);
+
+        await controller.downloadOrderInvoicePdf(
+          { user: { id: 'cust-1' } },
+          'ord-pdf-1',
+          res,
+        );
+        await streamDone;
+
+        expect(headers['Content-Type']).toBe('application/pdf');
+        expect(headers['Content-Disposition']).toBe(
+          'attachment; filename="fatura-PM-2026001.pdf"',
+        );
+        expect(Buffer.concat(chunks).toString('utf8')).toBe(
+          '%PDF-1.4\n%test-invoice-content',
+        );
+
+        // Missing file on disk throws NotFoundException (404 JSON via HttpExceptionFilter)
+        const missingController = new StorefrontController({
+          getOrderInvoicePdf: jest.fn().mockResolvedValue({
+            filePath: `${tmpPdfPath}.missing`,
+            filename: pdfMeta.filename,
+          }),
+        } as unknown as StorefrontService);
+
+        await expect(
+          missingController.downloadOrderInvoicePdf(
+            { user: { id: 'cust-1' } },
+            'ord-pdf-1',
+            res,
+          ),
+        ).rejects.toThrow(NotFoundException);
+      } finally {
+        if (fs.existsSync(tmpPdfPath)) {
+          fs.unlinkSync(tmpPdfPath);
+        }
+      }
     });
   });
 });

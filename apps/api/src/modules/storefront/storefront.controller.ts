@@ -9,16 +9,19 @@ import {
   Query,
   UseGuards,
   Req,
+  Res,
   Delete,
 } from '@nestjs/common';
+import type { Response } from 'express';
 import {
   ApiTags,
   ApiOperation,
   ApiResponse,
   ApiBearerAuth,
 } from '@nestjs/swagger';
-import { SkipThrottle, Throttle } from '@nestjs/throttler';
+import { Throttle } from '@nestjs/throttler';
 import { StorefrontService } from './storefront.service';
+import { toPublicCustomer } from './storefront.mappers';
 import {
   StoreProductQueryDto,
   UpdateCartDto,
@@ -35,6 +38,8 @@ import {
   CustomerJwtAuthGuard,
   OptionalCustomerJwtAuthGuard,
 } from '../../common/guards';
+import { AuthThrottle } from '../../common/decorators';
+import { streamPdfFile } from '../../common/utils';
 
 const PublicStoreReadThrottle = Throttle({
   default: { limit: 500, ttl: 60000 },
@@ -48,6 +53,7 @@ export class StorefrontController {
   // ========== AUTHENTICATION ==========
 
   @Post('auth/google')
+  @AuthThrottle()
   @ApiOperation({ summary: 'Google ile Giriş Yap / Kayıt Ol' })
   @ApiResponse({ status: 200, description: 'Başarılı Google girişi' })
   async loginGoogle(@Body() googleLoginDto: GoogleLoginDto) {
@@ -55,6 +61,7 @@ export class StorefrontController {
   }
 
   @Post('auth/login')
+  @AuthThrottle()
   @ApiOperation({ summary: 'Müşteri Girişi' })
   @ApiResponse({ status: 200, description: 'Başarılı giriş' })
   async login(@Body() loginDto: CustomerLoginDto) {
@@ -62,6 +69,7 @@ export class StorefrontController {
   }
 
   @Post('auth/register')
+  @AuthThrottle()
   @ApiOperation({ summary: 'Müşteri Kaydı' })
   @ApiResponse({ status: 201, description: 'Başarılı kayıt' })
   async register(@Body() registerDto: CustomerRegisterDto) {
@@ -74,7 +82,7 @@ export class StorefrontController {
   @ApiOperation({ summary: 'Giriş Yapan Müşteri Bilgileri' })
   @ApiResponse({ status: 200, description: 'Müşteri bilgileri' })
   async getProfile(@Req() req: any) {
-    return req.user;
+    return toPublicCustomer(req.user);
   }
 
   @Put('auth/profile')
@@ -269,6 +277,7 @@ export class StorefrontController {
 
   @Post('checkout')
   @UseGuards(OptionalCustomerJwtAuthGuard)
+  @Throttle({ default: { limit: 5, ttl: 60000 } })
   @ApiOperation({ summary: 'Sipariş oluştur' })
   @ApiResponse({ status: 201, description: 'Sipariş oluşturuldu' })
   async checkout(@Req() req: any, @Body() checkoutDto: CheckoutDto) {
@@ -290,7 +299,6 @@ export class StorefrontController {
   }
 
   @Post('orders/track')
-  @SkipThrottle({ auth: true })
   @Throttle({ default: { limit: 10, ttl: 60000 } })
   @ApiOperation({ summary: 'Sipariş takibi' })
   async trackOrder(@Body() trackOrderDto: TrackOrderDto) {
@@ -315,8 +323,23 @@ export class StorefrontController {
   @Get('orders/:id/invoice')
   @UseGuards(CustomerJwtAuthGuard)
   @ApiBearerAuth('JWT-customer')
-  @ApiOperation({ summary: 'Sipariş Faturası Al' })
+  @ApiOperation({ summary: 'Sipariş Faturası Bilgisi Al' })
   async getOrderInvoice(@Req() req: any, @Param('id') orderId: string) {
     return this.storefrontService.getOrderInvoice(req.user.id, orderId);
+  }
+
+  @Get('orders/:id/invoice/pdf')
+  @UseGuards(CustomerJwtAuthGuard)
+  @ApiBearerAuth('JWT-customer')
+  @ApiOperation({ summary: 'Sipariş Faturası PDF İndir' })
+  @ApiResponse({ status: 200, description: 'Fatura PDF dosyası' })
+  async downloadOrderInvoicePdf(
+    @Req() req: any,
+    @Param('id') orderId: string,
+    @Res() res: Response,
+  ) {
+    const { filePath, filename } =
+      await this.storefrontService.getOrderInvoicePdf(req.user.id, orderId);
+    streamPdfFile(res, filePath, filename);
   }
 }

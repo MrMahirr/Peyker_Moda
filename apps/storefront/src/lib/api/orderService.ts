@@ -1,3 +1,4 @@
+import { createApiErrorFromPayload } from "./apiError";
 import {
   clearAuthStorage,
   getAccessToken,
@@ -8,6 +9,8 @@ import { API_BASE_URL } from "./config";
 import {
   InvoiceDownloadResult,
   Order,
+  PaymentState,
+  PaymentStatusInfo,
   ReturnRequestPayload,
   ReturnResponse,
   TrackedOrder,
@@ -93,6 +96,7 @@ export const orderService = {
 
       const response = await fetch(`${API_BASE_URL}/store/orders`, {
         headers: { Authorization: `Bearer ${token}` },
+        cache: "no-store",
       });
       const data = await response.json();
       return data.data || [];
@@ -100,6 +104,59 @@ export const orderService = {
       console.error("Failed to fetch orders:", error);
       return [];
     }
+  },
+
+  async getPaymentStatus(orderId: string): Promise<PaymentStatusInfo | null> {
+    const token = getAccessToken();
+    if (!token) {
+      return null;
+    }
+
+    const response = await fetch(
+      `${API_BASE_URL}/store/orders/${encodeURIComponent(orderId)}/payment-status`,
+      {
+        method: "GET",
+        headers: getAuthHeaders(),
+        cache: "no-store",
+      },
+    );
+
+    if (response.status === 401) {
+      clearAuthStorage();
+      redirectToLogin();
+      return null;
+    }
+
+    let data: unknown = null;
+    try {
+      data = await response.json();
+    } catch {
+      // Non-JSON response
+    }
+
+    if (!response.ok) {
+      throw createApiErrorFromPayload(
+        response.status,
+        data,
+        "Ödeme durumu sorgulanamadı.",
+      );
+    }
+
+    const envelope = data as { data?: unknown } | null;
+    const payload = (envelope?.data ?? data ?? {}) as Partial<PaymentStatusInfo>;
+
+    return {
+      orderId: String(payload.orderId ?? orderId),
+      orderNumber: String(payload.orderNumber ?? ""),
+      paymentMethod: String(payload.paymentMethod ?? ""),
+      totalAmount: Number(payload.totalAmount ?? 0),
+      paymentState: (payload.paymentState ?? "PENDING") as PaymentState,
+      canRetryPayment: Boolean(payload.canRetryPayment),
+      reservationExpiresAt:
+        typeof payload.reservationExpiresAt === "string"
+          ? payload.reservationExpiresAt
+          : null,
+    };
   },
 
   async createReturn(

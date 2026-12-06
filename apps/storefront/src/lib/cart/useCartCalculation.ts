@@ -18,6 +18,11 @@ export function useCartCalculation() {
   const { items, coupon, syncItemPrices } = useCart();
   const [cartSummary, setCartSummary] = useState<CartCalculation | null>(null);
   const [isCalculatingCart, setIsCalculatingCart] = useState(false);
+  const [refreshNonce, setRefreshNonce] = useState(0);
+
+  const refreshCartCalculation = useCallback(() => {
+    setRefreshNonce((prev) => prev + 1);
+  }, []);
 
   const requestItems = useMemo(
     () =>
@@ -85,7 +90,7 @@ export function useCartCalculation() {
     return () => {
       cancelled = true;
     };
-  }, [requestKey, validCouponCode, syncItemPrices]);
+  }, [requestKey, validCouponCode, syncItemPrices, refreshNonce]);
 
   const calculatedItemsByVariantId = useMemo(() => {
     const map = new Map<string, CartCalculationItem>();
@@ -119,5 +124,6 @@ export function useCartCalculation() {
     cartSummary,
     isCalculatingCart,
     getLinePricing,
+    refreshCartCalculation,
   };
 }

@@ -28,6 +28,12 @@ export const getAuthHeaders = (
 
 export const redirectToLogin = () => {
   if (typeof window !== "undefined") {
-    window.location.href = "/giris";
+    const { pathname, search } = window.location;
+    if (pathname === "/giris") {
+      window.location.href = "/giris";
+      return;
+    }
+    const currentPath = `${pathname}${search}`;
+    window.location.href = `/giris?returnUrl=${encodeURIComponent(currentPath)}`;
   }
 };

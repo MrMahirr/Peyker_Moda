@@ -16,7 +16,7 @@ interface ShippingAddress {
 
 const formatAddress = (shippingAddress: ApiOrder["shippingAddress"]) => {
   const address = shippingAddress as ShippingAddress | null | undefined;
-  if (!address) return "Adres bilgisi mevcut degil";
+  if (!address) return "Adres bilgisi mevcut değil";
 
   return [address.address, address.district, address.city]
     .filter(Boolean)
@@ -84,6 +84,8 @@ export const transformOrder = (apiOrder: ApiOrder): Order => {
     ),
     cargoTrackingCode: apiOrder.cargoTrackingCode,
     cargoProvider: apiOrder.cargoProvider,
+    canRetryPayment: Boolean(apiOrder.canRetryPayment),
+    reservationExpiresAt: apiOrder.reservationExpiresAt ?? null,
     returnInfo: apiOrder.returnInfo
       ? {
           hasReturn: apiOrder.returnInfo.hasReturn,
@@ -109,7 +111,7 @@ export const transformOrder = (apiOrder: ApiOrder): Order => {
           return {
             id: orderItemId,
             variantId: item.variantId,
-            name: item.productName || item.variant?.product?.name || "Urun",
+            name: item.productName || item.variant?.product?.name || "Ürün",
             image:
               item.variant?.product?.images?.[0] ||
               "/peyker-moda-kapak3.png",

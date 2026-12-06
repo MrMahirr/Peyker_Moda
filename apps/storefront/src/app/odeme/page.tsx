@@ -1,26 +1,42 @@
 "use client";
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { motion } from 'framer-motion';
+import { motion, type Variants } from 'framer-motion';
 import { ArrowLeft, CreditCard, Truck, MapPin, User, Phone, Mail, CheckCircle, Loader2, ShieldCheck } from 'lucide-react';
 import Header from "@/components/layout/Header";
 import Footer from "@/components/layout/Footer";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { useIdempotencyKey } from "@/components/checkout/hooks/useIdempotencyKey";
+import { useRetryPayment } from "@/hooks/useRetryPayment";
 import { useCart } from "@/lib/CartContext";
+import { writePendingPaymentOrderId } from "@/lib/cart/storage";
 import { useCartCalculation } from "@/lib/cart/useCartCalculation";
-import { storeApi } from "@/lib/api";
+import { isApiError, storeApi } from "@/lib/api";
+import { clearAuthStorage, redirectToLogin } from "@/lib/api/authStorage";
 import { formatPrice } from "@/lib/utils";
+import { isValidTurkishMobile } from "@/lib/utils/phone";
 import { toast } from "sonner";
+
+const checkoutCardVariants: Variants = {
+    hidden: { opacity: 0, scale: 0.95 },
+    visible: {
+        opacity: 1,
+        scale: 1,
+        transition: { duration: 0.3, ease: [0.22, 1, 0.36, 1] },
+    },
+};
 
 export default function CheckoutPage() {
     const router = useRouter();
     const { items, subtotal, clearCart, coupon, applyCoupon } = useCart();
     const [loading, setLoading] = useState(false);
+    const [redirecting, setRedirecting] = useState(false);
+    const redirectingRef = useRef(false);
     const [step, setStep] = useState<'info' | 'payment' | 'success'>('info');
     const [orderNumber, setOrderNumber] = useState('');
     const [orderReservationExpiresAt, setOrderReservationExpiresAt] = useState<string | null>(null);
@@ -39,8 +55,21 @@ export default function CheckoutPage() {
         orderNumber: string;
         reservationExpiresAt?: string | null;
     } | null>(null);
-    const [retryingPayment, setRetryingPayment] = useState(false);
-    const { cartSummary, isCalculatingCart, getLinePricing } = useCartCalculation();
+    const {
+        retryPayment,
+        isRetrying: retryingPayment,
+        isRedirecting: redirectingRetryPayment,
+    } = useRetryPayment({ source: 'checkout' });
+    const {
+        getOrCreateKey: getOrCreateIdempotencyKey,
+        resetKey: resetIdempotencyKey,
+    } = useIdempotencyKey();
+    const {
+        cartSummary,
+        isCalculatingCart,
+        getLinePricing,
+        refreshCartCalculation,
+    } = useCartCalculation();
 
     const [form, setForm] = useState({
         firstName: '',
@@ -112,6 +141,7 @@ export default function CheckoutPage() {
     }, [router]);
 
     const handleAddressSelect = (id: string | 'new') => {
+        resetIdempotencyKey();
         setSelectedAddressId(id);
         if (id !== 'new') {
             const addr = savedAddresses.find(a => a.id === id);
@@ -136,38 +166,27 @@ export default function CheckoutPage() {
     };
 
     const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => {
+        resetIdempotencyKey();
         setForm({ ...form, [e.target.name]: e.target.value });
         if (validationErrors[e.target.name]) {
             setValidationErrors(prev => ({ ...prev, [e.target.name]: '' }));
+        }
+        if (e.target.name === 'paymentMethod' && validationErrors.phone) {
+            setValidationErrors(prev => ({ ...prev, phone: '' }));
         }
     };
 
     const handleRetryCardPayment = async () => {
         if (!pendingCardOrder) return;
-        setRetryingPayment(true);
         setError(null);
-        try {
-            const paymentInit = await storeApi.initializePayment({
-                orderId: pendingCardOrder.id,
-            });
-            if (!paymentInit.paymentPageUrl) {
-                throw new Error('Ödeme sayfası adresi alınamadı.');
-            }
-            window.location.assign(paymentInit.paymentPageUrl);
-        } catch (err: unknown) {
-            const message =
-                err instanceof Error && err.message
-                    ? err.message
-                    : 'Ödeme sayfası başlatılamadı. Lütfen daha sonra tekrar deneyiniz.';
+        await retryPayment(pendingCardOrder.id, (message) => {
             setError(message);
-            toast.error(message);
-        } finally {
-            setRetryingPayment(false);
-        }
+        });
     };
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
+        if (loading || redirectingRef.current) return;
         setError(null);
         setValidationErrors({});
         
@@ -176,7 +195,14 @@ export default function CheckoutPage() {
         if (!form.firstName.trim()) errors.firstName = "Ad zorunludur";
         if (!form.lastName.trim()) errors.lastName = "Soyad zorunludur";
         if (!form.email.trim() || !/\S+@\S+\.\S+/.test(form.email)) errors.email = "Geçerli bir e-posta adresi giriniz";
-        if (!form.phone.trim()) errors.phone = "Telefon numarası zorunludur";
+        if (!form.phone.trim()) {
+            errors.phone = "Telefon numarası zorunludur";
+        } else if (
+            form.paymentMethod === 'CREDIT_CARD' &&
+            !isValidTurkishMobile(form.phone)
+        ) {
+            errors.phone = "Kartla ödeme için geçerli bir cep telefonu girin (05XX XXX XX XX)";
+        }
         
         if (!form.street.trim()) errors.street = "Adres detayları zorunludur";
         if (!form.district.trim()) errors.district = "İlçe zorunludur";
@@ -216,7 +242,7 @@ export default function CheckoutPage() {
             }
 
             // 2. Create Order (Pending Payment)
-            const orderResult = await storeApi.createOrder({
+            const checkoutPayload = {
                 items: items.map(item => ({
                     variantId: item.variantId || item.id,
                     quantity: item.quantity
@@ -232,7 +258,15 @@ export default function CheckoutPage() {
                 },
                 paymentMethod: form.paymentMethod,
                 notes: form.notes,
-                couponCode: coupon?.valid ? coupon.code : undefined
+                couponCode: coupon?.valid ? coupon.code : undefined,
+                expectedTotal: displayTotal !== null ? displayTotal : undefined
+            };
+            const idempotencyKey = getOrCreateIdempotencyKey(
+                JSON.stringify(checkoutPayload)
+            );
+
+            const orderResult = await storeApi.createOrder(checkoutPayload, {
+                idempotencyKey
             });
 
             if (form.paymentMethod === 'CREDIT_CARD') {
@@ -243,12 +277,16 @@ export default function CheckoutPage() {
                     if (!paymentInit.paymentPageUrl) {
                         throw new Error('Ödeme sayfası adresi alınamadı.');
                     }
-                    clearCart();
+                    resetIdempotencyKey();
+                    writePendingPaymentOrderId(orderResult.id);
+                    redirectingRef.current = true;
+                    setRedirecting(true);
                     window.location.assign(paymentInit.paymentPageUrl);
                     return;
                 } catch (paymentError: unknown) {
-                    const paymentErrorMessage =
-                        paymentError instanceof Error && paymentError.message
+                    const paymentErrorMessage = isApiError(paymentError)
+                        ? paymentError.message
+                        : paymentError instanceof Error && paymentError.message
                             ? paymentError.message
                             : 'Kart ödemesi başlatılamadı.';
                     setPendingCardOrder({
@@ -259,23 +297,70 @@ export default function CheckoutPage() {
                     setError(
                         `Siparişiniz oluşturuldu ancak kart ödemesi başlatılamadı: ${paymentErrorMessage}`,
                     );
-                    clearCart();
-                    toast.error('Siparişiniz oluşturuldu ancak ödeme başlatılamadı.');
+                    toast.error(paymentErrorMessage);
                     return;
                 }
             }
 
+            resetIdempotencyKey();
             setOrderNumber(orderResult.orderNumber);
             setOrderReservationExpiresAt(orderResult.reservationExpiresAt ?? null);
             clearCart();
             toast.success('Siparişiniz başarıyla oluşturuldu!');
             setStep('success');
 
-        } catch (error: unknown) {
-            setError(error instanceof Error ? error.message : "Sipariş oluşturulurken bir hata oluştu. Lütfen tekrar deneyiniz.");
-            toast.error("Sipariş oluşturulurken bir hata oluştu.");
+        } catch (caughtError: unknown) {
+            if (isApiError(caughtError)) {
+                if (caughtError.status === 401) {
+                    resetIdempotencyKey();
+                    clearAuthStorage();
+                    redirectToLogin();
+                    return;
+                }
+
+                if (
+                    caughtError.status === 409 &&
+                    caughtError.code === 'PRICE_CHANGED'
+                ) {
+                    resetIdempotencyKey();
+                    const message =
+                        caughtError.message ||
+                        'Sepet tutarı değişti. Lütfen güncel tutarı kontrol edin.';
+                    setError(message);
+                    toast.error(message);
+                    refreshCartCalculation();
+                    return;
+                }
+
+                if (
+                    caughtError.status === 409 &&
+                    caughtError.code === 'CHECKOUT_IN_PROGRESS'
+                ) {
+                    const message = 'Siparişiniz işleniyor, lütfen bekleyin.';
+                    setError(message);
+                    toast.warning(message);
+                    return;
+                }
+
+                if (caughtError.status >= 400 && caughtError.status < 500) {
+                    resetIdempotencyKey();
+                }
+
+                setError(caughtError.message);
+                toast.error(caughtError.message);
+                return;
+            }
+
+            const fallbackMessage =
+                caughtError instanceof Error && caughtError.message
+                    ? caughtError.message
+                    : 'Sipariş oluşturulurken bir hata oluştu. Lütfen tekrar deneyiniz.';
+            setError(fallbackMessage);
+            toast.error(fallbackMessage);
         } finally {
-            setLoading(false);
+            if (!redirectingRef.current) {
+                setLoading(false);
+            }
         }
     };
 
@@ -294,8 +379,9 @@ export default function CheckoutPage() {
                 <Header />
                 <main className="container mx-auto px-4 py-32">
                     <motion.div
-                        initial={{ opacity: 0, scale: 0.95 }}
-                        animate={{ opacity: 1, scale: 1 }}
+                        variants={checkoutCardVariants}
+                        initial="hidden"
+                        animate="visible"
                         className="max-w-lg mx-auto bg-white rounded-2xl shadow-lg p-8 text-center"
                     >
                         <div className="w-20 h-20 bg-amber-100 rounded-full flex items-center justify-center mx-auto mb-6">
@@ -336,11 +422,16 @@ export default function CheckoutPage() {
                         <div className="flex flex-col gap-3">
                             <Button
                                 type="button"
-                                disabled={retryingPayment}
+                                disabled={retryingPayment || redirectingRetryPayment}
                                 onClick={handleRetryCardPayment}
                                 className="w-full bg-stone-900 hover:bg-amber-600 text-white"
                             >
-                                {retryingPayment ? (
+                                {redirectingRetryPayment ? (
+                                    <>
+                                        <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                                        Ödeme sayfasına yönlendiriliyorsunuz…
+                                    </>
+                                ) : retryingPayment ? (
                                     <>
                                         <Loader2 className="w-4 h-4 mr-2 animate-spin" />
                                         Yönlendiriliyor...
@@ -391,8 +482,9 @@ export default function CheckoutPage() {
                 <Header />
                 <main className="container mx-auto px-4 py-32">
                     <motion.div
-                        initial={{ opacity: 0, scale: 0.9 }}
-                        animate={{ opacity: 1, scale: 1 }}
+                        variants={checkoutCardVariants}
+                        initial="hidden"
+                        animate="visible"
                         className="max-w-lg mx-auto bg-white rounded-2xl shadow-lg p-8 text-center"
                     >
                         <div className="w-20 h-20 bg-green-100 rounded-full flex items-center justify-center mx-auto mb-6">
@@ -551,12 +643,21 @@ export default function CheckoutPage() {
                                     <div className="flex items-center gap-3">
                                         <button
                                             type="button"
-                                            onClick={() => setSaveNewAddress(!saveNewAddress)}
+                                            onClick={() => {
+                                                resetIdempotencyKey();
+                                                setSaveNewAddress(!saveNewAddress);
+                                            }}
                                             className={`w-5 h-5 rounded border-2 flex items-center justify-center flex-shrink-0 transition-colors ${saveNewAddress ? "bg-amber-600 border-amber-600" : "border-stone-300"}`}
                                         >
                                             {saveNewAddress && <CheckCircle className="w-3 h-3 text-white" />}
                                         </button>
-                                        <Label className="cursor-pointer" onClick={() => setSaveNewAddress(!saveNewAddress)}>
+                                        <Label
+                                            className="cursor-pointer"
+                                            onClick={() => {
+                                                resetIdempotencyKey();
+                                                setSaveNewAddress(!saveNewAddress);
+                                            }}
+                                        >
                                             Bu adresi sonraki alışverişlerim için kaydet
                                         </Label>
                                     </div>
@@ -566,6 +667,7 @@ export default function CheckoutPage() {
                                                 placeholder="Adres Başlığı (örn: Ev, İş)" 
                                                 value={newAddressTitle} 
                                                 onChange={(e) => {
+                                                    resetIdempotencyKey();
                                                     setNewAddressTitle(e.target.value);
                                                     if (validationErrors.newAddressTitle) {
                                                         setValidationErrors(prev => ({ ...prev, newAddressTitle: '' }));
@@ -646,13 +748,23 @@ export default function CheckoutPage() {
 
                         <Button
                             type="submit"
-                            disabled={loading}
+                            disabled={loading || redirecting || isCalculatingCart}
                             className="w-full bg-stone-900 hover:bg-amber-600 text-white h-14 text-lg font-medium shadow-lg"
                         >
-                            {loading ? (
+                            {redirecting ? (
+                                <>
+                                    <Loader2 className="w-5 h-5 mr-2 animate-spin" />
+                                    Ödeme sayfasına yönlendiriliyorsunuz…
+                                </>
+                            ) : loading ? (
                                 <>
                                     <Loader2 className="w-5 h-5 mr-2 animate-spin" />
                                     İşleniyor...
+                                </>
+                            ) : isCalculatingCart ? (
+                                <>
+                                    <Loader2 className="w-5 h-5 mr-2 animate-spin" />
+                                    Tutar Güncelleniyor...
                                 </>
                             ) : displayTotal !== null ? (
                                 `Siparişi Tamamla - ${formatPrice(displayTotal)}`

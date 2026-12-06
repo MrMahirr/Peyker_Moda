@@ -2,6 +2,7 @@ import { CartItem, CouponData } from "./types";
 
 const CART_STORAGE_KEY = "peyker-cart";
 const COUPON_STORAGE_KEY = "peyker-coupon";
+const PENDING_PAYMENT_ORDER_ID_KEY = "pendingPaymentOrderId";
 
 const canUseStorage = () => typeof window !== "undefined";
 
@@ -48,4 +49,34 @@ export const writeCoupon = (coupon: CouponData | null) => {
   }
 
   localStorage.removeItem(COUPON_STORAGE_KEY);
+};
+
+export const readPendingPaymentOrderId = (): string | null => {
+  if (!canUseStorage()) return null;
+
+  try {
+    return window.sessionStorage.getItem(PENDING_PAYMENT_ORDER_ID_KEY);
+  } catch {
+    return null;
+  }
+};
+
+export const writePendingPaymentOrderId = (orderId: string): void => {
+  if (!canUseStorage() || !orderId) return;
+
+  try {
+    window.sessionStorage.setItem(PENDING_PAYMENT_ORDER_ID_KEY, orderId);
+  } catch {
+    // Ignore storage access errors
+  }
+};
+
+export const clearPendingPaymentOrderId = (): void => {
+  if (!canUseStorage()) return;
+
+  try {
+    window.sessionStorage.removeItem(PENDING_PAYMENT_ORDER_ID_KEY);
+  } catch {
+    // Ignore storage access errors
+  }
 };

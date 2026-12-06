@@ -1,3 +1,7 @@
+import type { ApiOrderStatus } from "@/lib/orders/orderStatus";
+
+export type { ApiOrderStatus };
+
 export interface Category {
   id: string;
   name: string;
@@ -101,6 +105,19 @@ export interface CheckoutData {
   paymentMethod: "CASH" | "CREDIT_CARD" | "BANK_TRANSFER";
   couponCode?: string;
   notes?: string;
+  expectedTotal?: number;
+}
+
+export type PaymentState = "PAID" | "PENDING" | "FAILED" | "CANCELLED";
+
+export interface PaymentStatusInfo {
+  orderId: string;
+  orderNumber: string;
+  paymentMethod: "CASH" | "CREDIT_CARD" | "BANK_TRANSFER" | string;
+  totalAmount: number;
+  paymentState: PaymentState;
+  canRetryPayment: boolean;
+  reservationExpiresAt: string | null;
 }
 
 export interface OrderResult {
@@ -131,6 +148,8 @@ export interface Order {
   paymentMethod?: string;
   cargoTrackingCode?: string;
   cargoProvider?: string;
+  canRetryPayment?: boolean;
+  reservationExpiresAt?: string | null;
   items?: Array<{
     id?: string;
     variantId?: string;
@@ -197,7 +216,7 @@ export interface StoreUser {
 export interface TrackedOrder {
   id: string;
   orderNumber: string;
-  status: "PENDING" | "PROCESSING" | "SHIPPED" | "DELIVERED" | "CANCELLED";
+  status: ApiOrderStatus;
   paymentStatus?: string;
   total: number;
   reservationExpiresAt?: string | null;

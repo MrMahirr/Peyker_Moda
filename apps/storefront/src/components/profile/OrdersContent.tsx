@@ -5,13 +5,14 @@ import { AnimatePresence } from "framer-motion";
 import { Loader2, Search } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import {
+  isOrderActiveStatus,
+  isOrderCompletedStatus,
+} from "@/lib/orders/orderStatus";
 import { EmptyOrdersState } from "./orders/EmptyOrdersState";
 import { OrderCard } from "./orders/OrderCard";
 import { useOrders } from "./orders/hooks/useOrders";
 import { Order } from "./orders/types";
-
-const ACTIVE_ORDER_STATUSES = ["processing", "shipped", "pending"];
-const COMPLETED_ORDER_STATUSES = ["delivered", "returned", "cancelled"];
 
 const filterOrdersBySearch = (orders: Order[], searchTerm: string) => {
   const normalizedSearch = searchTerm.trim().toLowerCase();
@@ -38,16 +39,14 @@ export default function OrdersContent() {
 
   const activeOrders = useMemo(
     () =>
-      filteredOrders.filter((order) =>
-        ACTIVE_ORDER_STATUSES.includes(order.statusCode),
-      ),
+      filteredOrders.filter((order) => isOrderActiveStatus(order.statusCode)),
     [filteredOrders],
   );
 
   const completedOrders = useMemo(
     () =>
       filteredOrders.filter((order) =>
-        COMPLETED_ORDER_STATUSES.includes(order.statusCode),
+        isOrderCompletedStatus(order.statusCode),
       ),
     [filteredOrders],
   );

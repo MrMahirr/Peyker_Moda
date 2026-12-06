@@ -1,9 +1,12 @@
-import { Loader2, Truck } from "lucide-react";
+import { CreditCard, Loader2, Truck } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { isOrderReturnEligible } from "@/lib/orders/orderStatus";
 import { Order } from "./types";
 
 interface OrderActionsProps {
   order: Order;
+  retryingPayment?: boolean;
+  onRetryPaymentClick?: () => void;
   onDetailClick: () => void;
   onTrackingClick: () => void;
   onReturnClick: () => void;
@@ -25,63 +28,90 @@ export function InvoiceButton({
       onClick={onClick}
       disabled={loading}
     >
-      {loading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : "Fatura"}
+      {loading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : "Fatura"}
     </Button>
   );
 }
 
 export function OrderActions({
   order,
+  retryingPayment = false,
+  onRetryPaymentClick,
   onDetailClick,
   onTrackingClick,
   onReturnClick,
   onNotImplementedClick,
 }: OrderActionsProps) {
+  const isReturnEligible = isOrderReturnEligible(order.statusCode);
   const canRequestReturn =
-    order.statusCode === "delivered" &&
-    (order.returnInfo?.totalReturnableQuantity ?? 0) > 0;
+    isReturnEligible && (order.returnInfo?.totalReturnableQuantity ?? 0) > 0;
 
   return (
-    <div className="flex flex-wrap gap-3 w-full md:w-auto">
-      {order.statusCode === "shipped" && (
+    <div className="flex w-full flex-wrap gap-3 md:w-auto">
+      {order.canRetryPayment && onRetryPaymentClick && (
         <Button
-          className="flex-1 md:flex-none bg-stone-900 hover:bg-amber-600 text-white gap-2"
-          onClick={onTrackingClick}
+          type="button"
+          className="min-h-[44px] flex-1 gap-2 bg-amber-600 text-white hover:bg-amber-700 md:flex-none"
+          onClick={onRetryPaymentClick}
+          disabled={retryingPayment}
         >
-          <Truck className="w-4 h-4" /> Kargo Takip
+          {retryingPayment ? (
+            <>
+              <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+              Yönlendiriliyor...
+            </>
+          ) : (
+            <>
+              <CreditCard className="h-4 w-4" aria-hidden="true" />
+              Ödemeyi Tamamla
+            </>
+          )}
         </Button>
       )}
-      {order.statusCode === "delivered" ? (
+      {order.statusCode === "shipped" && (
+        <Button
+          type="button"
+          className="min-h-[44px] flex-1 gap-2 bg-stone-900 text-white hover:bg-amber-600 md:flex-none"
+          onClick={onTrackingClick}
+        >
+          <Truck className="h-4 w-4" aria-hidden="true" /> Kargo Takip
+        </Button>
+      )}
+      {isReturnEligible ? (
         <>
           <Button
+            type="button"
             variant="outline"
-            className="flex-1 md:flex-none border-stone-200"
+            className="min-h-[44px] flex-1 border-stone-200 md:flex-none"
             onClick={onDetailClick}
           >
-            Siparis Detayi
+            Sipariş Detayı
           </Button>
           <Button
+            type="button"
             variant="outline"
-            className="flex-1 md:flex-none border-rose-200 text-rose-600"
+            className="min-h-[44px] flex-1 border-rose-200 text-rose-600 md:flex-none"
             onClick={onReturnClick}
             disabled={!canRequestReturn}
           >
-            {canRequestReturn ? "Iade Talebi" : "Iade Kapali"}
+            {canRequestReturn ? "İade Talebi" : "İade Kapalı"}
           </Button>
           <Button
-            className="flex-1 md:flex-none bg-stone-900 text-white"
+            type="button"
+            className="min-h-[44px] flex-1 bg-stone-900 text-white hover:bg-amber-600 md:flex-none"
             onClick={onNotImplementedClick}
           >
-            Tekrar Satin Al
+            Tekrar Satın Al
           </Button>
         </>
       ) : (
         <Button
+          type="button"
           variant="outline"
-          className="flex-1 md:flex-none border-stone-200"
+          className="min-h-[44px] flex-1 border-stone-200 md:flex-none"
           onClick={onDetailClick}
         >
-          Siparis Detayi
+          Sipariş Detayı
         </Button>
       )}
     </div>

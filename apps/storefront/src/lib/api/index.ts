@@ -1,5 +1,7 @@
 // Storefront API facade. Domain implementations live in ./*Service.ts.
 export * from "./types";
+export { ApiError, isApiError } from "./apiError";
+export type { ApiErrorData } from "./apiError";
 export { API_BASE_URL } from "./config";
 
 import { addressService } from "./addressService";

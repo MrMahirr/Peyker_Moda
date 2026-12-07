@@ -1,7 +1,6 @@
 "use client";
 
 import { motion } from "framer-motion";
-import { Menu } from "lucide-react";
 import SearchModal from "@/components/shared/SearchModal";
 import { useCart } from "@/lib/CartContext";
 import { useFavorites } from "@/lib/FavoritesContext";
@@ -12,7 +11,7 @@ import { MobileNavigation } from "./header/MobileNavigation";
 import { useHeaderState } from "./header/hooks/useHeaderState";
 
 export default function Header() {
-  const { itemCount } = useCart();
+  const { itemCount, hydrated } = useCart();
   const { favorites } = useFavorites();
   const {
     mounted,
@@ -55,7 +54,7 @@ export default function Header() {
 
         <HeaderActions
           shouldApplyScrolledStyle={shouldApplyScrolledStyle}
-          mounted={mounted}
+          mounted={mounted && hydrated}
           itemCount={itemCount}
           favoriteCount={favorites.length}
           isLoggedIn={isLoggedIn}

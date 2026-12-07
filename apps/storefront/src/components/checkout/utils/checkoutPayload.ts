@@ -1,9 +1,46 @@
+import { validateOrderShippingLimits } from "@/lib/address/limits";
 import type { CheckoutData } from "@/lib/api/types";
 import type { CartItem, CouponData } from "@/lib/CartContext";
 import type {
   LegalCheckoutPreviewPayload,
   LegalCheckoutPreviewShippingAddress,
 } from "@/lib/legal";
+
+export {
+  CART_ITEMS_UNAVAILABLE_CODE,
+  extractUnavailableItemsFromApiError,
+} from "@/lib/cart/unavailableItems";
+
+export const IDEMPOTENCY_KEY_REUSED_CODE = "IDEMPOTENCY_KEY_REUSED";
+export const IDEMPOTENCY_KEY_REUSED_MESSAGE =
+  "Sipariş bilgileri değişti, lütfen tekrar deneyin.";
+
+export function buildCheckoutCartSignature(
+  items: CartItem[],
+  coupon: CouponData | null,
+): string {
+  const quantitiesByVariant = new Map<string, number>();
+
+  for (const item of items) {
+    const variantId = item.variantId?.trim();
+    if (!variantId) continue;
+    const prev = quantitiesByVariant.get(variantId) ?? 0;
+    quantitiesByVariant.set(variantId, prev + item.quantity);
+  }
+
+  const normalizedItems = Array.from(quantitiesByVariant.entries()).sort(
+    ([left], [right]) => left.localeCompare(right),
+  );
+  const normalizedCoupon =
+    coupon?.valid && coupon.code.trim()
+      ? coupon.code.trim().toUpperCase()
+      : "";
+
+  return JSON.stringify({
+    items: normalizedItems,
+    coupon: normalizedCoupon,
+  });
+}
 
 export interface CheckoutFormFields {
   firstName: string;
@@ -41,8 +78,32 @@ interface CheckoutCorePayload {
 
 const BASIC_EMAIL_REGEX = /^\S+@\S+\.\S+$/;
 
-function trimWithLimit(value: string, maxLength: number): string {
-  return value.trim().slice(0, maxLength);
+export function validateCheckoutShippingLimits(
+  form: CheckoutFormFields,
+): Partial<Record<keyof CheckoutFormFields, string>> {
+  const fullName = `${form.firstName.trim()} ${form.lastName.trim()}`.trim();
+  const limitErrors = validateOrderShippingLimits({
+    fullName,
+    phone: form.phone,
+    email: form.email,
+    address: form.street,
+    city: form.city,
+    district: form.district,
+    postalCode: form.postalCode,
+    notes: form.notes,
+  });
+
+  const fieldErrors: Partial<Record<keyof CheckoutFormFields, string>> = {};
+  if (limitErrors.fullName) fieldErrors.lastName = limitErrors.fullName;
+  if (limitErrors.phone) fieldErrors.phone = limitErrors.phone;
+  if (limitErrors.email) fieldErrors.email = limitErrors.email;
+  if (limitErrors.address) fieldErrors.street = limitErrors.address;
+  if (limitErrors.city) fieldErrors.city = limitErrors.city;
+  if (limitErrors.district) fieldErrors.district = limitErrors.district;
+  if (limitErrors.postalCode) fieldErrors.postalCode = limitErrors.postalCode;
+  if (limitErrors.notes) fieldErrors.notes = limitErrors.notes;
+
+  return fieldErrors;
 }
 
 /**
@@ -55,16 +116,18 @@ export function buildCheckoutCorePayload({
   form,
   coupon,
 }: BuildCheckoutCoreInput): CheckoutCorePayload {
-  const fullName = `${form.firstName} ${form.lastName}`.trim();
+  const fullName = `${form.firstName.trim()} ${form.lastName.trim()}`.trim();
   const trimmedEmail = form.email.trim();
   const trimmedDistrict = form.district.trim();
   const trimmedPostalCode = form.postalCode.trim();
 
   return {
-    items: items.map((item) => ({
-      variantId: item.variantId || item.id,
-      quantity: item.quantity,
-    })),
+    items: items
+      .filter((item) => Boolean(item.variantId))
+      .map((item) => ({
+        variantId: item.variantId,
+        quantity: item.quantity,
+      })),
     shippingAddress: {
       fullName,
       phone: form.phone.trim(),
@@ -82,6 +145,7 @@ export function buildCheckoutCorePayload({
 /**
  * Produces strictly the fields whitelisted by API `LegalPreviewDto`
  * (`forbidNonWhitelisted: true`): items, shippingAddress, paymentMethod, couponCode.
+ * Does not silently truncate values exceeding `ORDER_SHIPPING_LIMITS`.
  */
 export function buildCheckoutLegalPreviewPayload(
   input: BuildCheckoutCoreInput,
@@ -89,27 +153,27 @@ export function buildCheckoutLegalPreviewPayload(
   const core = buildCheckoutCorePayload(input);
   const shippingAddress: LegalCheckoutPreviewShippingAddress = {};
 
-  const fullName = trimWithLimit(core.shippingAddress.fullName, 100);
+  const fullName = core.shippingAddress.fullName.trim();
   if (fullName) shippingAddress.fullName = fullName;
 
-  const phone = trimWithLimit(core.shippingAddress.phone, 20);
+  const phone = core.shippingAddress.phone.trim();
   if (phone) shippingAddress.phone = phone;
 
-  const email = trimWithLimit(core.shippingAddress.email ?? "", 254);
+  const email = (core.shippingAddress.email ?? "").trim();
   if (email && BASIC_EMAIL_REGEX.test(email)) {
     shippingAddress.email = email;
   }
 
-  const address = trimWithLimit(core.shippingAddress.address, 500);
+  const address = core.shippingAddress.address.trim();
   if (address) shippingAddress.address = address;
 
-  const city = trimWithLimit(core.shippingAddress.city, 100);
+  const city = core.shippingAddress.city.trim();
   if (city) shippingAddress.city = city;
 
-  const district = trimWithLimit(core.shippingAddress.district ?? "", 100);
+  const district = (core.shippingAddress.district ?? "").trim();
   if (district) shippingAddress.district = district;
 
-  const postalCode = trimWithLimit(core.shippingAddress.postalCode ?? "", 20);
+  const postalCode = (core.shippingAddress.postalCode ?? "").trim();
   if (postalCode) shippingAddress.postalCode = postalCode;
 
   const payload: LegalCheckoutPreviewPayload = {
@@ -121,8 +185,9 @@ export function buildCheckoutLegalPreviewPayload(
     payload.shippingAddress = shippingAddress;
   }
 
-  if (core.couponCode) {
-    payload.couponCode = trimWithLimit(core.couponCode, 64);
+  const couponCode = core.couponCode?.trim();
+  if (couponCode) {
+    payload.couponCode = couponCode;
   }
 
   return payload;

@@ -19,7 +19,7 @@ import Header from "@/components/layout/Header";
 import Footer from "@/components/layout/Footer";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { storeApi, type TrackedOrder } from "@/lib/api";
+import { isApiError, storeApi, type TrackedOrder } from "@/lib/api";
 import {
   ORDER_PROGRESS_STEPS,
   getOrderStatusMeta,
@@ -92,13 +92,16 @@ export default function OrderTrackingPage() {
 
     try {
       const result = await storeApi.trackOrder(orderNumber, phone);
-      if (result) {
-        setOrder(result);
+      setOrder(result);
+    } catch (caughtError) {
+      if (isApiError(caughtError) && caughtError.status === 404) {
+        setError(
+          caughtError.message ||
+            "Sipariş bulunamadı. Sipariş numarası ve telefonu kontrol edin.",
+        );
       } else {
-        setError("Sipariş bulunamadı. Lütfen bilgilerinizi kontrol edin.");
+        setError("Şu anda sorgulanamıyor, lütfen tekrar deneyin.");
       }
-    } catch {
-      setError("Bir hata oluştu. Lütfen tekrar deneyin.");
     } finally {
       setLoading(false);
     }
@@ -213,7 +216,7 @@ export default function OrderTrackingPage() {
                 </div>
               </div>
 
-              {normalizedStatus !== "CANCELLED" && (
+              {normalizedStatus !== null && normalizedStatus !== "CANCELLED" && (
                 <div className="border-b border-stone-100 p-6">
                   <div className="flex items-center justify-between gap-2">
                     {ORDER_PROGRESS_STEPS.map((step, index) => {

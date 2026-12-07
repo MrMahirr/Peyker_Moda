@@ -9,7 +9,7 @@ import Header from "@/components/layout/Header";
 import Footer from "@/components/layout/Footer";
 import ProductCard from "@/components/shared/ProductCard";
 import { ProductSectionEmpty } from "@/components/home/products/ProductSectionEmpty";
-import { storeApi } from "@/lib/api";
+import { storeApi, type ProductVariant } from "@/lib/api";
 import { resolveProductImages } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 
@@ -22,6 +22,8 @@ interface DisplayProduct {
   category?: string;
   tag?: string;
   slug?: string;
+  stock?: number;
+  variants?: ProductVariant[];
 }
 
 // Kayan yazı için animasyon varyantı
@@ -57,6 +59,8 @@ export default function NewArrivalsPage() {
             category: p.category?.name || '',
             tag: p.tags?.[0] || 'Yeni',
             slug: p.slug,
+            stock: p.stock,
+            variants: p.variants,
           })));
         }
       } catch {

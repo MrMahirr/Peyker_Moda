@@ -3,6 +3,7 @@
 import { AnimatePresence, motion } from "framer-motion";
 import { CreditCard, MapPin, Package, Truck, X } from "lucide-react";
 import { ReactNode } from "react";
+import { getReturnRequestStatusLabel } from "@/lib/orders/orderStatus";
 import { OrderItemsList } from "./OrderItemsList";
 import { OrderPaymentSummary } from "./OrderPaymentSummary";
 import { Order } from "./types";
@@ -85,9 +86,9 @@ export function OrderDetailModal({
 
               {order.returnInfo && (
                 <div className="mt-4 rounded-lg border border-amber-100 bg-amber-50 p-4 text-sm text-amber-800">
-                  <span className="font-medium">Iade Durumu: </span>
+                  <span className="font-medium">İade Durumu: </span>
                   {order.returnInfo.hasReturn
-                    ? order.returnInfo.latestStatus || "Talep alindi"
+                    ? getReturnRequestStatusLabel(order.returnInfo.latestStatus)
                     : "Talep yok"}
                   <span className="ml-3">
                     Iade edilebilir adet:{" "}

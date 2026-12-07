@@ -9,7 +9,7 @@ import Header from "@/components/layout/Header";
 import Footer from "@/components/layout/Footer";
 import ProductCard from "@/components/shared/ProductCard";
 import { ProductSectionEmpty } from "@/components/home/products/ProductSectionEmpty";
-import { storeApi } from "@/lib/api";
+import { storeApi, type ProductVariant } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { formatPrice, resolveProductImages } from "@/lib/utils";
 
@@ -22,6 +22,8 @@ interface DisplayProduct {
   category?: string;
   tag?: string;
   slug?: string;
+  stock?: number;
+  variants?: ProductVariant[];
 }
 
 export default function BestSellersPage() {
@@ -43,6 +45,8 @@ export default function BestSellersPage() {
             category: p.category?.name || '',
             tag: idx === 0 ? '#1 En Çok Satan' : idx < 3 ? `#${idx + 1} Popüler` : (p.tags?.[0] || ''),
             slug: p.slug,
+            stock: p.stock,
+            variants: p.variants,
           })));
         }
       } catch {

@@ -23,23 +23,39 @@ export const useFilterState = ({
       return attributes.priceRange;
     }
 
-    return [
-      Math.max(
-        attributes.priceRange[0],
-        Math.min(priceRange[0], attributes.priceRange[1]),
-      ),
-      Math.max(
-        attributes.priceRange[0],
-        Math.min(priceRange[1], attributes.priceRange[1]),
-      ),
-    ];
+    const clampedMin = Math.max(
+      attributes.priceRange[0],
+      Math.min(priceRange[0], attributes.priceRange[1]),
+    );
+    const clampedMax = Math.max(
+      clampedMin,
+      Math.min(priceRange[1], attributes.priceRange[1]),
+    );
+
+    return [clampedMin, clampedMax];
   }, [attributes.priceRange, isPriceRangeTouched, priceRange]);
 
+  const isFullPriceRange = (range: [number, number]): boolean =>
+    range[0] <= attributes.priceRange[0] &&
+    range[1] >= attributes.priceRange[1];
+
   const triggerChange = (overrides: FilterOverrides = {}) => {
+    const candidatePriceRange =
+      overrides.priceRange !== undefined
+        ? overrides.priceRange
+        : isPriceRangeTouched
+          ? activePriceRange
+          : null;
+
+    const resolvedPriceRange =
+      candidatePriceRange && !isFullPriceRange(candidatePriceRange)
+        ? candidatePriceRange
+        : null;
+
     onFilterChange?.({
       sizes: overrides.sizes ?? selectedSizes,
       colors: overrides.colors ?? selectedColors,
-      priceRange: overrides.priceRange ?? activePriceRange,
+      priceRange: resolvedPriceRange,
     });
   };
 
@@ -69,7 +85,23 @@ export const useFilterState = ({
   };
 
   const handlePriceCommit = (value: number[]) => {
-    const range = [value[0], value[1]] as [number, number];
+    const range: [number, number] = [
+      Math.max(
+        attributes.priceRange[0],
+        Math.min(value[0] ?? attributes.priceRange[0], attributes.priceRange[1]),
+      ),
+      Math.max(
+        attributes.priceRange[0],
+        Math.min(value[1] ?? attributes.priceRange[1], attributes.priceRange[1]),
+      ),
+    ];
+
+    if (isFullPriceRange(range)) {
+      setIsPriceRangeTouched(false);
+      setPriceRange(attributes.priceRange);
+      triggerChange({ priceRange: null });
+      return;
+    }
 
     setIsPriceRangeTouched(true);
     setPriceRange(range);
@@ -84,7 +116,7 @@ export const useFilterState = ({
     onFilterChange?.({
       sizes: [],
       colors: [],
-      priceRange: attributes.priceRange,
+      priceRange: null,
     });
   };
 

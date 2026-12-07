@@ -64,6 +64,7 @@ export interface CartCalculationItem {
   quantity: number;
   unitPrice: number;
   total: number;
+  availableStock: number;
   product?: {
     id: string;
     name: string;
@@ -76,8 +77,24 @@ export interface CartCalculationItem {
   };
 }
 
+export type CartUnavailableReason =
+  | "NOT_FOUND"
+  | "INACTIVE"
+  | "OUT_OF_STOCK"
+  | "INSUFFICIENT_STOCK";
+
+export interface CartUnavailableItem {
+  variantId: string;
+  reason: CartUnavailableReason;
+  requestedQuantity: number;
+  availableStock: number;
+  productName: string | null;
+  message: string;
+}
+
 export interface CartCalculation {
   items: CartCalculationItem[];
+  unavailableItems: CartUnavailableItem[];
   subtotal: number;
   discount: number;
   coupon?: {
@@ -155,6 +172,11 @@ export interface PaymentStatusInfo {
   reservationExpiresAt: string | null;
 }
 
+export interface CancelPendingOrderResult {
+  id: string;
+  status: string;
+}
+
 export interface OrderResult {
   id: string;
   orderNumber: string;
@@ -184,6 +206,8 @@ export interface Order {
   cargoTrackingCode?: string;
   cargoProvider?: string;
   canRetryPayment?: boolean;
+  canReturn?: boolean;
+  returnDeadline?: string | null;
   hasContract?: boolean;
   reservationExpiresAt?: string | null;
   items?: Array<{
@@ -203,6 +227,8 @@ export interface Order {
   }>;
   returnInfo?: {
     hasReturn: boolean;
+    canReturn?: boolean;
+    returnDeadline?: string | null;
     latestStatus: string | null;
     returnCount: number;
     totalReturnableQuantity: number;
@@ -295,18 +321,17 @@ export interface ProductQueryParams {
   maxPrice?: number;
 }
 
+export interface ProductPriceRange {
+  min: number;
+  max: number;
+}
+
 export interface ProductListResult {
   products: Product[];
   total: number;
   page: number;
   totalPages: number;
-}
-
-export interface CouponValidationResult {
-  valid: boolean;
-  discount: number;
-  discountType: "percentage" | "fixed";
-  message: string;
+  priceRange?: ProductPriceRange | null;
 }
 
 export interface BannerContent {
@@ -367,7 +392,17 @@ export interface AddressResponse extends ApiRecord {
   type: "home" | "work";
 }
 
-export type AddressPayload = Partial<AddressResponse> & ApiRecord;
+export interface AddressPayload {
+  title: string;
+  fullName: string;
+  phone: string;
+  address: string;
+  city: string;
+  district: string;
+  postalCode?: string;
+  isDefault?: boolean;
+  type?: "home" | "work";
+}
 
 export interface InvoiceDownloadResult {
   blob: Blob;

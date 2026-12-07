@@ -1,6 +1,14 @@
 import { extractApiErrorMessage } from "./apiError";
-import { clearAuthStorage, getAccessToken } from "./authStorage";
+import {
+  clearAuthSession,
+  clearAuthStorage,
+  getAccessToken,
+  getStoredUser,
+  redirectToLogin,
+  setStoredUser,
+} from "./authStorage";
 import { API_BASE_URL } from "./config";
+import { safeParseJson } from "./http";
 import { StoreUser } from "./types";
 
 type RegisterPayload = {
@@ -31,10 +39,15 @@ export const authService = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ email, password }),
     });
-    const data = await response.json();
-    if (!response.ok)
+    const data = (await safeParseJson(response)) as {
+      data?: { accessToken: string; user: StoreUser };
+      accessToken?: string;
+      user?: StoreUser;
+    } | null;
+    if (!response.ok) {
       throw new Error(extractApiErrorMessage(data, "Giriş başarısız."));
-    return data.data || data;
+    }
+    return (data?.data ?? data) as { accessToken: string; user: StoreUser };
   },
 
   async loginGoogle(
@@ -45,10 +58,15 @@ export const authService = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ idToken }),
     });
-    const data = await response.json();
-    if (!response.ok)
+    const data = (await safeParseJson(response)) as {
+      data?: { accessToken: string; user: StoreUser };
+      accessToken?: string;
+      user?: StoreUser;
+    } | null;
+    if (!response.ok) {
       throw new Error(extractApiErrorMessage(data, "Google girişi başarısız."));
-    return data.data || data;
+    }
+    return (data?.data ?? data) as { accessToken: string; user: StoreUser };
   },
 
   async register(
@@ -59,10 +77,17 @@ export const authService = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(userData),
     });
-    const data = await response.json();
-    if (!response.ok)
+    const data = (await safeParseJson(response)) as {
+      success?: boolean;
+      message?: string;
+    } | null;
+    if (!response.ok) {
       throw new Error(extractApiErrorMessage(data, "Kayıt başarısız."));
-    return data;
+    }
+    return {
+      success: Boolean(data?.success ?? true),
+      message: data?.message ?? "Kayıt başarılı.",
+    };
   },
 
   async logout(): Promise<void> {
@@ -74,15 +99,7 @@ export const authService = {
   },
 
   getUser(): StoreUser | null {
-    if (typeof window === "undefined") return null;
-    const user = localStorage.getItem("user");
-    if (!user) return null;
-
-    try {
-      return JSON.parse(user) as StoreUser;
-    } catch {
-      return null;
-    }
+    return getStoredUser();
   },
 
   async getCurrentUser(): Promise<StoreUser | null> {
@@ -94,25 +111,32 @@ export const authService = {
       headers: {
         Authorization: `Bearer ${token}`,
       },
+      cache: "no-store",
     });
 
     if (response.status === 401) {
-      await authService.logout();
+      clearAuthSession();
       return null;
     }
 
-    const data = await response.json();
-    if (!response.ok)
-      throw new Error(data.message || "Profil bilgileri alinamadi");
+    const data = (await safeParseJson(response)) as {
+      data?: StoreUser;
+      user?: StoreUser;
+    } | null;
+    if (!response.ok) {
+      throw new Error(
+        extractApiErrorMessage(data, "Profil bilgileri alınamadı."),
+      );
+    }
 
-    const user = data.data || data.user || data;
-    localStorage.setItem("user", JSON.stringify(user));
+    const user = (data?.data || data?.user || data) as StoreUser;
+    setStoredUser(user);
     return user;
   },
 
   async updateProfile(profileData: ProfilePayload): Promise<StoreUser> {
     const token = getAccessToken();
-    if (!token) throw new Error("Oturum bulunamadi");
+    if (!token) throw new Error("Oturum bulunamadı.");
 
     const response = await fetch(`${API_BASE_URL}/store/auth/profile`, {
       method: "PUT",
@@ -123,14 +147,24 @@ export const authService = {
       body: JSON.stringify(profileData),
     });
 
-    const data = await response.json();
-    if (!response.ok)
+    if (response.status === 401) {
+      clearAuthSession();
+      redirectToLogin();
+      throw new Error("Oturumunuz sona erdi. Lütfen tekrar giriş yapın.");
+    }
+
+    const data = (await safeParseJson(response)) as {
+      data?: StoreUser;
+      user?: StoreUser;
+    } | null;
+    if (!response.ok) {
       throw new Error(
         extractApiErrorMessage(data, "Profil güncellenemedi."),
       );
+    }
 
-    const user = data.data || data.user || data;
-    localStorage.setItem("user", JSON.stringify(user));
+    const user = (data?.data || data?.user || data) as StoreUser;
+    setStoredUser(user);
     return user;
   },
 };

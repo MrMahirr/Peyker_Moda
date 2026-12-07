@@ -19,6 +19,14 @@ export function OrderStatusStepper({
     );
   }
 
+  if (status === "unknown") {
+    return (
+      <div className="rounded-lg border border-stone-200 bg-stone-100 px-3 py-2 text-sm font-medium text-stone-600">
+        Durum bilinmiyor
+      </div>
+    );
+  }
+
   const clampedStep = Math.max(
     0,
     Math.min(currentStep, ORDER_PROGRESS_STEPS.length - 1),

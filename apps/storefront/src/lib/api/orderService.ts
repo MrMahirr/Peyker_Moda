@@ -1,13 +1,19 @@
-import { createApiErrorFromPayload } from "./apiError";
 import {
-  clearAuthStorage,
+  ApiError,
+  createApiErrorFromPayload,
+  extractApiErrorMessage,
+} from "./apiError";
+import {
+  clearAuthSession,
   getAccessToken,
   getAuthHeaders,
   redirectToLogin,
 } from "./authStorage";
 import { API_BASE_URL } from "./config";
+import { assertResponseOk, safeParseJson, unwrapApiData } from "./http";
 import { getOrderContract as fetchOrderContract } from "./legalService";
 import {
+  CancelPendingOrderResult,
   InvoiceDownloadResult,
   Order,
   OrderContractResponse,
@@ -17,6 +23,11 @@ import {
   ReturnResponse,
   TrackedOrder,
 } from "./types";
+
+const ORDER_TRACK_NOT_FOUND_MESSAGE =
+  "Sipariş bulunamadı. Sipariş numarası ve telefonu kontrol edin.";
+const ORDER_TRACK_UNAVAILABLE_MESSAGE =
+  "Şu anda sorgulanamıyor, lütfen tekrar deneyin.";
 
 function parseInvoiceFilename(
   contentDisposition: string | null,
@@ -49,63 +60,77 @@ function parseInvoiceFilename(
   return `fatura-${fallbackSuffix}.pdf`;
 }
 
-async function extractApiErrorMessage(
-  response: Response,
-  fallback: string,
-): Promise<string> {
-  try {
-    const data = await response.json();
-    const rawMessage = data?.message ?? data?.data?.message;
-    if (Array.isArray(rawMessage) && rawMessage.length > 0) {
-      return String(rawMessage[0]);
-    }
-    if (typeof rawMessage === "string" && rawMessage.trim()) {
-      return rawMessage;
-    }
-  } catch {
-    // Non-JSON error response
-  }
-  return fallback;
-}
-
 export const orderService = {
-  async trackOrder(
-    orderNumber: string,
-    phone: string,
-  ): Promise<TrackedOrder | null> {
+  async trackOrder(orderNumber: string, phone: string): Promise<TrackedOrder> {
+    let response: Response;
     try {
-      const response = await fetch(`${API_BASE_URL}/store/orders/track`, {
+      response = await fetch(`${API_BASE_URL}/store/orders/track`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ orderNumber, phone }),
+        cache: "no-store",
       });
-      const data = await response.json();
-      if (!response.ok || !data.data) return null;
-      return {
-        ...data.data,
-        total: data.data.totalAmount,
-      };
-    } catch (error) {
-      console.error("Failed to track order:", error);
-      return null;
+    } catch {
+      throw new ApiError({
+        status: 0,
+        message: ORDER_TRACK_UNAVAILABLE_MESSAGE,
+      });
     }
+
+    const raw = await safeParseJson(response);
+
+    if (response.status === 404) {
+      throw createApiErrorFromPayload(
+        404,
+        raw,
+        ORDER_TRACK_NOT_FOUND_MESSAGE,
+      );
+    }
+
+    if (!response.ok) {
+      throw new ApiError({
+        status: response.status,
+        message: ORDER_TRACK_UNAVAILABLE_MESSAGE,
+      });
+    }
+
+    const payload = unwrapApiData<
+      TrackedOrder & { totalAmount?: number | string }
+    >(raw);
+
+    if (!payload) {
+      throw new ApiError({
+        status: 404,
+        message: ORDER_TRACK_NOT_FOUND_MESSAGE,
+      });
+    }
+
+    return {
+      ...payload,
+      total: Number(payload.totalAmount ?? payload.total ?? 0),
+    };
   },
 
   async getOrders(): Promise<Order[]> {
-    try {
-      const token = getAccessToken();
-      if (!token) return [];
+    const token = getAccessToken();
+    if (!token) return [];
 
-      const response = await fetch(`${API_BASE_URL}/store/orders`, {
-        headers: { Authorization: `Bearer ${token}` },
-        cache: "no-store",
-      });
-      const data = await response.json();
-      return data.data || [];
-    } catch (error) {
-      console.error("Failed to fetch orders:", error);
+    const response = await fetch(`${API_BASE_URL}/store/orders`, {
+      headers: getAuthHeaders(),
+      cache: "no-store",
+    });
+
+    if (response.status === 401) {
+      clearAuthSession();
+      redirectToLogin();
       return [];
     }
+
+    const raw = await safeParseJson(response);
+    assertResponseOk(response, raw, "Siparişler yüklenemedi.");
+
+    const data = unwrapApiData<Order[]>(raw);
+    return Array.isArray(data) ? data : [];
   },
 
   async getPaymentStatus(orderId: string): Promise<PaymentStatusInfo | null> {
@@ -124,28 +149,17 @@ export const orderService = {
     );
 
     if (response.status === 401) {
-      clearAuthStorage();
+      clearAuthSession();
       redirectToLogin();
       return null;
     }
 
-    let data: unknown = null;
-    try {
-      data = await response.json();
-    } catch {
-      // Non-JSON response
-    }
+    const data = await safeParseJson(response);
+    assertResponseOk(response, data, "Ödeme durumu sorgulanamadı.");
 
-    if (!response.ok) {
-      throw createApiErrorFromPayload(
-        response.status,
-        data,
-        "Ödeme durumu sorgulanamadı.",
-      );
-    }
-
-    const envelope = data as { data?: unknown } | null;
-    const payload = (envelope?.data ?? data ?? {}) as Partial<PaymentStatusInfo>;
+    const payload =
+      unwrapApiData<Partial<PaymentStatusInfo>>(data) ??
+      ({} as Partial<PaymentStatusInfo>);
 
     return {
       orderId: String(payload.orderId ?? orderId),
@@ -161,22 +175,80 @@ export const orderService = {
     };
   },
 
+  async cancelPendingOrder(
+    orderId: string,
+  ): Promise<CancelPendingOrderResult | null> {
+    const token = getAccessToken();
+    if (!token) {
+      clearAuthSession();
+      redirectToLogin("/odeme");
+      return null;
+    }
+
+    let response: Response;
+    try {
+      response = await fetch(
+        `${API_BASE_URL}/store/orders/${encodeURIComponent(orderId)}/cancel-pending`,
+        {
+          method: "POST",
+          headers: getAuthHeaders(),
+          cache: "no-store",
+        },
+      );
+    } catch {
+      throw new ApiError({
+        status: 0,
+        message:
+          "Sipariş iptal edilemedi. Lütfen internet bağlantınızı kontrol edip tekrar deneyin.",
+      });
+    }
+
+    if (response.status === 401) {
+      clearAuthSession();
+      redirectToLogin("/odeme");
+      return null;
+    }
+
+    const raw = await safeParseJson(response);
+    assertResponseOk(response, raw, "Bekleyen sipariş iptal edilemedi.");
+
+    const payload =
+      unwrapApiData<Partial<CancelPendingOrderResult>>(raw) ?? {};
+
+    return {
+      id: String(payload.id ?? orderId),
+      status: String(payload.status ?? "CANCELLED"),
+    };
+  },
+
   async createReturn(
     orderId: string,
     payload: ReturnRequestPayload,
   ): Promise<ReturnResponse> {
     const token = getAccessToken();
-    if (!token) throw new Error("Not authenticated");
+    if (!token) {
+      throw new Error("İade talebi oluşturmak için giriş yapmalısınız.");
+    }
 
     const response = await fetch(
-      `${API_BASE_URL}/store/orders/${orderId}/return`,
+      `${API_BASE_URL}/store/orders/${encodeURIComponent(orderId)}/return`,
       {
         method: "POST",
         headers: getAuthHeaders(true),
         body: JSON.stringify(payload),
       },
     );
-    return response.json();
+
+    if (response.status === 401) {
+      clearAuthSession();
+      redirectToLogin();
+      throw new Error("Oturumunuz sona erdi. Lütfen tekrar giriş yapın.");
+    }
+
+    const raw = await safeParseJson(response);
+    assertResponseOk(response, raw, "İade talebi oluşturulamadı.");
+
+    return (unwrapApiData<ReturnResponse>(raw) ?? {}) as ReturnResponse;
   },
 
   async downloadInvoicePdf(
@@ -185,7 +257,7 @@ export const orderService = {
   ): Promise<InvoiceDownloadResult | null> {
     const token = getAccessToken();
     if (!token) {
-      clearAuthStorage();
+      clearAuthSession();
       redirectToLogin();
       return null;
     }
@@ -199,17 +271,16 @@ export const orderService = {
     );
 
     if (response.status === 401) {
-      clearAuthStorage();
+      clearAuthSession();
       redirectToLogin();
       return null;
     }
 
     if (!response.ok) {
-      const message = await extractApiErrorMessage(
-        response,
-        "Fatura indirilemedi.",
+      const payload = await safeParseJson(response);
+      throw new Error(
+        extractApiErrorMessage(payload, "Fatura indirilemedi."),
       );
-      throw new Error(message);
     }
 
     const blob = await response.blob();

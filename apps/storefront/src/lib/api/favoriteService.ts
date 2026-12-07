@@ -1,5 +1,5 @@
 import {
-  clearAuthStorage,
+  clearAuthSession,
   getAccessToken,
   redirectToLogin,
 } from "./authStorage";
@@ -11,7 +11,7 @@ const handleFavoriteAuthError = async (response: Response, context: string) => {
   console.error(`${context} (Server Error):`, text);
 
   if (response.status === 401) {
-    clearAuthStorage();
+    clearAuthSession();
     redirectToLogin();
   }
 };
@@ -24,6 +24,13 @@ export const favoriteService = {
       const response = await fetch(`${API_BASE_URL}/store/favorites`, {
         headers: { Authorization: `Bearer ${token}` },
       });
+      if (response.status === 401) {
+        clearAuthSession();
+        return [];
+      }
+      if (!response.ok) {
+        return [];
+      }
       const data = await response.json();
       return data.data || [];
     } catch (error) {

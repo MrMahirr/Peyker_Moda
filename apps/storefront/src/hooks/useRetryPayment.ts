@@ -3,7 +3,7 @@
 import { useCallback, useRef, useState } from "react";
 import { toast } from "sonner";
 import { isApiError, storeApi } from "@/lib/api";
-import { clearAuthStorage, redirectToLogin } from "@/lib/api/authStorage";
+import { clearAuthSession, redirectToLogin } from "@/lib/api/authStorage";
 import {
   readPendingPaymentOrderId,
   writePendingPaymentOrderId,
@@ -31,14 +31,16 @@ export function useRetryPayment({ source }: UseRetryPaymentOptions) {
       setError(null);
 
       try {
+        if (source === "checkout") {
+          writePendingPaymentOrderId(orderId);
+        }
+
         const paymentInit = await storeApi.initializePayment({ orderId });
         if (!paymentInit.paymentPageUrl) {
           throw new Error("Ödeme sayfası adresi alınamadı.");
         }
 
-        if (source === "checkout") {
-          writePendingPaymentOrderId(orderId);
-        } else if (
+        if (
           source === "result" &&
           readPendingPaymentOrderId() === orderId
         ) {
@@ -52,7 +54,7 @@ export function useRetryPayment({ source }: UseRetryPaymentOptions) {
         if (isApiError(err) && err.status === 401) {
           redirectingRef.current = true;
           setIsRedirecting(true);
-          clearAuthStorage();
+          clearAuthSession();
           redirectToLogin();
           return;
         }

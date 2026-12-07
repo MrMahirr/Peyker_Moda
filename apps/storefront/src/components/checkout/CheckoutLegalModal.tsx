@@ -1,9 +1,11 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import {
   AlertCircle,
+  ArrowLeft,
   Check,
   CheckCircle2,
   FileText,
@@ -13,7 +15,13 @@ import {
 } from "lucide-react";
 import { LegalDocument } from "@/components/legal";
 import { Button } from "@/components/ui/button";
+import {
+  CART_ITEMS_UNAVAILABLE_CODE,
+  extractUnavailableItemsFromApiError,
+} from "@/components/checkout/utils/checkoutPayload";
 import { isApiError } from "@/lib/api/apiError";
+import { clearAuthSession, redirectToLogin } from "@/lib/api/authStorage";
+import type { CartUnavailableItem } from "@/lib/api/types";
 import {
   STORE_LEGAL_INFO_INCOMPLETE_CODE,
   STORE_LEGAL_INFO_INCOMPLETE_MESSAGE,
@@ -35,6 +43,10 @@ interface CheckoutLegalModalProps {
   onAcceptAndClose: (version: string) => void;
   onVersionResolved?: (version: string) => void;
   onStoreOrdersBlocked?: (message: string) => void;
+  onCartItemsUnavailable?: (
+    message: string,
+    items: CartUnavailableItem[],
+  ) => void;
   previewPayload: LegalCheckoutPreviewPayload;
   legalVersion: string;
 }
@@ -46,6 +58,10 @@ interface CheckoutLegalModalBodyProps {
   onAcceptAndClose: (version: string) => void;
   onVersionResolved?: (version: string) => void;
   onStoreOrdersBlocked?: (message: string) => void;
+  onCartItemsUnavailable?: (
+    message: string,
+    items: CartUnavailableItem[],
+  ) => void;
   previewPayload: LegalCheckoutPreviewPayload;
   legalVersion: string;
 }
@@ -62,6 +78,7 @@ function CheckoutLegalModalBody({
   onAcceptAndClose,
   onVersionResolved,
   onStoreOrdersBlocked,
+  onCartItemsUnavailable,
   previewPayload,
   legalVersion,
 }: CheckoutLegalModalBodyProps) {
@@ -72,6 +89,7 @@ function CheckoutLegalModalBody({
     null,
   );
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [isCartUnavailableError, setIsCartUnavailableError] = useState(false);
   const [retryCount, setRetryCount] = useState(0);
   const [viewedTabs, setViewedTabs] = useState<
     Record<CheckoutLegalTab, boolean>
@@ -84,6 +102,7 @@ function CheckoutLegalModalBody({
   const payloadRef = useRef<LegalCheckoutPreviewPayload>(previewPayload);
   const onVersionResolvedRef = useRef(onVersionResolved);
   const onStoreOrdersBlockedRef = useRef(onStoreOrdersBlocked);
+  const onCartItemsUnavailableRef = useRef(onCartItemsUnavailable);
 
   useEffect(() => {
     activeTabRef.current = activeTab;
@@ -102,6 +121,10 @@ function CheckoutLegalModalBody({
   }, [onStoreOrdersBlocked]);
 
   useEffect(() => {
+    onCartItemsUnavailableRef.current = onCartItemsUnavailable;
+  }, [onCartItemsUnavailable]);
+
+  useEffect(() => {
     const controller = new AbortController();
     let cancelled = false;
 
@@ -115,6 +138,7 @@ function CheckoutLegalModalBody({
 
         setPreview(result);
         setErrorMessage(null);
+        setIsCartUnavailableError(false);
         setStatus("ready");
         setViewedTabs((prev) => ({
           ...prev,
@@ -124,6 +148,12 @@ function CheckoutLegalModalBody({
       } catch (caught: unknown) {
         if (cancelled || controller.signal.aborted) return;
 
+        if (isApiError(caught) && caught.status === 401) {
+          clearAuthSession();
+          redirectToLogin("/odeme");
+          return;
+        }
+
         if (
           isApiError(caught) &&
           caught.code === STORE_LEGAL_INFO_INCOMPLETE_CODE
@@ -131,6 +161,20 @@ function CheckoutLegalModalBody({
           onStoreOrdersBlockedRef.current?.(
             caught.message || STORE_LEGAL_INFO_INCOMPLETE_MESSAGE,
           );
+        }
+
+        if (
+          isApiError(caught) &&
+          caught.code === CART_ITEMS_UNAVAILABLE_CODE
+        ) {
+          const unavailable = extractUnavailableItemsFromApiError(caught);
+          const unavailableMsg =
+            caught.message ||
+            "Sepetinizdeki bazı ürünler artık satın alınamıyor.";
+          setIsCartUnavailableError(true);
+          onCartItemsUnavailableRef.current?.(unavailableMsg, unavailable);
+        } else {
+          setIsCartUnavailableError(false);
         }
 
         const message = isApiError(caught)
@@ -275,15 +319,28 @@ function CheckoutLegalModalBody({
                   "Lütfen bağlantınızı kontrol edip tekrar deneyin."}
               </p>
             </div>
-            <Button
-              type="button"
-              variant="outline"
-              onClick={handleRetry}
-              className="mt-2 min-h-[44px] gap-2 border-stone-300 bg-white text-stone-800 hover:border-amber-500 hover:bg-amber-50/50"
-            >
-              <RefreshCw className="h-4 w-4" aria-hidden="true" />
-              <span>Tekrar Dene</span>
-            </Button>
+            <div className="mt-2 flex flex-wrap items-center justify-center gap-2">
+              {isCartUnavailableError && (
+                <Button
+                  asChild
+                  className="min-h-[44px] gap-2 bg-stone-900 text-white hover:bg-amber-600"
+                >
+                  <Link href="/sepet" onClick={onClose}>
+                    <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+                    <span>Sepete Dön</span>
+                  </Link>
+                </Button>
+              )}
+              <Button
+                type="button"
+                variant="outline"
+                onClick={handleRetry}
+                className="min-h-[44px] gap-2 border-stone-300 bg-white text-stone-800 hover:border-amber-500 hover:bg-amber-50/50"
+              >
+                <RefreshCw className="h-4 w-4" aria-hidden="true" />
+                <span>Tekrar Dene</span>
+              </Button>
+            </div>
           </div>
         )}
 
@@ -346,6 +403,7 @@ export function CheckoutLegalModal({
   onAcceptAndClose,
   onVersionResolved,
   onStoreOrdersBlocked,
+  onCartItemsUnavailable,
   previewPayload,
   legalVersion,
 }: CheckoutLegalModalProps) {
@@ -362,6 +420,7 @@ export function CheckoutLegalModal({
               onAcceptAndClose={onAcceptAndClose}
               onVersionResolved={onVersionResolved}
               onStoreOrdersBlocked={onStoreOrdersBlocked}
+              onCartItemsUnavailable={onCartItemsUnavailable}
               previewPayload={previewPayload}
               legalVersion={legalVersion}
             />

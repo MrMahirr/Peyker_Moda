@@ -7,102 +7,146 @@ import {
   useContext,
   useEffect,
   useMemo,
-  useState,
+  useSyncExternalStore,
 } from "react";
 import { toast } from "sonner";
 
+import type { CartCalculationItem } from "@/lib/api";
+import { MAX_CART_LINES } from "./cart/availability";
 import {
-  addCartItem,
+  addCartItemWithResult,
   removeCartItem,
-  syncCartItemPrices,
+  syncCartItemsFromServer,
   updateCartItemQuantity,
 } from "./cart/cartItems";
 import { calculateItemCount, calculateSubtotal } from "./cart/calculations";
 import {
-  readCartItems,
-  readCoupon,
-  writeCartItems,
-  writeCoupon,
-} from "./cart/storage";
-import {
-  AddCartItemInput,
-  CartContextValue,
-  CartItem,
-  CouponData,
-} from "./cart/types";
+  clearCartStore,
+  consumeDroppedLegacyCartCount,
+  getCartClientSnapshot,
+  getCartServerSnapshot,
+  mutateCartItems,
+  setCartCoupon,
+  subscribeCartStore,
+} from "./cart/cartStore";
+import { AddCartItemInput, CartContextValue, CouponData } from "./cart/types";
 
 export type { CartItem, CouponData } from "./cart/types";
 
 const CartContext = createContext<CartContextValue | undefined>(undefined);
 
 export const CartProvider = ({ children }: { children: ReactNode }) => {
-  const [items, setItems] = useState<CartItem[]>(readCartItems);
-  const [coupon, setCoupon] = useState<CouponData | null>(readCoupon);
+  const snapshot = useSyncExternalStore(
+    subscribeCartStore,
+    getCartClientSnapshot,
+    getCartServerSnapshot,
+  );
 
   useEffect(() => {
-    writeCartItems(items);
-  }, [items]);
+    if (!snapshot.hydrated) return;
+    const droppedCount = consumeDroppedLegacyCartCount();
+    if (droppedCount > 0) {
+      toast.info(
+        droppedCount === 1
+          ? "Sepetinizdeki eksik varyant bilgisine sahip 1 eski ürün kaldırıldı."
+          : `Sepetinizdeki eksik varyant bilgisine sahip ${droppedCount} eski ürün kaldırıldı.`,
+      );
+    }
+  }, [snapshot.hydrated]);
 
-  useEffect(() => {
-    writeCoupon(coupon);
-  }, [coupon]);
+  const addItem = useCallback((item: AddCartItemInput): boolean => {
+    let wasAdded = false;
+    let clampedToLimit = false;
+    let limitReason: "INVALID_VARIANT" | "MAX_LINES" | "MAX_QUANTITY" | undefined;
 
-  const addItem = useCallback((item: AddCartItemInput) => {
-    setItems((currentItems) => addCartItem(currentItems, item));
+    mutateCartItems((currentItems) => {
+      const result = addCartItemWithResult(currentItems, item);
+      wasAdded = result.added;
+      clampedToLimit = result.clampedToLimit;
+      limitReason = result.limitReachedReason;
+      return result.items;
+    });
+
+    if (limitReason === "INVALID_VARIANT") {
+      toast.error("Lütfen geçerli bir beden ve renk seçeneği belirleyin.");
+      return false;
+    }
+
+    if (limitReason === "MAX_LINES") {
+      toast.error(
+        `Sepetinize en fazla ${MAX_CART_LINES} farklı ürün ekleyebilirsiniz.`,
+      );
+      return false;
+    }
+
+    if (!wasAdded && limitReason === "MAX_QUANTITY") {
+      toast.info("Bu ürün için maksimum adet sınırına ulaştınız.");
+      return false;
+    }
+
+    if (clampedToLimit) {
+      toast.info(`${item.name} maksimum stok sınırına göre sepete eklendi.`, {
+        description: item.variant ? `Varyant: ${item.variant}` : undefined,
+      });
+      return true;
+    }
+
     toast.success(`${item.name} sepete eklendi`, {
       description: item.variant ? `Varyant: ${item.variant}` : undefined,
     });
+    return true;
   }, []);
 
   const removeItem = useCallback((id: string) => {
-    setItems((currentItems) => removeCartItem(currentItems, id));
+    mutateCartItems((currentItems) => removeCartItem(currentItems, id));
   }, []);
 
-  const updateQuantity = useCallback((id: string, quantity: number) => {
-    setItems((currentItems) =>
-      updateCartItemQuantity(currentItems, id, quantity),
-    );
-  }, []);
-
-  const syncItemPrices = useCallback(
-    (priceByVariantId: Record<string, number>) => {
-      setItems((currentItems) =>
-        syncCartItemPrices(currentItems, priceByVariantId),
+  const updateQuantity = useCallback(
+    (id: string, quantity: number, maxStockOverride?: number) => {
+      mutateCartItems((currentItems) =>
+        updateCartItemQuantity(currentItems, id, quantity, maxStockOverride),
       );
     },
     [],
   );
 
+  const syncServerItems = useCallback((serverItems: CartCalculationItem[]) => {
+    mutateCartItems((currentItems) =>
+      syncCartItemsFromServer(currentItems, serverItems),
+    );
+  }, []);
+
   const clearCart = useCallback(() => {
-    setItems([]);
-    setCoupon(null);
+    clearCartStore();
   }, []);
 
   const applyCoupon = useCallback((newCoupon: CouponData | null) => {
-    setCoupon(newCoupon);
+    setCartCoupon(newCoupon);
   }, []);
 
   const value = useMemo<CartContextValue>(
     () => ({
-      items,
+      items: snapshot.items,
+      hydrated: snapshot.hydrated,
       addItem,
       removeItem,
       updateQuantity,
-      syncItemPrices,
+      syncServerItems,
       clearCart,
-      itemCount: calculateItemCount(items),
-      subtotal: calculateSubtotal(items),
-      coupon,
+      itemCount: calculateItemCount(snapshot.items),
+      subtotal: calculateSubtotal(snapshot.items),
+      coupon: snapshot.coupon,
       applyCoupon,
     }),
     [
       addItem,
       applyCoupon,
       clearCart,
-      coupon,
-      items,
       removeItem,
-      syncItemPrices,
+      snapshot.coupon,
+      snapshot.hydrated,
+      snapshot.items,
+      syncServerItems,
       updateQuantity,
     ],
   );

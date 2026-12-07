@@ -13,6 +13,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { storeApi } from "@/lib/api";
+import { setAuthSession } from "@/lib/api/authStorage";
 import { getSafeRedirectPath } from "@/lib/utils/safeRedirect";
 
 const getErrorMessage = (error: unknown, fallback: string) => {
@@ -47,8 +48,7 @@ function LoginPageContent() {
     try {
       const result = await storeApi.loginGoogle(credential);
       if (result.accessToken) {
-        localStorage.setItem("accessToken", result.accessToken);
-        localStorage.setItem("user", JSON.stringify(result.user));
+        setAuthSession(result.accessToken, result.user);
         toast.success("Başarıyla giriş yapıldı!");
         const safePath = resolvePostLoginPath();
         setTimeout(() => {
@@ -75,8 +75,7 @@ function LoginPageContent() {
     try {
       const result = await storeApi.login(email, password);
       if (result.accessToken) {
-        localStorage.setItem("accessToken", result.accessToken);
-        localStorage.setItem("user", JSON.stringify(result.user));
+        setAuthSession(result.accessToken, result.user);
         toast.success("Başarıyla giriş yapıldı!");
         const safePath = resolvePostLoginPath();
         setTimeout(() => {

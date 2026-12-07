@@ -83,7 +83,7 @@ export function MobileNavigation({
                   {collections.map((collection) => (
                     <Link
                       key={collection.slug}
-                      href={`/koleksiyonlar/${collection.slug}`}
+                      href={collection.href}
                       className="py-2 px-4 text-sm text-stone-700 rounded-md hover:bg-stone-900/5 transition-colors"
                       onClick={closeMenu}
                     >

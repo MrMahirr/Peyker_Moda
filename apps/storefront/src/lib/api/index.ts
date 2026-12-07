@@ -11,7 +11,6 @@ import { categoryService } from "./categoryService";
 import { checkoutService } from "./checkoutService";
 import { companyService } from "./companyService";
 import { contentService } from "./contentService";
-import { couponService } from "./couponService";
 import { favoriteService } from "./favoriteService";
 import { legalService } from "./legalService";
 import { orderService } from "./orderService";
@@ -24,7 +23,6 @@ export const storeApi = {
   ...checkoutService,
   ...orderService,
   ...authService,
-  ...couponService,
   ...favoriteService,
   ...addressService,
   ...contentService,

@@ -6,7 +6,7 @@ import {
   PaymentStatus,
   Prisma,
 } from '@prisma/client';
-import { toCents } from '../../common/utils';
+import { evaluateCustomerReturnEligibility, toCents } from '../../common/utils';
 import { hasFrozenContractDocuments } from '../legal/legal.types';
 
 export const MIN_PAYMENT_RETRY_RESERVATION_WINDOW_MS = 5 * 60_000;
@@ -139,6 +139,19 @@ const STOREFRONT_PRODUCT_BASE_SELECT = {
   category: { select: STOREFRONT_CATEGORY_SELECT },
 } as const satisfies Prisma.ProductSelect;
 
+export const STOREFRONT_PRODUCT_PRICE_RANGE_SELECT = {
+  id: true,
+  basePrice: true,
+  salePrice: true,
+  categoryId: true,
+  variants: {
+    where: STOREFRONT_ACTIVE_IN_STOCK_VARIANT_WHERE,
+    select: {
+      price: true,
+    },
+  },
+} as const satisfies Prisma.ProductSelect;
+
 export const STOREFRONT_PRODUCT_LIST_SELECT = {
   ...STOREFRONT_PRODUCT_BASE_SELECT,
   variants: {
@@ -202,6 +215,7 @@ export const STOREFRONT_CUSTOMER_ORDER_SELECT = {
   cargoProvider: true,
   reservationExpiresAt: true,
   contractSnapshot: true,
+  deliveredAt: true,
   createdAt: true,
   updatedAt: true,
   items: {
@@ -223,6 +237,11 @@ export const STOREFRONT_CUSTOMER_ORDER_SELECT = {
       createdAt: true,
     },
     orderBy: { createdAt: 'desc' },
+  },
+  shipments: {
+    select: {
+      deliveredAt: true,
+    },
   },
 } as const satisfies Prisma.OrderSelect;
 
@@ -250,6 +269,11 @@ export const STOREFRONT_ORDER_PAYMENT_STATUS_SELECT = {
     },
     orderBy: { createdAt: 'desc' },
   },
+  shipments: {
+    select: {
+      deliveredAt: true,
+    },
+  },
 } as const satisfies Prisma.OrderSelect;
 
 export const STOREFRONT_TRACK_ORDER_SELECT = {
@@ -261,7 +285,13 @@ export const STOREFRONT_TRACK_ORDER_SELECT = {
   reservationExpiresAt: true,
   cargoTrackingCode: true,
   cargoProvider: true,
+  shippingAddress: true,
   createdAt: true,
+  customer: {
+    select: {
+      phone: true,
+    },
+  },
   items: {
     select: {
       variantId: true,
@@ -491,54 +521,30 @@ export function toStorefrontOrderPaymentStatus(
   };
 }
 
+export type StorefrontCustomerOrderRow = Prisma.OrderGetPayload<{
+  select: typeof STOREFRONT_CUSTOMER_ORDER_SELECT;
+}>;
+
 export function toStorefrontCustomerOrder(
-  order: {
-    id: string;
-    orderNumber: string;
-    status: unknown;
-    paymentStatus: unknown;
-    subtotal: unknown;
-    discountAmount: unknown;
-    shippingCost: unknown;
-    totalAmount: unknown;
-    paidAmount?: unknown;
-    shippingAddress?: unknown;
-    cargoTrackingCode?: string | null;
-    cargoProvider?: string | null;
-    reservationExpiresAt?: Date | string | null;
-    contractSnapshot?: unknown;
-    createdAt: Date | string;
-    updatedAt?: Date | string;
-    items?: Array<{
-      id?: string;
-      variantId: string;
-      quantity: number;
-      unitPrice: unknown;
-      total: unknown;
-      variant?: {
-        size?: string | null;
-        color?: string | null;
-        product?: {
-          name?: string;
-          images?: unknown;
-        } | null;
-      } | null;
-    }>;
-    payments?: Array<{
-      method: unknown;
-      kind?: unknown;
-      status: unknown;
-      amount: unknown;
-    }>;
-    paymentAttempts?: Array<{
-      status?: unknown;
-      expiresAt?: Date | string | null;
-      createdAt?: Date | string | null;
-    }>;
-  },
+  order: StorefrontCustomerOrderRow,
   returnInfo?: unknown,
   now: Date = new Date(),
 ) {
+  const totalReturnableQuantity =
+    returnInfo &&
+    typeof returnInfo === 'object' &&
+    'totalReturnableQuantity' in returnInfo &&
+    typeof (returnInfo as { totalReturnableQuantity?: unknown })
+      .totalReturnableQuantity === 'number'
+      ? (returnInfo as { totalReturnableQuantity: number })
+          .totalReturnableQuantity
+      : undefined;
+
+  const returnEligibility = evaluateCustomerReturnEligibility(order, {
+    now,
+    totalReturnableQuantity,
+  });
+
   return {
     id: order.id,
     orderNumber: order.orderNumber,
@@ -555,6 +561,8 @@ export function toStorefrontCustomerOrder(
     reservationExpiresAt: order.reservationExpiresAt ?? null,
     canRetryPayment: canRetryOrderPayment(order, now),
     hasContract: hasFrozenContractDocuments(order.contractSnapshot),
+    canReturn: returnEligibility.canReturn,
+    returnDeadline: returnEligibility.returnDeadline,
     createdAt: order.createdAt,
     updatedAt: order.updatedAt ?? order.createdAt,
     items: (order.items ?? []).map((item) => ({
@@ -582,6 +590,41 @@ export function toStorefrontCustomerOrder(
       amount: payment.amount,
     })),
     returnInfo,
+  };
+}
+
+export function toStorefrontCustomerReturn(ret: {
+  id: string;
+  orderId: string;
+  status: unknown;
+  reason: string;
+  refundAmount: unknown;
+  createdAt: Date | string;
+  updatedAt: Date | string;
+  items?: Array<{
+    id?: string;
+    variantId: string;
+    quantity: number;
+    reason?: string | null;
+    refundAmount?: unknown;
+  }>;
+}) {
+  return {
+    id: ret.id,
+    orderId: ret.orderId,
+    status: ret.status,
+    reason: ret.reason,
+    refundAmount: Number(ret.refundAmount ?? 0),
+    createdAt: ret.createdAt,
+    updatedAt: ret.updatedAt,
+    items: (ret.items ?? []).map((item) => ({
+      id: item.id,
+      variantId: item.variantId,
+      quantity: item.quantity,
+      reason: item.reason ?? null,
+      refundAmount:
+        item.refundAmount !== undefined ? Number(item.refundAmount) : undefined,
+    })),
   };
 }
 

@@ -1,10 +1,13 @@
 import {
   BadRequestException,
   ConflictException,
+  HttpStatus,
   NotFoundException,
   UnauthorizedException,
+  UnprocessableEntityException,
   ValidationPipe,
 } from '@nestjs/common';
+import { of, firstValueFrom } from 'rxjs';
 import { ConfigService } from '@nestjs/config';
 import { OAuth2Client } from 'google-auth-library';
 import * as fs from 'fs';
@@ -18,6 +21,7 @@ import {
   PaymentKind,
   PaymentMethod,
   PaymentStatus,
+  Prisma,
 } from '@prisma/client';
 import {
   ORDER_RESERVATION_HOURS,
@@ -41,6 +45,7 @@ import {
   STOREFRONT_CUSTOMER_ORDER_SELECT,
   STOREFRONT_ORDER_PAYMENT_STATUS_SELECT,
   STOREFRONT_PRODUCT_DETAIL_SELECT,
+  STOREFRONT_PRODUCT_PRICE_RANGE_SELECT,
   STOREFRONT_TRACK_ORDER_SELECT,
   canRetryOrderPayment,
   resolveOrderPaymentState,
@@ -48,9 +53,27 @@ import {
 import {
   CheckoutDto,
   CreateCustomerAddressDto,
+  CustomerLoginDto,
+  CustomerRegisterDto,
+  TrackOrderDto,
   UpdateCartDto,
   UpdateCustomerAddressDto,
+  UpdateCustomerProfileDto,
 } from './dto';
+import {
+  CHECKOUT_SHIPPING_ADDRESS_MAX_LENGTHS,
+  CUSTOMER_ADDRESS_MAX_LENGTHS,
+  GOOGLE_ACCOUNT_ALREADY_LINKED_MESSAGE,
+  GOOGLE_EMAIL_LINKED_TO_OTHER_ACCOUNT_MESSAGE,
+  MAX_CART_LINE_QUANTITY,
+  MAX_CART_LINES,
+  PRODUCT_PRICE_RANGE_CACHE_TTL_MS,
+  PROFILE_PHONE_UPDATE_ERROR_MESSAGE,
+  REGISTER_FAILED_MESSAGE,
+  TRACK_ORDER_NOT_FOUND_MESSAGE,
+} from './storefront.constants';
+import { LegalPreviewDto } from '../legal/dto/legal-preview.dto';
+import { TransformInterceptor } from '../../common/interceptors/transform.interceptor';
 import { PrismaService } from '../../prisma/prisma.service';
 import { CampaignsService } from '../campaigns/campaigns.service';
 import { PriceListsService } from '../price-lists/price-lists.service';
@@ -83,12 +106,21 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
     $executeRaw: jest.Mock;
   };
   let prisma: {
-    variant: { findFirst: jest.Mock };
+    variant: { findFirst: jest.Mock; findMany: jest.Mock };
     product: {
       findMany: jest.Mock;
       count: jest.Mock;
       findFirst: jest.Mock;
       update: jest.Mock;
+      updateMany: jest.Mock;
+    };
+    orderItem: {
+      groupBy: jest.Mock;
+    };
+    favorite: {
+      findMany: jest.Mock;
+      findUnique: jest.Mock;
+      create: jest.Mock;
     };
     customer: {
       findUnique: jest.Mock;
@@ -110,6 +142,7 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
   let returnsService: {
     getOrderReturnSummaries: jest.Mock;
     getOrderReturnSummary: jest.Mock;
+    createCustomerReturn: jest.Mock;
   };
   let jwtService: { sign: jest.Mock };
   let configService: { get: jest.Mock };
@@ -156,12 +189,22 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
     prisma = {
       variant: {
         findFirst: jest.fn(),
+        findMany: jest.fn().mockResolvedValue([]),
       },
       product: {
         findMany: jest.fn().mockResolvedValue([]),
         count: jest.fn().mockResolvedValue(1),
         findFirst: jest.fn(),
         update: jest.fn().mockResolvedValue({}),
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+      },
+      orderItem: {
+        groupBy: jest.fn().mockResolvedValue([]),
+      },
+      favorite: {
+        findMany: jest.fn().mockResolvedValue([]),
+        findUnique: jest.fn().mockResolvedValue(null),
+        create: jest.fn(),
       },
       customer: {
         findUnique: jest.fn().mockResolvedValue(null),
@@ -194,6 +237,7 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
     returnsService = {
       getOrderReturnSummaries: jest.fn().mockResolvedValue(new Map()),
       getOrderReturnSummary: jest.fn().mockResolvedValue(undefined),
+      createCustomerReturn: jest.fn(),
     };
     jwtService = {
       sign: jest.fn().mockReturnValue('mock-jwt-token'),
@@ -323,25 +367,37 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
     prisma.product.findFirst.mockResolvedValueOnce({ ...dbProduct });
     prisma.product.findMany.mockResolvedValueOnce([]); // relatedProducts
 
+    const mapVariantRow = (matched: (typeof variantsList)[number]) => ({
+      id: matched.id,
+      price: matched.price,
+      stock: matched.stock,
+      size: matched.size,
+      color: matched.color,
+      isActive: true,
+      product: {
+        id: product.id,
+        name: product.name,
+        slug: product.slug,
+        images: [],
+        basePrice: product.basePrice,
+        salePrice: product.salePrice,
+        categoryId: product.categoryId,
+        isActive: true,
+        deletedAt: null,
+      },
+    });
+
     prisma.variant.findFirst.mockImplementation(({ where }: any) => {
       const matched = variantsList.find((v) => v.id === where.id);
       if (!matched) return Promise.resolve(null);
-      return Promise.resolve({
-        id: matched.id,
-        price: matched.price,
-        stock: matched.stock,
-        size: matched.size,
-        color: matched.color,
-        product: {
-          id: product.id,
-          name: product.name,
-          slug: product.slug,
-          images: [],
-          basePrice: product.basePrice,
-          salePrice: product.salePrice,
-          categoryId: product.categoryId,
-        },
-      });
+      return Promise.resolve(mapVariantRow(matched));
+    });
+
+    prisma.variant.findMany.mockImplementation(({ where }: any) => {
+      const ids: string[] = where?.id?.in ?? [];
+      return Promise.resolve(
+        variantsList.filter((v) => ids.includes(v.id)).map(mapVariantRow),
+      );
     });
   };
 
@@ -1203,6 +1259,7 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
 
     beforeEach(() => {
       prisma.variant.findFirst.mockResolvedValue(sampleVariant);
+      prisma.variant.findMany.mockResolvedValue([sampleVariant]);
       paymentService.getPaymentConfig.mockReturnValue({
         cardPaymentEnabled: true,
       });
@@ -1285,12 +1342,17 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
         legalConsent: VALID_LEGAL_CONSENT,
       });
 
-      // Pre-cart lookup only matches guest-only customers
+      // Pre-cart lookup only matches guest-only customers (email case-insensitive)
       expect(prisma.customer.findFirst).toHaveBeenCalledWith({
         where: {
           password: null,
           googleId: null,
-          OR: [{ phone: '05559998877' }, { email: 'registered@example.com' }],
+          OR: [
+            { phone: '05559998877' },
+            {
+              email: { equals: 'registered@example.com', mode: 'insensitive' },
+            },
+          ],
         },
         select: { id: true },
       });
@@ -1304,7 +1366,7 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
       });
       expect(tx.customer.findFirst).toHaveBeenNthCalledWith(2, {
         where: {
-          email: 'registered@example.com',
+          email: { equals: 'registered@example.com', mode: 'insensitive' },
           password: null,
           googleId: null,
         },
@@ -1315,11 +1377,11 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
       );
     });
 
-    it('applies strict 10/min throttle metadata on POST /store/orders/track', () => {
+    it('applies strict 5/min throttle metadata on POST /store/orders/track', () => {
       const handler = StorefrontController.prototype.trackOrder;
       const limit = Reflect.getMetadata('THROTTLER:LIMITdefault', handler);
       const ttl = Reflect.getMetadata('THROTTLER:TTLdefault', handler);
-      expect(limit).toBe(10);
+      expect(limit).toBe(5);
       expect(ttl).toBe(60000);
     });
 
@@ -1404,7 +1466,10 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
         where: {
           password: null,
           googleId: null,
-          OR: [{ phone: '05551112233' }, { email: 'ayse@example.com' }],
+          OR: [
+            { phone: '05551112233' },
+            { email: { equals: 'ayse@example.com', mode: 'insensitive' } },
+          ],
         },
         select: { id: true },
       });
@@ -1606,57 +1671,73 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
       });
     });
 
-    it('A2 - calculateCart and checkout reject inactive products and inactive variants', async () => {
-      // Inactive product
-      prisma.variant.findFirst.mockResolvedValueOnce({
-        id: 'var-inactive-prod',
-        size: 'M',
-        color: 'Siyah',
-        stock: 5,
-        price: 500,
-        isActive: true,
-        product: {
-          id: 'prod-off',
-          name: 'Pasif Ürün',
-          slug: 'pasif-urun',
-          images: [],
-          basePrice: 500,
-          salePrice: null,
-          categoryId: 'cat-1',
-          isActive: false,
-        },
-      });
-
-      await expect(
-        service.calculateCart([
-          { variantId: 'var-inactive-prod', quantity: 1 },
-        ]),
-      ).rejects.toThrow(
-        new BadRequestException('Ürün şu an satışta değil: Pasif Ürün'),
-      );
-
-      // Inactive variant
-      prisma.variant.findFirst.mockResolvedValueOnce({
-        id: 'var-off',
-        size: 'S',
-        color: 'Kırmızı',
-        stock: 5,
-        price: 500,
-        isActive: false,
-        product: {
-          id: 'prod-on',
-          name: 'Aktif Ürün',
-          slug: 'aktif-urun',
-          images: [],
-          basePrice: 500,
-          salePrice: null,
-          categoryId: 'cat-1',
+    it('A2 - calculateCart reports unavailable items in soft mode and checkout rejects inactive products/variants in strict mode', async () => {
+      // Inactive product in soft mode (POST /store/cart/calculate) -> unavailableItems
+      prisma.variant.findMany.mockResolvedValueOnce([
+        {
+          id: 'var-inactive-prod',
+          size: 'M',
+          color: 'Siyah',
+          stock: 5,
+          price: 500,
           isActive: true,
+          product: {
+            id: 'prod-off',
+            name: 'Pasif Ürün',
+            slug: 'pasif-urun',
+            images: [],
+            basePrice: 500,
+            salePrice: null,
+            categoryId: 'cat-1',
+            isActive: false,
+            deletedAt: null,
+          },
         },
-      });
+      ]);
 
-      await expect(
-        service.checkout({
+      const softResult = await service.calculateCart([
+        { variantId: 'var-inactive-prod', quantity: 1 },
+      ]);
+      expect(softResult.items).toEqual([]);
+      expect(softResult.subtotal).toBe(0);
+      expect(softResult.shippingCost).toBe(0);
+      expect(softResult.total).toBe(0);
+      expect(softResult.unavailableItems).toEqual([
+        {
+          variantId: 'var-inactive-prod',
+          reason: 'INACTIVE',
+          requestedQuantity: 1,
+          availableStock: 0,
+          productName: 'Pasif Ürün',
+          message: 'Pasif Ürün şu an satışta değil.',
+        },
+      ]);
+
+      // Inactive variant in strict mode (POST /store/checkout) -> 400 CART_ITEMS_UNAVAILABLE
+      prisma.variant.findMany.mockResolvedValueOnce([
+        {
+          id: 'var-off',
+          size: 'S',
+          color: 'Kırmızı',
+          stock: 5,
+          price: 500,
+          isActive: false,
+          product: {
+            id: 'prod-on',
+            name: 'Aktif Ürün',
+            slug: 'aktif-urun',
+            images: [],
+            basePrice: 500,
+            salePrice: null,
+            categoryId: 'cat-1',
+            isActive: true,
+            deletedAt: null,
+          },
+        },
+      ]);
+
+      try {
+        await service.checkout({
           items: [{ variantId: 'var-off', quantity: 1 }],
           shippingAddress: {
             fullName: 'Ayşe Yılmaz',
@@ -1666,31 +1747,49 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
           },
           paymentMethod: PaymentMethod.CASH,
           legalConsent: VALID_LEGAL_CONSENT,
-        }),
-      ).rejects.toThrow(
-        new BadRequestException('Ürün şu an satışta değil: Aktif Ürün'),
-      );
+        });
+        fail('Expected checkout to reject inactive variant');
+      } catch (error) {
+        expect(error).toBeInstanceOf(BadRequestException);
+        expect((error as BadRequestException).getResponse()).toEqual({
+          code: 'CART_ITEMS_UNAVAILABLE',
+          message: 'Sepetinizdeki bazı ürünler artık satın alınamıyor.',
+          unavailableItems: [
+            {
+              variantId: 'var-off',
+              reason: 'INACTIVE',
+              requestedQuantity: 1,
+              availableStock: 0,
+              productName: 'Aktif Ürün',
+              message: 'Aktif Ürün şu an satışta değil.',
+            },
+          ],
+        });
+      }
       expect(prisma.$transaction).not.toHaveBeenCalled();
 
       // Atomic stock decrement inside checkout also enforces variant.isActive & product.isActive
-      prisma.variant.findFirst.mockResolvedValueOnce({
-        id: 'var-race',
-        size: 'M',
-        color: 'Mavi',
-        stock: 5,
-        price: 500,
-        isActive: true,
-        product: {
-          id: 'prod-race',
-          name: 'Yarış Ürünü',
-          slug: 'yaris-urunu',
-          images: [],
-          basePrice: 500,
-          salePrice: null,
-          categoryId: 'cat-1',
+      prisma.variant.findMany.mockResolvedValueOnce([
+        {
+          id: 'var-race',
+          size: 'M',
+          color: 'Mavi',
+          stock: 5,
+          price: 500,
           isActive: true,
+          product: {
+            id: 'prod-race',
+            name: 'Yarış Ürünü',
+            slug: 'yaris-urunu',
+            images: [],
+            basePrice: 500,
+            salePrice: null,
+            categoryId: 'cat-1',
+            isActive: true,
+            deletedAt: null,
+          },
         },
-      });
+      ]);
       tx.variant.updateMany.mockResolvedValueOnce({ count: 0 });
 
       await expect(
@@ -1806,16 +1905,18 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
         cargoProvider: 'YURTICI',
       });
 
-      // trackOrder explicit select & safe output
+      // trackOrder explicit select & safe output (queries by orderNumber, checks normalized phone in memory)
       prisma.order.findFirst.mockResolvedValueOnce({
         id: 'ord-1',
-        orderNumber: 'PM-2026-100',
+        orderNumber: 'PM-20260201-00100',
         status: OrderStatus.SHIPPED,
         paymentStatus: PaymentStatus.COMPLETED,
         totalAmount: 450,
         reservationExpiresAt: null,
         cargoTrackingCode: 'TRK123',
         cargoProvider: 'YURTICI',
+        shippingAddress: { phone: '+90 555 123 45 67' },
+        customer: { phone: '05551234567' },
         createdAt,
         userId: 'staff-user-99',
         notes: 'internal',
@@ -1835,11 +1936,13 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
         ],
       });
 
-      const tracked = await service.trackOrder('PM-2026-100', '05551234567');
+      const tracked = await service.trackOrder(
+        'PM-20260201-00100',
+        '05551234567',
+      );
       expect(prisma.order.findFirst).toHaveBeenCalledWith({
         where: {
-          orderNumber: 'PM-2026-100',
-          customer: { phone: '05551234567' },
+          orderNumber: 'PM-20260201-00100',
         },
         select: STOREFRONT_TRACK_ORDER_SELECT,
       });
@@ -1847,6 +1950,8 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
       expect(tracked).not.toHaveProperty('notes');
       expect(tracked).not.toHaveProperty('barcodeValue');
       expect(tracked).not.toHaveProperty('posSessionId');
+      expect(tracked).not.toHaveProperty('shippingAddress');
+      expect(tracked).not.toHaveProperty('customer');
       expect(tracked.trackingNumber).toBe('TRK123');
     });
 
@@ -2189,6 +2294,7 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
     const createServiceWithMocks = (opts?: {
       emailService?: { sendOrderConfirmation: jest.Mock };
       redisService?: Partial<RedisService>;
+      ordersService?: unknown;
     }) => {
       const emailMock = opts?.emailService ?? {
         sendOrderConfirmation: jest.fn().mockResolvedValue(true),
@@ -2234,6 +2340,8 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
           getCompanyInfo: jest.fn().mockResolvedValue(completeCompanyInfo),
           assertCompleteForOrders: jest.fn(),
         } as unknown as CompanyInfoService,
+        undefined,
+        opts?.ordersService as any,
       );
       return { svc, emailMock };
     };
@@ -2979,6 +3087,2117 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
       expect(res2.success).toBe(true);
       expect(redisMock.set).toHaveBeenCalledTimes(4);
       expect(errorSpy).toHaveBeenCalledTimes(1);
+    });
+
+    describe('F3e - idempotency request body signature', () => {
+      const IDEM_KEY = '77777777-2222-4333-8444-555555555555';
+      const buildRedisMock = () => {
+        const store = new Map<string, string>();
+        const redisMock = {
+          isAvailable: jest.fn().mockReturnValue(true),
+          setIfNotExists: jest.fn(async (key: string, value: string) => {
+            if (store.has(key)) return false;
+            store.set(key, value);
+            return true;
+          }),
+          get: jest.fn(async (key: string) => store.get(key) ?? null),
+          set: jest.fn(async (key: string, value: string) => {
+            store.set(key, value);
+          }),
+          del: jest.fn(async (key: string) => {
+            store.delete(key);
+          }),
+        };
+        return { store, redisMock };
+      };
+      const baseDto = (): CheckoutDto => ({
+        items: [{ variantId: 'var-1', quantity: 1 }],
+        shippingAddress: validShippingAddress,
+        paymentMethod: PaymentMethod.CASH,
+        legalConsent: VALID_LEGAL_CONSENT,
+      });
+      const setupProduct = () =>
+        setupProductMocks({
+          id: 'prod-idem-hash-1',
+          name: 'Kaban',
+          slug: 'kaban-hash',
+          basePrice: 600,
+          salePrice: null,
+          categoryId: 'cat-1',
+        });
+
+      it('stores a stable sha256 body hash in the record and replays the cached response for the same body regardless of key order', async () => {
+        const { store, redisMock } = buildRedisMock();
+        const { svc } = createServiceWithMocks({ redisService: redisMock });
+        setupProduct();
+
+        const dto = baseDto();
+        const first = await svc.checkout(dto, 'cust-1', null, IDEM_KEY);
+        expect(tx.order.create).toHaveBeenCalledTimes(1);
+
+        const stored = JSON.parse(
+          store.get(`checkout:idempotency:customer:cust-1:${IDEM_KEY}`)!,
+        );
+        expect(stored.status).toBe('COMPLETED');
+        expect(stored.bodyHash).toMatch(/^[0-9a-f]{64}$/);
+
+        // Aynı gövde, farklı anahtar sırası
+        const reordered: CheckoutDto = {
+          legalConsent: { ...VALID_LEGAL_CONSENT },
+          paymentMethod: PaymentMethod.CASH,
+          shippingAddress: { ...validShippingAddress },
+          items: [{ quantity: 1, variantId: 'var-1' }],
+        } as CheckoutDto;
+        const replay = await svc.checkout(reordered, 'cust-1', null, IDEM_KEY);
+        expect(tx.order.create).toHaveBeenCalledTimes(1);
+        expect(replay).toEqual(JSON.parse(JSON.stringify(first)));
+      });
+
+      it('rejects same key + different body with 422 IDEMPOTENCY_KEY_REUSED (completed record)', async () => {
+        const { redisMock } = buildRedisMock();
+        const { svc } = createServiceWithMocks({ redisService: redisMock });
+        setupProduct();
+
+        await svc.checkout(baseDto(), 'cust-1', null, IDEM_KEY);
+        const changed: CheckoutDto = {
+          ...baseDto(),
+          items: [{ variantId: 'var-1', quantity: 2 }],
+        };
+
+        try {
+          await svc.checkout(changed, 'cust-1', null, IDEM_KEY);
+          fail('Expected UnprocessableEntityException');
+        } catch (err) {
+          expect(err).toBeInstanceOf(UnprocessableEntityException);
+          expect((err as UnprocessableEntityException).getStatus()).toBe(422);
+          expect((err as UnprocessableEntityException).getResponse()).toEqual({
+            code: 'IDEMPOTENCY_KEY_REUSED',
+            message: 'Sipariş bilgileri değişti, lütfen tekrar deneyin.',
+          });
+        }
+        expect(tx.order.create).toHaveBeenCalledTimes(1);
+      });
+
+      it('rejects same key + different body with 422 while the first request is IN_PROGRESS', async () => {
+        const { store, redisMock } = buildRedisMock();
+        const { svc } = createServiceWithMocks({ redisService: redisMock });
+        setupProduct();
+        store.set(
+          `checkout:idempotency:customer:cust-1:${IDEM_KEY}`,
+          JSON.stringify({
+            status: 'IN_PROGRESS',
+            bodyHash: 'a'.repeat(64),
+          }),
+        );
+
+        await expect(
+          svc.checkout(baseDto(), 'cust-1', null, IDEM_KEY),
+        ).rejects.toBeInstanceOf(UnprocessableEntityException);
+        expect(tx.order.create).not.toHaveBeenCalled();
+      });
+
+      it('keeps legacy behavior for records without a body hash (cached replay / in-progress 409)', async () => {
+        const { store, redisMock } = buildRedisMock();
+        const { svc } = createServiceWithMocks({ redisService: redisMock });
+        setupProduct();
+
+        const legacyResponse = {
+          success: true,
+          order: { id: 'ord-legacy', orderNumber: 'PM-LEGACY' },
+          message: 'ok',
+        };
+        store.set(
+          `checkout:idempotency:customer:cust-1:${IDEM_KEY}`,
+          JSON.stringify({ status: 'COMPLETED', response: legacyResponse }),
+        );
+        await expect(
+          svc.checkout(baseDto(), 'cust-1', null, IDEM_KEY),
+        ).resolves.toEqual(legacyResponse);
+
+        const legacyKey2 = '88888888-2222-4333-8444-555555555555';
+        store.set(
+          `checkout:idempotency:customer:cust-1:${legacyKey2}`,
+          JSON.stringify({ status: 'IN_PROGRESS' }),
+        );
+        await expect(
+          svc.checkout(baseDto(), 'cust-1', null, legacyKey2),
+        ).rejects.toBeInstanceOf(ConflictException);
+        expect(tx.order.create).not.toHaveBeenCalled();
+      });
+    });
+
+    describe('F3e - POST /store/orders/:id/cancel-pending', () => {
+      const buildOrdersService = (
+        outcome: string = 'CANCELLED',
+      ): { cancelUnpaidPendingOrder: jest.Mock } => ({
+        cancelUnpaidPendingOrder: jest.fn().mockResolvedValue({ outcome }),
+      });
+      const setupReconcile = (orderConfirmed = false) => {
+        const reconcileOrder = jest.fn().mockResolvedValue({
+          orderConfirmed,
+          hasPendingAttempt: !orderConfirmed,
+          reconciledCount: 1,
+        });
+        (paymentService as any).reconcileOrder = reconcileOrder;
+        return reconcileOrder;
+      };
+      const PAYMENT_PROCESSING_MESSAGE =
+        'Siparişin ödemesi işleniyor veya tamamlandı; iptal edilemez.';
+
+      it('cancels an unpaid PENDING order through the shared OrdersService method and returns { id, status }', async () => {
+        const ordersService = buildOrdersService('CANCELLED');
+        const reconcileOrder = setupReconcile(false);
+        const { svc } = createServiceWithMocks({ ordersService });
+        prisma.order.findFirst.mockResolvedValueOnce({
+          id: 'ord-1',
+          status: OrderStatus.PENDING,
+        });
+
+        await expect(
+          svc.cancelPendingOrder('cust-1', 'ord-1'),
+        ).resolves.toEqual({ id: 'ord-1', status: 'CANCELLED' });
+
+        expect(prisma.order.findFirst).toHaveBeenCalledWith(
+          expect.objectContaining({
+            where: {
+              customerId: 'cust-1',
+              OR: [{ id: 'ord-1' }, { orderNumber: 'ord-1' }],
+            },
+          }),
+        );
+        expect(reconcileOrder).toHaveBeenCalledWith('ord-1');
+        expect(ordersService.cancelUnpaidPendingOrder).toHaveBeenCalledWith(
+          'ord-1',
+          { trigger: 'CUSTOMER_REQUEST', customerId: 'cust-1' },
+        );
+      });
+
+      it("returns 404 for another customer's (or unknown) order without cancelling", async () => {
+        const ordersService = buildOrdersService();
+        const { svc } = createServiceWithMocks({ ordersService });
+        prisma.order.findFirst.mockResolvedValueOnce(null);
+
+        await expect(
+          svc.cancelPendingOrder('cust-1', 'ord-other'),
+        ).rejects.toBeInstanceOf(NotFoundException);
+        expect(ordersService.cancelUnpaidPendingOrder).not.toHaveBeenCalled();
+      });
+
+      it('is idempotent (200) when the order is already CANCELLED', async () => {
+        const ordersService = buildOrdersService();
+        const reconcileOrder = setupReconcile();
+        const { svc } = createServiceWithMocks({ ordersService });
+        prisma.order.findFirst.mockResolvedValueOnce({
+          id: 'ord-1',
+          status: OrderStatus.CANCELLED,
+        });
+
+        await expect(
+          svc.cancelPendingOrder('cust-1', 'ord-1'),
+        ).resolves.toEqual({ id: 'ord-1', status: 'CANCELLED' });
+        expect(reconcileOrder).not.toHaveBeenCalled();
+        expect(ordersService.cancelUnpaidPendingOrder).not.toHaveBeenCalled();
+      });
+
+      it('returns 409 with the Turkish message when reconcile confirms the payment (webhook delayed)', async () => {
+        const ordersService = buildOrdersService();
+        setupReconcile(true);
+        const { svc } = createServiceWithMocks({ ordersService });
+        prisma.order.findFirst.mockResolvedValueOnce({
+          id: 'ord-1',
+          status: OrderStatus.PENDING,
+        });
+
+        await expect(svc.cancelPendingOrder('cust-1', 'ord-1')).rejects.toThrow(
+          new ConflictException(PAYMENT_PROCESSING_MESSAGE),
+        );
+        expect(ordersService.cancelUnpaidPendingOrder).not.toHaveBeenCalled();
+      });
+
+      it('returns 409 when the locked re-read finds payment completed/in progress (webhook race)', async () => {
+        const ordersService = buildOrdersService('PAYMENT_IN_PROGRESS');
+        setupReconcile(false);
+        const { svc } = createServiceWithMocks({ ordersService });
+        prisma.order.findFirst.mockResolvedValueOnce({
+          id: 'ord-1',
+          status: OrderStatus.PENDING,
+        });
+
+        await expect(svc.cancelPendingOrder('cust-1', 'ord-1')).rejects.toThrow(
+          new ConflictException(PAYMENT_PROCESSING_MESSAGE),
+        );
+      });
+
+      it('maps NOT_CANCELLABLE to 409 and a late ALREADY_CANCELLED to idempotent success; reconcile errors do not block cancellation', async () => {
+        const ordersService = buildOrdersService('NOT_CANCELLABLE');
+        const reconcileOrder = setupReconcile();
+        reconcileOrder.mockRejectedValueOnce(new Error('iyzico timeout'));
+        const { svc } = createServiceWithMocks({ ordersService });
+        prisma.order.findFirst.mockResolvedValue({
+          id: 'ord-1',
+          status: OrderStatus.PENDING,
+        });
+
+        await expect(
+          svc.cancelPendingOrder('cust-1', 'ord-1'),
+        ).rejects.toBeInstanceOf(ConflictException);
+        expect(ordersService.cancelUnpaidPendingOrder).toHaveBeenCalledTimes(1);
+
+        ordersService.cancelUnpaidPendingOrder.mockResolvedValueOnce({
+          outcome: 'ALREADY_CANCELLED',
+        });
+        await expect(
+          svc.cancelPendingOrder('cust-1', 'ord-1'),
+        ).resolves.toEqual({ id: 'ord-1', status: 'CANCELLED' });
+      });
+
+      it('is exposed as POST orders/:id/cancel-pending with CustomerJwt guard, 10/min throttle and 200 status', () => {
+        const handler = StorefrontController.prototype.cancelPendingOrder;
+        expect(Reflect.getMetadata('path', handler)).toBe(
+          'orders/:id/cancel-pending',
+        );
+        expect(Reflect.getMetadata('method', handler)).toBe(1); // RequestMethod.POST
+        expect(Reflect.getMetadata('__httpCode__', handler)).toBe(200);
+        expect(Reflect.getMetadata('THROTTLER:LIMITdefault', handler)).toBe(10);
+        expect(Reflect.getMetadata('THROTTLER:TTLdefault', handler)).toBe(
+          60000,
+        );
+        const guards = Reflect.getMetadata('__guards__', handler) as Array<{
+          name: string;
+        }>;
+        expect(guards.map((guard) => guard.name)).toContain(
+          'CustomerJwtAuthGuard',
+        );
+      });
+    });
+  });
+
+  describe('Faz 3 - Broken flows, DTO bounds & storefront contract compliance', () => {
+    it('Item 1: calculateCart fetches all variants in one findMany (no N+1), returns unavailableItems & availableStock in soft mode, and throws 400 CART_ITEMS_UNAVAILABLE in strict mode', async () => {
+      prisma.variant.findMany.mockResolvedValueOnce([
+        {
+          id: 'var-ok-big',
+          size: 'M',
+          color: 'Siyah',
+          stock: 50,
+          price: null,
+          isActive: true,
+          product: {
+            id: 'prod-1',
+            name: 'İpek Bluz',
+            slug: 'ipek-bluz',
+            images: ['/bluz.jpg'],
+            basePrice: 400,
+            salePrice: 300,
+            categoryId: 'cat-1',
+            isActive: true,
+            deletedAt: null,
+          },
+        },
+        {
+          id: 'var-inactive',
+          size: 'S',
+          color: 'Beyaz',
+          stock: 10,
+          price: null,
+          isActive: false,
+          product: {
+            id: 'prod-2',
+            name: 'Pasif Etek',
+            slug: 'pasif-etek',
+            images: [],
+            basePrice: 250,
+            salePrice: null,
+            categoryId: 'cat-1',
+            isActive: true,
+            deletedAt: null,
+          },
+        },
+        {
+          id: 'var-deleted',
+          size: 'L',
+          color: 'Kırmızı',
+          stock: 5,
+          price: null,
+          isActive: true,
+          product: {
+            id: 'prod-3',
+            name: 'Silinmiş Ceket',
+            slug: 'silinmis-ceket',
+            images: [],
+            basePrice: 500,
+            salePrice: null,
+            categoryId: 'cat-1',
+            isActive: true,
+            deletedAt: new Date('2026-01-01T00:00:00.000Z'),
+          },
+        },
+        {
+          id: 'var-oos',
+          size: 'M',
+          color: 'Bej',
+          stock: 0,
+          price: null,
+          isActive: true,
+          product: {
+            id: 'prod-4',
+            name: 'Tükenen Pantolon',
+            slug: 'tukenen-pantolon',
+            images: [],
+            basePrice: 350,
+            salePrice: null,
+            categoryId: 'cat-1',
+            isActive: true,
+            deletedAt: null,
+          },
+        },
+        {
+          id: 'var-low',
+          size: 'S',
+          color: 'Lacivert',
+          stock: 2,
+          price: null,
+          isActive: true,
+          product: {
+            id: 'prod-5',
+            name: 'Az Stoklu Elbise',
+            slug: 'az-stoklu-elbise',
+            images: [],
+            basePrice: 600,
+            salePrice: null,
+            categoryId: 'cat-1',
+            isActive: true,
+            deletedAt: null,
+          },
+        },
+      ]);
+
+      const cartInput = [
+        { variantId: 'var-ok-big', quantity: 2 },
+        { variantId: 'var-missing', quantity: 1 },
+        { variantId: 'var-inactive', quantity: 1 },
+        { variantId: 'var-deleted', quantity: 1 },
+        { variantId: 'var-oos', quantity: 1 },
+        { variantId: 'var-low', quantity: 5 },
+      ];
+
+      const soft = await service.calculateCart(cartInput);
+
+      expect(prisma.variant.findMany).toHaveBeenCalledTimes(1);
+      expect(prisma.variant.findFirst).not.toHaveBeenCalled();
+
+      // Only valid line enters items & totals, with availableStock capped at MAX_CART_LINE_QUANTITY
+      expect(soft.items).toHaveLength(1);
+      expect(soft.items[0]).toMatchObject({
+        variantId: 'var-ok-big',
+        quantity: 2,
+        unitPrice: 300,
+        total: 600,
+        availableStock: MAX_CART_LINE_QUANTITY,
+      });
+      expect(soft.subtotal).toBe(600);
+      expect(soft.unavailableItems).toEqual([
+        expect.objectContaining({
+          variantId: 'var-missing',
+          reason: 'NOT_FOUND',
+          requestedQuantity: 1,
+          availableStock: 0,
+          productName: null,
+        }),
+        expect.objectContaining({
+          variantId: 'var-inactive',
+          reason: 'INACTIVE',
+          requestedQuantity: 1,
+          availableStock: 0,
+          productName: 'Pasif Etek',
+        }),
+        expect.objectContaining({
+          variantId: 'var-deleted',
+          reason: 'INACTIVE',
+          requestedQuantity: 1,
+          availableStock: 0,
+          productName: 'Silinmiş Ceket',
+        }),
+        expect.objectContaining({
+          variantId: 'var-oos',
+          reason: 'OUT_OF_STOCK',
+          requestedQuantity: 1,
+          availableStock: 0,
+          productName: 'Tükenen Pantolon',
+        }),
+        expect.objectContaining({
+          variantId: 'var-low',
+          reason: 'INSUFFICIENT_STOCK',
+          requestedQuantity: 5,
+          availableStock: 2,
+          productName: 'Az Stoklu Elbise',
+        }),
+      ]);
+
+      // Strict mode (used by checkout & legal checkout-preview) rejects with 400 CART_ITEMS_UNAVAILABLE
+      prisma.variant.findMany.mockResolvedValueOnce([]);
+      try {
+        await service.calculateCheckoutPricing({
+          items: [{ variantId: 'var-missing', quantity: 1 }],
+        });
+        fail('Expected strict availability error');
+      } catch (error) {
+        expect(error).toBeInstanceOf(BadRequestException);
+        expect((error as BadRequestException).getResponse()).toEqual({
+          code: 'CART_ITEMS_UNAVAILABLE',
+          message: 'Sepetinizdeki bazı ürünler artık satın alınamıyor.',
+          unavailableItems: [
+            expect.objectContaining({
+              variantId: 'var-missing',
+              reason: 'NOT_FOUND',
+              requestedQuantity: 1,
+              availableStock: 0,
+              productName: null,
+            }),
+          ],
+        });
+      }
+    });
+
+    it('Item 2 & 3: validates MAX_CART_LINE_QUANTITY=20, MAX_CART_LINES=50, address MaxLength bounds, blank profile names, register password MinLength(8), and TrackOrderDto regex', async () => {
+      const pipe = new ValidationPipe({
+        whitelist: true,
+        forbidNonWhitelisted: true,
+        transform: true,
+      });
+      const validUuid = '11111111-1111-4111-8111-111111111111';
+
+      // Cart quantity: 20 OK, 21 rejected
+      await expect(
+        pipe.transform(
+          {
+            items: [{ variantId: validUuid, quantity: MAX_CART_LINE_QUANTITY }],
+          },
+          { type: 'body', metatype: UpdateCartDto },
+        ),
+      ).resolves.toBeDefined();
+
+      await expect(
+        pipe.transform(
+          {
+            items: [
+              { variantId: validUuid, quantity: MAX_CART_LINE_QUANTITY + 1 },
+            ],
+          },
+          { type: 'body', metatype: UpdateCartDto },
+        ),
+      ).rejects.toBeInstanceOf(BadRequestException);
+
+      // Cart lines: 51 rejected
+      await expect(
+        pipe.transform(
+          {
+            items: Array.from({ length: MAX_CART_LINES + 1 }, () => ({
+              variantId: validUuid,
+              quantity: 1,
+            })),
+          },
+          { type: 'body', metatype: UpdateCartDto },
+        ),
+      ).rejects.toBeInstanceOf(BadRequestException);
+
+      // Address MaxLength bounds (title 50, fullName 60, address 300, city 60, district 60, phone 20)
+      const validAddr = {
+        title: 'Ev',
+        fullName: 'Ayşe Yılmaz',
+        phone: '05551234567',
+        address: 'Moda Cad. No:1',
+        city: 'İstanbul',
+        district: 'Kadıköy',
+      };
+      await expect(
+        pipe.transform(
+          { ...validAddr, title: 'T'.repeat(51) },
+          { type: 'body', metatype: CreateCustomerAddressDto },
+        ),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      await expect(
+        pipe.transform(
+          { ...validAddr, fullName: 'A'.repeat(61) },
+          { type: 'body', metatype: CreateCustomerAddressDto },
+        ),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      await expect(
+        pipe.transform(
+          { ...validAddr, address: 'X'.repeat(301) },
+          { type: 'body', metatype: CreateCustomerAddressDto },
+        ),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      await expect(
+        pipe.transform(
+          { ...validAddr, city: 'C'.repeat(61) },
+          { type: 'body', metatype: CreateCustomerAddressDto },
+        ),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      await expect(
+        pipe.transform(
+          { ...validAddr, district: 'D'.repeat(61) },
+          { type: 'body', metatype: CreateCustomerAddressDto },
+        ),
+      ).rejects.toBeInstanceOf(BadRequestException);
+
+      // UpdateCustomerProfileDto rejects blank/whitespace firstName & lastName
+      await expect(
+        pipe.transform(
+          { firstName: '   ' },
+          { type: 'body', metatype: UpdateCustomerProfileDto },
+        ),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      await expect(
+        pipe.transform(
+          { lastName: '' },
+          { type: 'body', metatype: UpdateCustomerProfileDto },
+        ),
+      ).rejects.toBeInstanceOf(BadRequestException);
+
+      // CustomerRegisterDto requires password MinLength(8)
+      await expect(
+        pipe.transform(
+          {
+            firstName: 'Ayşe',
+            lastName: 'Yılmaz',
+            email: 'ayse@example.com',
+            password: '1234567',
+            kvkkAcknowledged: true,
+          },
+          { type: 'body', metatype: CustomerRegisterDto },
+        ),
+      ).rejects.toBeInstanceOf(BadRequestException);
+
+      await expect(
+        pipe.transform(
+          {
+            firstName: 'Ayşe',
+            lastName: 'Yılmaz',
+            email: '  Ayse@Example.COM  ',
+            password: 'Password1!',
+            kvkkAcknowledged: true,
+          },
+          { type: 'body', metatype: CustomerRegisterDto },
+        ),
+      ).resolves.toBeDefined();
+
+      // TrackOrderDto validates PM-YYYYMMDD-XXXXX and phone bounds
+      const validTrack = await pipe.transform(
+        { orderNumber: ' pm-20260824-14907 ', phone: '0555 123 45 67' },
+        { type: 'body', metatype: TrackOrderDto },
+      );
+      expect(validTrack.orderNumber).toBe('PM-20260824-14907');
+
+      await expect(
+        pipe.transform(
+          { orderNumber: 'ORD-12345', phone: '05551234567' },
+          { type: 'body', metatype: TrackOrderDto },
+        ),
+      ).rejects.toBeInstanceOf(BadRequestException);
+
+      await expect(
+        pipe.transform(
+          { orderNumber: 'PM-20260824-14907', phone: '5'.repeat(21) },
+          { type: 'body', metatype: TrackOrderDto },
+        ),
+      ).rejects.toBeInstanceOf(BadRequestException);
+    });
+
+    it('Item 4: getProducts filters minPrice/maxPrice against final (discounted) price and returns pre-filter priceRange in meta', async () => {
+      prisma.product.findMany.mockResolvedValueOnce([
+        {
+          id: 'prod-disc',
+          name: 'İndirimli Elbise',
+          slug: 'indirimli-elbise',
+          basePrice: 1000,
+          salePrice: 400, // finalPrice = 400
+          categoryId: 'cat-1',
+          images: [],
+          createdAt: new Date('2026-02-01T00:00:00.000Z'),
+          category: { id: 'cat-1', name: 'Elbise', slug: 'elbise' },
+          variants: [
+            { id: 'v1', size: 'M', color: 'Siyah', stock: 5, price: 1000 },
+          ],
+        },
+        {
+          id: 'prod-mid',
+          name: 'Orta Elbise',
+          slug: 'orta-elbise',
+          basePrice: 700,
+          salePrice: null, // finalPrice = 700
+          categoryId: 'cat-1',
+          images: [],
+          createdAt: new Date('2026-02-02T00:00:00.000Z'),
+          category: { id: 'cat-1', name: 'Elbise', slug: 'elbise' },
+          variants: [
+            { id: 'v2', size: 'L', color: 'Mavi', stock: 5, price: 700 },
+          ],
+        },
+        {
+          id: 'prod-high',
+          name: 'Pahalı Elbise',
+          slug: 'pahali-elbise',
+          basePrice: 1500,
+          salePrice: null, // finalPrice = 1500
+          categoryId: 'cat-1',
+          images: [],
+          createdAt: new Date('2026-02-03T00:00:00.000Z'),
+          category: { id: 'cat-1', name: 'Elbise', slug: 'elbise' },
+          variants: [
+            { id: 'v3', size: 'S', color: 'Kırmızı', stock: 5, price: 1500 },
+          ],
+        },
+      ]);
+
+      const res = await service.getProducts({
+        categorySlug: 'elbise',
+        minPrice: 350,
+        maxPrice: 500,
+        page: 1,
+        limit: 12,
+      });
+
+      // Only prod-disc (finalPrice=400, even though basePrice=1000) matches 350..500
+      expect(res.data.map((p: any) => p.id)).toEqual(['prod-disc']);
+      expect(res.meta.total).toBe(1);
+      // priceRange reflects ALL products in the category scope BEFORE minPrice/maxPrice filter
+      expect(res.meta.priceRange).toEqual({ min: 400, max: 1500 });
+
+      // Empty scope returns { min: 0, max: 0 }
+      prisma.product.findMany.mockResolvedValueOnce([]);
+      const emptyRes = await service.getProducts({ categorySlug: 'bos' });
+      expect(emptyRes.meta.priceRange).toEqual({ min: 0, max: 0 });
+    });
+
+    it('Item 5: sort=bestseller orders by non-cancelled/non-returned sold quantity with createdAt desc tie-breaker; GET detail does not increment viewCount and POST :slug/view increments with 30/min throttle & 204', async () => {
+      prisma.product.findMany.mockResolvedValueOnce([
+        {
+          id: 'prod-old-tie',
+          name: 'Eski Eşit',
+          slug: 'eski-esit',
+          basePrice: 200,
+          salePrice: null,
+          categoryId: 'cat-1',
+          images: [],
+          createdAt: new Date('2026-01-01T00:00:00.000Z'),
+          category: { id: 'cat-1', name: 'Elbise', slug: 'elbise' },
+          variants: [],
+        },
+        {
+          id: 'prod-new-tie',
+          name: 'Yeni Eşit',
+          slug: 'yeni-esit',
+          basePrice: 200,
+          salePrice: null,
+          categoryId: 'cat-1',
+          images: [],
+          createdAt: new Date('2026-03-01T00:00:00.000Z'),
+          category: { id: 'cat-1', name: 'Elbise', slug: 'elbise' },
+          variants: [],
+        },
+        {
+          id: 'prod-top',
+          name: 'Çok Satan',
+          slug: 'cok-satan',
+          basePrice: 200,
+          salePrice: null,
+          categoryId: 'cat-1',
+          images: [],
+          createdAt: new Date('2025-12-01T00:00:00.000Z'),
+          category: { id: 'cat-1', name: 'Elbise', slug: 'elbise' },
+          variants: [],
+        },
+      ]);
+      prisma.orderItem.groupBy.mockResolvedValueOnce([
+        { variantId: 'v-top-1', _sum: { quantity: 7 } },
+        { variantId: 'v-top-2', _sum: { quantity: 5 } },
+        { variantId: 'v-tie-1', _sum: { quantity: 4 } },
+        { variantId: 'v-tie-2', _sum: { quantity: 4 } },
+      ]);
+      prisma.variant.findMany.mockResolvedValueOnce([
+        { id: 'v-top-1', productId: 'prod-top' },
+        { id: 'v-top-2', productId: 'prod-top' },
+        { id: 'v-tie-1', productId: 'prod-old-tie' },
+        { id: 'v-tie-2', productId: 'prod-new-tie' },
+      ]);
+
+      const bestsellers = await service.getProducts({ sort: 'bestseller' });
+      expect(prisma.orderItem.groupBy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          by: ['variantId'],
+          where: expect.objectContaining({
+            order: {
+              status: {
+                notIn: [OrderStatus.CANCELLED, OrderStatus.RETURNED],
+              },
+            },
+          }),
+        }),
+      );
+      expect(bestsellers.data.map((p: any) => p.id)).toEqual([
+        'prod-top', // 12 sold
+        'prod-new-tie', // 4 sold, newer createdAt
+        'prod-old-tie', // 4 sold, older createdAt
+      ]);
+
+      // GET /store/products/:slug does NOT increment viewCount
+      prisma.product.update.mockClear();
+      prisma.product.findFirst.mockResolvedValueOnce({
+        id: 'prod-v',
+        name: 'Tunik',
+        slug: 'tunik',
+        basePrice: 300,
+        salePrice: null,
+        images: [],
+        createdAt: new Date(),
+        category: { id: 'cat-1', name: 'Giyim', slug: 'giyim' },
+        variants: [],
+      });
+      prisma.product.findMany.mockResolvedValueOnce([]);
+      await service.getProductBySlug('tunik');
+      expect(prisma.product.update).not.toHaveBeenCalled();
+
+      // POST /store/products/:slug/view increments viewCount, returns 404 if missing
+      prisma.product.updateMany.mockResolvedValueOnce({ count: 1 });
+      await expect(service.recordProductView('tunik')).resolves.toBeUndefined();
+      expect(prisma.product.updateMany).toHaveBeenCalledWith({
+        where: { slug: 'tunik', isActive: true, deletedAt: null },
+        data: { viewCount: { increment: 1 } },
+      });
+
+      prisma.product.updateMany.mockResolvedValueOnce({ count: 0 });
+      await expect(service.recordProductView('yok-urun')).rejects.toThrow(
+        new NotFoundException('Ürün bulunamadı'),
+      );
+
+      // Controller throttle (30/min) & HTTP 204 metadata + TransformInterceptor pass-through
+      const viewHandler = StorefrontController.prototype.recordProductView;
+      expect(Reflect.getMetadata('THROTTLER:LIMITdefault', viewHandler)).toBe(
+        30,
+      );
+      expect(Reflect.getMetadata('THROTTLER:TTLdefault', viewHandler)).toBe(
+        60000,
+      );
+      expect(Reflect.getMetadata('__httpCode__', viewHandler)).toBe(
+        HttpStatus.NO_CONTENT,
+      );
+
+      const interceptor = new TransformInterceptor();
+      const intercepted = await firstValueFrom(
+        interceptor.intercept(
+          {
+            switchToHttp: () => ({
+              getResponse: () => ({ statusCode: HttpStatus.NO_CONTENT }),
+            }),
+          } as any,
+          { handle: () => of(undefined) },
+        ),
+      );
+      expect(intercepted).toBeUndefined();
+    });
+
+    it('Item 6: trackOrder normalizes phone formats, matches shippingAddress.phone OR customer.phone, and returns uniform 404 message on any failure', async () => {
+      const baseOrder = {
+        id: 'ord-trk-1',
+        orderNumber: 'PM-20260824-14907',
+        status: OrderStatus.SHIPPED,
+        paymentStatus: PaymentStatus.COMPLETED,
+        totalAmount: 450,
+        reservationExpiresAt: null,
+        cargoTrackingCode: 'TRK-99',
+        cargoProvider: 'YURTICI',
+        createdAt: new Date('2026-08-24T10:00:00.000Z'),
+        items: [],
+      };
+
+      // Matches shippingAddress.phone across formats (+90 555..., 0555..., 555...)
+      prisma.order.findFirst.mockResolvedValueOnce({
+        ...baseOrder,
+        shippingAddress: { phone: '+90 (555) 123-45-67' },
+        customer: { phone: null },
+      });
+      const res1 = await service.trackOrder(
+        'pm-20260824-14907',
+        '555 123 45 67',
+      );
+      expect(res1.orderNumber).toBe('PM-20260824-14907');
+
+      // Matches customer.phone when shippingAddress has a different recipient phone
+      prisma.order.findFirst.mockResolvedValueOnce({
+        ...baseOrder,
+        shippingAddress: { phone: '05320001122' },
+        customer: { phone: '05551234567' },
+      });
+      const res2 = await service.trackOrder(
+        'PM-20260824-14907',
+        '+905551234567',
+      );
+      expect(res2.orderNumber).toBe('PM-20260824-14907');
+
+      // Uniform 404 for: order not found, mismatched phone, invalid phone
+      prisma.order.findFirst.mockResolvedValueOnce(null);
+      await expect(
+        service.trackOrder('PM-20260824-99999', '05551234567'),
+      ).rejects.toThrow(new NotFoundException(TRACK_ORDER_NOT_FOUND_MESSAGE));
+
+      prisma.order.findFirst.mockResolvedValueOnce({
+        ...baseOrder,
+        shippingAddress: { phone: '05320001122' },
+        customer: { phone: '05320001122' },
+      });
+      await expect(
+        service.trackOrder('PM-20260824-14907', '05551234567'),
+      ).rejects.toThrow(new NotFoundException(TRACK_ORDER_NOT_FOUND_MESSAGE));
+
+      await expect(
+        service.trackOrder('PM-20260824-14907', 'gecersiz'),
+      ).rejects.toThrow(new NotFoundException(TRACK_ORDER_NOT_FOUND_MESSAGE));
+    });
+
+    it('Item 7: registerCustomer, loginCustomer, and loginGoogle normalize emails with trim().toLowerCase() and query case-insensitively', async () => {
+      // registerCustomer
+      prisma.customer.findFirst.mockResolvedValueOnce(null);
+      prisma.customer.create.mockResolvedValueOnce({ id: 'cust-reg-1' });
+      await service.registerCustomer({
+        firstName: ' Ayşe ',
+        lastName: ' Yılmaz ',
+        email: '  Ayse.Yilmaz@Example.COM  ',
+        password: 'Password123!',
+        kvkkAcknowledged: true,
+      });
+
+      expect(prisma.customer.findFirst).toHaveBeenCalledWith({
+        where: {
+          email: { equals: 'ayse.yilmaz@example.com', mode: 'insensitive' },
+        },
+      });
+      expect(prisma.customer.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            firstName: 'Ayşe',
+            lastName: 'Yılmaz',
+            email: 'ayse.yilmaz@example.com',
+          }),
+        }),
+      );
+
+      // loginCustomer queries case-insensitively
+      prisma.customer.findFirst.mockResolvedValueOnce(null);
+      prisma.customer.findFirst.mockResolvedValueOnce(null);
+      await expect(
+        service.loginCustomer({
+          email: '  AYSE.YILMAZ@EXAMPLE.COM ',
+          password: 'Password123!',
+        } as CustomerLoginDto),
+      ).rejects.toBeInstanceOf(UnauthorizedException);
+
+      expect(prisma.customer.findFirst).toHaveBeenCalledWith({
+        where: {
+          email: { equals: 'ayse.yilmaz@example.com', mode: 'insensitive' },
+          password: { not: null },
+        },
+        orderBy: { createdAt: 'asc' },
+      });
+
+      // loginGoogle normalizes email & searches by googleId first, then case-insensitively by email
+      const verifySpy = jest.spyOn(OAuth2Client.prototype, 'verifyIdToken');
+      try {
+        verifySpy.mockImplementationOnce(
+          async () =>
+            ({
+              getPayload: () => ({
+                sub: 'google-norm-1',
+                email: '  Google.User@Example.COM  ',
+                email_verified: true,
+                given_name: 'Deniz',
+                family_name: 'Arslan',
+              }),
+            }) as any,
+        );
+        prisma.customer.findUnique.mockResolvedValueOnce(null);
+        prisma.customer.findFirst.mockResolvedValueOnce(null);
+        prisma.customer.findFirst.mockResolvedValueOnce(null);
+        prisma.customer.create.mockResolvedValueOnce({
+          id: 'cust-g-norm',
+          email: 'google.user@example.com',
+          googleId: 'google-norm-1',
+          firstName: 'Deniz',
+          lastName: 'Arslan',
+          phone: null,
+          isActive: true,
+          marketingConsent: false,
+        });
+
+        await service.loginGoogle({ idToken: 'valid-token' });
+        expect(prisma.customer.findUnique).toHaveBeenCalledWith({
+          where: { googleId: 'google-norm-1' },
+        });
+        expect(prisma.customer.findFirst).toHaveBeenCalledWith({
+          where: {
+            email: {
+              equals: 'google.user@example.com',
+              mode: 'insensitive',
+            },
+            password: { not: null },
+            googleId: null,
+          },
+          orderBy: { createdAt: 'asc' },
+        });
+        expect(prisma.customer.create).toHaveBeenCalledWith(
+          expect.objectContaining({
+            data: expect.objectContaining({
+              email: 'google.user@example.com',
+            }),
+          }),
+        );
+      } finally {
+        verifySpy.mockRestore();
+      }
+    });
+
+    it('Item 8: updateCustomerProfile returns generic message when phone is already taken and rejects blank names', async () => {
+      prisma.customer.findUnique.mockResolvedValueOnce({
+        id: 'cust-1',
+        firstName: 'Ayşe',
+        lastName: 'Yılmaz',
+        phone: '05550000001',
+      });
+      prisma.customer.findFirst.mockResolvedValueOnce({ id: 'cust-other' });
+
+      await expect(
+        service.updateCustomerProfile('cust-1', { phone: '05559999999' }),
+      ).rejects.toThrow(
+        new BadRequestException(PROFILE_PHONE_UPDATE_ERROR_MESSAGE),
+      );
+      expect(prisma.customer.findFirst).toHaveBeenCalledWith({
+        where: {
+          id: { not: 'cust-1' },
+          phone: {
+            in: expect.arrayContaining([
+              '+905559999999',
+              '05559999999',
+              '5559999999',
+            ]),
+          },
+          OR: [{ password: { not: null } }, { googleId: { not: null } }],
+        },
+        select: { id: true },
+      });
+
+      prisma.customer.findUnique.mockResolvedValueOnce({
+        id: 'cust-1',
+        firstName: 'Ayşe',
+        lastName: 'Yılmaz',
+        phone: '05550000001',
+      });
+      await expect(
+        service.updateCustomerProfile('cust-1', { firstName: '   ' }),
+      ).rejects.toThrow(new BadRequestException('Ad boş bırakılamaz'));
+    });
+
+    it('Item 9: addFavorite throws 404 for missing/inactive/deleted products, is idempotent, and getFavorites computes real inStock from active variants', async () => {
+      // Missing / inactive / deleted -> 404
+      prisma.product.findFirst.mockResolvedValueOnce(null);
+      await expect(
+        service.addFavorite('cust-1', 'prod-missing'),
+      ).rejects.toThrow(new NotFoundException('Ürün bulunamadı'));
+      expect(prisma.product.findFirst).toHaveBeenCalledWith({
+        where: { id: 'prod-missing', isActive: true, deletedAt: null },
+        select: { id: true },
+      });
+
+      // Already favorited -> idempotent return
+      prisma.product.findFirst.mockResolvedValueOnce({ id: 'prod-1' });
+      const existingFav = {
+        id: 'fav-1',
+        customerId: 'cust-1',
+        productId: 'prod-1',
+      };
+      prisma.favorite.findUnique.mockResolvedValueOnce(existingFav);
+      await expect(service.addFavorite('cust-1', 'prod-1')).resolves.toEqual(
+        existingFav,
+      );
+      expect(prisma.favorite.create).not.toHaveBeenCalled();
+
+      // Concurrent P2002 race -> idempotent return
+      prisma.product.findFirst.mockResolvedValueOnce({ id: 'prod-2' });
+      prisma.favorite.findUnique
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce({
+          id: 'fav-2',
+          customerId: 'cust-1',
+          productId: 'prod-2',
+        });
+      prisma.favorite.create.mockRejectedValueOnce(
+        new Prisma.PrismaClientKnownRequestError('Unique constraint failed', {
+          code: 'P2002',
+          clientVersion: '5.0.0',
+        }),
+      );
+      await expect(service.addFavorite('cust-1', 'prod-2')).resolves.toEqual({
+        id: 'fav-2',
+        customerId: 'cust-1',
+        productId: 'prod-2',
+      });
+
+      // getFavorites computes real inStock from sum of active variant stocks
+      prisma.favorite.findMany.mockResolvedValueOnce([
+        {
+          product: {
+            id: 'prod-in-stock',
+            name: 'Stokta Ürün',
+            slug: 'stokta-urun',
+            basePrice: 300,
+            salePrice: null,
+            images: ['/a.jpg'],
+            category: { id: 'cat-1', name: 'Elbise', slug: 'elbise' },
+            variants: [
+              { price: 300, stock: 0 },
+              { price: 300, stock: 3 },
+            ],
+          },
+        },
+        {
+          product: {
+            id: 'prod-out-of-stock',
+            name: 'Tükenen Ürün',
+            slug: 'tukenen-urun',
+            basePrice: 300,
+            salePrice: null,
+            images: ['/b.jpg'],
+            category: { id: 'cat-1', name: 'Elbise', slug: 'elbise' },
+            variants: [{ price: 300, stock: 0 }],
+          },
+        },
+      ]);
+
+      const favList = await service.getFavorites('cust-1');
+      expect(favList).toEqual([
+        expect.objectContaining({ id: 'prod-in-stock', inStock: true }),
+        expect.objectContaining({ id: 'prod-out-of-stock', inStock: false }),
+      ]);
+    });
+
+    it('Item 10 & 11: getCustomerOrders exposes canReturn & returnDeadline without leaking shipments/internal fields, and createReturn returns safe customer projection', async () => {
+      const recentDeliveredAt = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000);
+      const expiredDeliveredAt = new Date(
+        Date.now() - 20 * 24 * 60 * 60 * 1000,
+      );
+
+      prisma.order.findMany.mockResolvedValueOnce([
+        {
+          id: 'ord-ret-ok',
+          orderNumber: 'PM-20260824-00001',
+          status: OrderStatus.DELIVERED,
+          paymentStatus: PaymentStatus.COMPLETED,
+          subtotal: 400,
+          discountAmount: 0,
+          shippingCost: 0,
+          totalAmount: 400,
+          paidAmount: 400,
+          createdAt: recentDeliveredAt,
+          updatedAt: recentDeliveredAt,
+          shipments: [{ deliveredAt: recentDeliveredAt }],
+          items: [],
+          payments: [],
+        },
+        {
+          id: 'ord-ret-expired',
+          orderNumber: 'PM-20260801-00002',
+          status: OrderStatus.DELIVERED,
+          paymentStatus: PaymentStatus.COMPLETED,
+          subtotal: 400,
+          discountAmount: 0,
+          shippingCost: 0,
+          totalAmount: 400,
+          paidAmount: 400,
+          createdAt: expiredDeliveredAt,
+          updatedAt: expiredDeliveredAt,
+          shipments: [{ deliveredAt: expiredDeliveredAt }],
+          items: [],
+          payments: [],
+        },
+        {
+          id: 'ord-ret-shipped',
+          orderNumber: 'PM-20260824-00003',
+          status: OrderStatus.SHIPPED,
+          paymentStatus: PaymentStatus.COMPLETED,
+          subtotal: 400,
+          discountAmount: 0,
+          shippingCost: 0,
+          totalAmount: 400,
+          paidAmount: 400,
+          createdAt: recentDeliveredAt,
+          updatedAt: recentDeliveredAt,
+          shipments: [],
+          items: [],
+          payments: [],
+        },
+      ]);
+
+      const orders = await service.getCustomerOrders('cust-1');
+      expect(orders[0].canReturn).toBe(true);
+      expect(orders[0].returnDeadline).toBe(
+        new Date(
+          recentDeliveredAt.getTime() + 14 * 24 * 60 * 60 * 1000,
+        ).toISOString(),
+      );
+      expect(orders[0]).not.toHaveProperty('shipments');
+
+      expect(orders[1].canReturn).toBe(false);
+      expect(orders[1].returnDeadline).toBe(
+        new Date(
+          expiredDeliveredAt.getTime() + 14 * 24 * 60 * 60 * 1000,
+        ).toISOString(),
+      );
+
+      expect(orders[2].canReturn).toBe(false);
+      expect(orders[2].returnDeadline).toBeNull();
+
+      // createReturn strips internal order/payments/staff metadata
+      returnsService.createCustomerReturn.mockResolvedValueOnce({
+        id: 'ret-1',
+        orderId: 'ord-ret-ok',
+        status: 'PENDING',
+        reason: 'Beden uymadı',
+        refundAmount: 200,
+        notes: 'Created by system',
+        createdAt: recentDeliveredAt,
+        updatedAt: recentDeliveredAt,
+        order: {
+          notes: 'Secret staff note',
+          userId: 'staff-1',
+          barcodeValue: 'BC-1',
+          payments: [{ reference: 'iyz-ref', posSessionId: 'sess-1' }],
+        },
+        items: [
+          {
+            id: 'ri-1',
+            variantId: 'var-1',
+            quantity: 1,
+            reason: 'Küçük geldi',
+            refundAmount: 200,
+          },
+        ],
+      });
+
+      const createdReturn = await service.createReturn('cust-1', 'ord-ret-ok', {
+        reason: 'Beden uymadı',
+        items: [{ variantId: 'var-1', quantity: 1 }],
+      });
+      expect(createdReturn).toEqual({
+        id: 'ret-1',
+        orderId: 'ord-ret-ok',
+        status: 'PENDING',
+        reason: 'Beden uymadı',
+        refundAmount: 200,
+        createdAt: recentDeliveredAt,
+        updatedAt: recentDeliveredAt,
+        items: [
+          {
+            id: 'ri-1',
+            variantId: 'var-1',
+            quantity: 1,
+            reason: 'Küçük geldi',
+            refundAmount: 200,
+          },
+        ],
+      });
+      expect(createdReturn).not.toHaveProperty('order');
+      expect(createdReturn).not.toHaveProperty('notes');
+    });
+  });
+
+  describe('Faz 3b - QA Fixes (O1, O2, L1, L3, L4, L5, L11)', () => {
+    it('QA O1: STOREFRONT_CUSTOMER_ORDER_SELECT includes deliveredAt and getCustomerOrders prioritizes order.deliveredAt and allows return with returnDeadline=null when timestamps are absent', async () => {
+      expect(STOREFRONT_CUSTOMER_ORDER_SELECT.deliveredAt).toBe(true);
+
+      const threeDaysAgo = new Date(Date.now() - 3 * 24 * 60 * 60 * 1000);
+      const twentyDaysAgo = new Date(Date.now() - 20 * 24 * 60 * 60 * 1000);
+
+      prisma.order.findMany.mockResolvedValueOnce([
+        {
+          id: 'ord-delivered-at-priority',
+          orderNumber: 'PM-20261204-00001',
+          status: OrderStatus.DELIVERED,
+          paymentStatus: PaymentStatus.COMPLETED,
+          subtotal: 300,
+          discountAmount: 0,
+          shippingCost: 0,
+          totalAmount: 300,
+          paidAmount: 300,
+          deliveredAt: threeDaysAgo,
+          createdAt: twentyDaysAgo,
+          updatedAt: twentyDaysAgo,
+          shipments: [{ deliveredAt: twentyDaysAgo }],
+          items: [],
+          payments: [],
+        },
+        {
+          id: 'ord-missing-delivery-ts',
+          orderNumber: 'PM-20261110-00002',
+          status: OrderStatus.DELIVERED,
+          paymentStatus: PaymentStatus.COMPLETED,
+          subtotal: 300,
+          discountAmount: 0,
+          shippingCost: 0,
+          totalAmount: 300,
+          paidAmount: 300,
+          deliveredAt: null,
+          createdAt: twentyDaysAgo,
+          updatedAt: twentyDaysAgo,
+          shipments: [],
+          items: [],
+          payments: [],
+        },
+      ]);
+
+      const orders = await service.getCustomerOrders('cust-1');
+      expect(orders[0].canReturn).toBe(true);
+      expect(orders[0].returnDeadline).toBe(
+        new Date(
+          threeDaysAgo.getTime() + 14 * 24 * 60 * 60 * 1000,
+        ).toISOString(),
+      );
+      expect(orders[1].canReturn).toBe(true);
+      expect(orders[1].returnDeadline).toBeNull();
+    });
+
+    it('QA O2: loginGoogle checks googleId first (avoiding guest duplicate conflict), prioritizes password+no-googleId by createdAt asc, blocks other googleId with 409, and maps P2002 to 409', async () => {
+      const verifySpy = jest.spyOn(OAuth2Client.prototype, 'verifyIdToken');
+      try {
+        // 1) Existing googleId record found directly even if an older guest record shares the same email
+        verifySpy.mockImplementationOnce(
+          async () =>
+            ({
+              getPayload: () => ({
+                sub: 'google-sub-existing',
+                email: 'ayse@example.com',
+                email_verified: true,
+                given_name: 'Ayşe',
+                family_name: 'Yılmaz',
+              }),
+            }) as any,
+        );
+        prisma.customer.findUnique.mockResolvedValueOnce({
+          id: 'cust-google-real',
+          email: 'ayse@example.com',
+          googleId: 'google-sub-existing',
+          firstName: 'Ayşe',
+          lastName: 'Yılmaz',
+          phone: null,
+          isActive: true,
+          marketingConsent: false,
+        });
+
+        const directRes = await service.loginGoogle({ idToken: 'tok-1' });
+        expect(directRes.user.id).toBe('cust-google-real');
+        expect(prisma.customer.findUnique).toHaveBeenCalledWith({
+          where: { googleId: 'google-sub-existing' },
+        });
+        expect(prisma.customer.findFirst).not.toHaveBeenCalled();
+        expect(prisma.customer.update).not.toHaveBeenCalled();
+
+        // 2) No googleId match -> prioritizes password!=null & googleId=null ordered by createdAt asc
+        verifySpy.mockImplementationOnce(
+          async () =>
+            ({
+              getPayload: () => ({
+                sub: 'google-sub-new',
+                email: 'ayse@example.com',
+                email_verified: true,
+                given_name: 'Ayşe',
+                family_name: 'Yılmaz',
+              }),
+            }) as any,
+        );
+        prisma.customer.findUnique.mockResolvedValueOnce(null);
+        prisma.customer.findFirst.mockResolvedValueOnce({
+          id: 'cust-password-account',
+          email: 'ayse@example.com',
+          password: 'hashed-password',
+          googleId: null,
+          firstName: 'Ayşe',
+          lastName: 'Yılmaz',
+          phone: null,
+          isActive: true,
+          kvkkAcknowledgedAt: new Date(),
+          marketingConsent: false,
+        });
+        prisma.customer.update.mockResolvedValueOnce({
+          id: 'cust-password-account',
+          email: 'ayse@example.com',
+          googleId: 'google-sub-new',
+          firstName: 'Ayşe',
+          lastName: 'Yılmaz',
+          phone: null,
+          isActive: true,
+          marketingConsent: false,
+        });
+
+        const linkedRes = await service.loginGoogle({ idToken: 'tok-2' });
+        expect(linkedRes.user.id).toBe('cust-password-account');
+        expect(prisma.customer.findFirst).toHaveBeenCalledWith({
+          where: {
+            email: { equals: 'ayse@example.com', mode: 'insensitive' },
+            password: { not: null },
+            googleId: null,
+          },
+          orderBy: { createdAt: 'asc' },
+        });
+
+        // 3) Matched email record already has a DIFFERENT googleId -> 409 ConflictException, no update
+        prisma.customer.update.mockClear();
+        verifySpy.mockImplementationOnce(
+          async () =>
+            ({
+              getPayload: () => ({
+                sub: 'google-sub-attacker',
+                email: 'ayse@example.com',
+                email_verified: true,
+                given_name: 'Ayşe',
+                family_name: 'Yılmaz',
+              }),
+            }) as any,
+        );
+        prisma.customer.findUnique.mockResolvedValueOnce(null);
+        prisma.customer.findFirst
+          .mockResolvedValueOnce(null) // no password+null-googleId record
+          .mockResolvedValueOnce(null) // no passwordless+null-googleId record
+          .mockResolvedValueOnce({
+            id: 'cust-other-google',
+            email: 'ayse@example.com',
+            googleId: 'google-sub-owner',
+            firstName: 'Ayşe',
+            lastName: 'Yılmaz',
+            isActive: true,
+          });
+
+        await expect(service.loginGoogle({ idToken: 'tok-3' })).rejects.toThrow(
+          new ConflictException(GOOGLE_EMAIL_LINKED_TO_OTHER_ACCOUNT_MESSAGE),
+        );
+        expect(prisma.customer.update).not.toHaveBeenCalled();
+
+        // 4) Race condition P2002 while linking googleId -> 409 ConflictException (not 500)
+        verifySpy.mockImplementationOnce(
+          async () =>
+            ({
+              getPayload: () => ({
+                sub: 'google-sub-race',
+                email: 'race@example.com',
+                email_verified: true,
+                given_name: 'Ece',
+                family_name: 'Demir',
+              }),
+            }) as any,
+        );
+        prisma.customer.findUnique.mockResolvedValueOnce(null);
+        prisma.customer.findFirst.mockResolvedValueOnce({
+          id: 'cust-race',
+          email: 'race@example.com',
+          password: 'hash',
+          googleId: null,
+          kvkkAcknowledgedAt: new Date(),
+          isActive: true,
+        });
+        prisma.customer.update.mockRejectedValueOnce(
+          new Prisma.PrismaClientKnownRequestError('Unique constraint failed', {
+            code: 'P2002',
+            clientVersion: '5.22.0',
+          }),
+        );
+
+        await expect(service.loginGoogle({ idToken: 'tok-4' })).rejects.toThrow(
+          new ConflictException(GOOGLE_ACCOUNT_ALREADY_LINKED_MESSAGE),
+        );
+      } finally {
+        verifySpy.mockRestore();
+      }
+    });
+
+    it('QA L3: loginCustomer uses deterministic createdAt asc ordering and prioritizes password-bearing accounts', async () => {
+      prisma.customer.findFirst
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce({
+          id: 'cust-guest-oldest',
+          email: 'guest@example.com',
+          password: null,
+          isActive: true,
+        });
+
+      await expect(
+        service.loginCustomer({
+          email: 'GUEST@Example.com',
+          password: 'Password123!',
+        }),
+      ).rejects.toThrow(
+        new UnauthorizedException(
+          'Bu hesap için şifre tanımlanmamış. Lütfen şifremi unuttum adımını kullanın veya yeni kayıt olun.',
+        ),
+      );
+
+      expect(prisma.customer.findFirst).toHaveBeenNthCalledWith(1, {
+        where: {
+          email: { equals: 'guest@example.com', mode: 'insensitive' },
+          password: { not: null },
+        },
+        orderBy: { createdAt: 'asc' },
+      });
+      expect(prisma.customer.findFirst).toHaveBeenNthCalledWith(2, {
+        where: {
+          email: { equals: 'guest@example.com', mode: 'insensitive' },
+        },
+        orderBy: { createdAt: 'asc' },
+      });
+    });
+
+    it('QA L4: updateCustomerProfile detects phone conflicts across Turkish formats, normalizes persisted phone to E.164, avoids self-conflict, and rejects invalid phones', async () => {
+      // 1) Conflict across formats: user submits "+90 (555) 999-99-99" while another customer has "05559999999"
+      prisma.customer.findUnique.mockResolvedValueOnce({
+        id: 'cust-1',
+        firstName: 'Ayşe',
+        lastName: 'Yılmaz',
+        phone: '+905550000001',
+      });
+      prisma.customer.findFirst.mockResolvedValueOnce({ id: 'cust-2' });
+
+      await expect(
+        service.updateCustomerProfile('cust-1', {
+          phone: '+90 (555) 999-99-99',
+        }),
+      ).rejects.toThrow(
+        new BadRequestException(PROFILE_PHONE_UPDATE_ERROR_MESSAGE),
+      );
+      expect(prisma.customer.findFirst).toHaveBeenCalledWith({
+        where: {
+          id: { not: 'cust-1' },
+          phone: {
+            in: expect.arrayContaining([
+              '+905559999999',
+              '05559999999',
+              '5559999999',
+              '0555 999 99 99',
+              '+90 (555) 999-99-99',
+            ]),
+          },
+          OR: [{ password: { not: null } }, { googleId: { not: null } }],
+        },
+        select: { id: true },
+      });
+
+      // 2) No conflict -> saves normalized canonical E.164 (+905551234567)
+      prisma.customer.findUnique.mockResolvedValueOnce({
+        id: 'cust-1',
+        firstName: 'Ayşe',
+        lastName: 'Yılmaz',
+        phone: null,
+      });
+      prisma.customer.findFirst.mockResolvedValueOnce(null);
+      prisma.customer.update.mockResolvedValueOnce({
+        id: 'cust-1',
+        firstName: 'Ayşe',
+        lastName: 'Yılmaz',
+        email: 'ayse@example.com',
+        phone: '+905551234567',
+        marketingConsent: false,
+      });
+
+      const saved = await service.updateCustomerProfile('cust-1', {
+        phone: '0555 123 45 67',
+      });
+      expect(prisma.customer.update).toHaveBeenCalledWith({
+        where: { id: 'cust-1' },
+        data: expect.objectContaining({ phone: '+905551234567' }),
+      });
+      expect(saved.phone).toBe('+905551234567');
+
+      // 3) Re-saving own phone in another format skips conflict query and normalizes stored value
+      prisma.customer.findFirst.mockClear();
+      prisma.customer.findUnique.mockResolvedValueOnce({
+        id: 'cust-1',
+        firstName: 'Ayşe',
+        lastName: 'Yılmaz',
+        phone: '05551234567',
+      });
+      prisma.customer.update.mockResolvedValueOnce({
+        id: 'cust-1',
+        firstName: 'Ayşe',
+        lastName: 'Yılmaz',
+        email: 'ayse@example.com',
+        phone: '+905551234567',
+        marketingConsent: false,
+      });
+
+      await service.updateCustomerProfile('cust-1', {
+        phone: '+90 555 123 45 67',
+      });
+      expect(prisma.customer.findFirst).not.toHaveBeenCalled();
+      expect(prisma.customer.update).toHaveBeenLastCalledWith({
+        where: { id: 'cust-1' },
+        data: expect.objectContaining({ phone: '+905551234567' }),
+      });
+
+      // 4) Invalid phone format rejected with 400
+      prisma.customer.findUnique.mockResolvedValueOnce({
+        id: 'cust-1',
+        firstName: 'Ayşe',
+        lastName: 'Yılmaz',
+        phone: null,
+      });
+      await expect(
+        service.updateCustomerProfile('cust-1', { phone: '12345' }),
+      ).rejects.toThrow(BadRequestException);
+    });
+
+    it('QA L1 & L5: getProducts uses DB skip/take + count when no price/onSale/bestseller filters, caches scope priceRange for 60s across pages, and scopes priceRange to onSale when onSale=true', async () => {
+      const page1Items = [
+        {
+          id: 'p1',
+          name: 'Ürün 1',
+          slug: 'urun-1',
+          basePrice: 500,
+          salePrice: null,
+          categoryId: 'cat-1',
+          images: [],
+          createdAt: new Date('2026-02-01T00:00:00.000Z'),
+          category: { id: 'cat-1', name: 'Elbise', slug: 'elbise' },
+          variants: [
+            { id: 'v1', size: 'M', color: 'Siyah', stock: 5, price: 500 },
+          ],
+        },
+        {
+          id: 'p2',
+          name: 'Ürün 2',
+          slug: 'urun-2',
+          basePrice: 800,
+          salePrice: 600,
+          categoryId: 'cat-1',
+          images: [],
+          createdAt: new Date('2026-02-02T00:00:00.000Z'),
+          category: { id: 'cat-1', name: 'Elbise', slug: 'elbise' },
+          variants: [
+            { id: 'v2', size: 'L', color: 'Mavi', stock: 5, price: 800 },
+          ],
+        },
+      ];
+      const scopePriceRows = [
+        {
+          id: 'p1',
+          basePrice: 500,
+          salePrice: null,
+          categoryId: 'cat-1',
+          variants: [{ price: 500 }],
+        },
+        {
+          id: 'p2',
+          basePrice: 800,
+          salePrice: 600,
+          categoryId: 'cat-1',
+          variants: [{ price: 800 }],
+        },
+        {
+          id: 'p3',
+          basePrice: 1200,
+          salePrice: null,
+          categoryId: 'cat-1',
+          variants: [{ price: 1200 }],
+        },
+      ];
+
+      // Page 1 (limit=2, total=3) -> DB skip/take + count + lightweight priceRange query
+      prisma.product.findMany
+        .mockResolvedValueOnce(page1Items)
+        .mockResolvedValueOnce(scopePriceRows);
+      prisma.product.count.mockResolvedValueOnce(3);
+
+      const page1 = await service.getProducts({ page: 1, limit: 2 });
+      expect(page1.data).toHaveLength(2);
+      expect(page1.meta.total).toBe(3);
+      expect(page1.meta.priceRange).toEqual({ min: 500, max: 1200 });
+      expect(prisma.product.findMany).toHaveBeenNthCalledWith(
+        1,
+        expect.objectContaining({ skip: 0, take: 2 }),
+      );
+      expect(prisma.product.findMany).toHaveBeenNthCalledWith(
+        2,
+        expect.objectContaining({
+          select: STOREFRONT_PRODUCT_PRICE_RANGE_SELECT,
+        }),
+      );
+      expect(prisma.product.count).toHaveBeenCalledTimes(1);
+
+      // Page 2 within 60s (e.g. sitemap pagination) -> hits priceRange cache, ONLY 1 findMany + 1 count
+      prisma.product.findMany.mockClear();
+      prisma.product.count.mockClear();
+      prisma.product.findMany.mockResolvedValueOnce([
+        {
+          id: 'p3',
+          name: 'Ürün 3',
+          slug: 'urun-3',
+          basePrice: 1200,
+          salePrice: null,
+          categoryId: 'cat-1',
+          images: [],
+          createdAt: new Date('2026-02-03T00:00:00.000Z'),
+          category: { id: 'cat-1', name: 'Elbise', slug: 'elbise' },
+          variants: [
+            { id: 'v3', size: 'S', color: 'Kırmızı', stock: 5, price: 1200 },
+          ],
+        },
+      ]);
+      prisma.product.count.mockResolvedValueOnce(3);
+
+      const page2 = await service.getProducts({ page: 2, limit: 2 });
+      expect(page2.meta.priceRange).toEqual({ min: 500, max: 1200 });
+      expect(prisma.product.findMany).toHaveBeenCalledTimes(1);
+      expect(prisma.product.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ skip: 2, take: 2 }),
+      );
+      expect(prisma.product.count).toHaveBeenCalledTimes(1);
+
+      // Size/color filter without price/onSale/bestseller stays on DB skip/take path & reuses scope priceRange cache
+      prisma.product.findMany.mockClear();
+      prisma.product.count.mockClear();
+      prisma.product.findMany.mockResolvedValueOnce([page1Items[0]]);
+      prisma.product.count.mockResolvedValueOnce(1);
+
+      const sizeFiltered = await service.getProducts({
+        sizes: 'M',
+        page: 1,
+        limit: 12,
+      });
+      expect(sizeFiltered.meta.priceRange).toEqual({ min: 500, max: 1200 });
+      expect(prisma.product.findMany).toHaveBeenCalledTimes(1);
+      expect(prisma.product.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          skip: 0,
+          take: 12,
+          where: expect.objectContaining({
+            variants: {
+              some: expect.objectContaining({
+                isActive: true,
+                stock: { gt: 0 },
+                size: { in: ['M'] },
+              }),
+            },
+          }),
+        }),
+      );
+
+      // Cache expiry after 60s triggers fresh priceRange calculation
+      const nowSpy = jest
+        .spyOn(Date, 'now')
+        .mockReturnValue(Date.now() + PRODUCT_PRICE_RANGE_CACHE_TTL_MS + 1000);
+      try {
+        prisma.product.findMany.mockClear();
+        prisma.product.findMany
+          .mockResolvedValueOnce([page1Items[0]])
+          .mockResolvedValueOnce([
+            {
+              id: 'p1',
+              basePrice: 450,
+              salePrice: null,
+              categoryId: 'cat-1',
+              variants: [{ price: 450 }],
+            },
+            {
+              id: 'p3',
+              basePrice: 950,
+              salePrice: null,
+              categoryId: 'cat-1',
+              variants: [{ price: 950 }],
+            },
+          ]);
+        prisma.product.count.mockResolvedValueOnce(2);
+
+        const afterExpiry = await service.getProducts({ page: 2, limit: 1 });
+        expect(afterExpiry.meta.priceRange).toEqual({ min: 450, max: 950 });
+        expect(prisma.product.findMany).toHaveBeenCalledTimes(2);
+      } finally {
+        nowSpy.mockRestore();
+      }
+
+      // QA L5: onSale=true scopes priceRange ONLY to discounted products (excluding full-price items)
+      prisma.product.findMany.mockResolvedValueOnce([
+        {
+          id: 'p-sale-low',
+          name: 'İndirim 1',
+          slug: 'indirim-1',
+          basePrice: 1000,
+          salePrice: 350,
+          categoryId: 'cat-1',
+          images: [],
+          createdAt: new Date('2026-02-01T00:00:00.000Z'),
+          category: { id: 'cat-1', name: 'Elbise', slug: 'elbise' },
+          variants: [
+            { id: 'vs1', size: 'M', color: 'Siyah', stock: 3, price: 1000 },
+          ],
+        },
+        {
+          id: 'p-sale-high',
+          name: 'İndirim 2',
+          slug: 'indirim-2',
+          basePrice: 900,
+          salePrice: 650,
+          categoryId: 'cat-1',
+          images: [],
+          createdAt: new Date('2026-02-02T00:00:00.000Z'),
+          category: { id: 'cat-1', name: 'Elbise', slug: 'elbise' },
+          variants: [
+            { id: 'vs2', size: 'L', color: 'Mavi', stock: 3, price: 900 },
+          ],
+        },
+        {
+          id: 'p-full-price',
+          name: 'Tam Fiyat',
+          slug: 'tam-fiyat',
+          basePrice: 2500,
+          salePrice: null,
+          categoryId: 'cat-1',
+          images: [],
+          createdAt: new Date('2026-02-03T00:00:00.000Z'),
+          category: { id: 'cat-1', name: 'Elbise', slug: 'elbise' },
+          variants: [
+            { id: 'vs3', size: 'S', color: 'Beyaz', stock: 3, price: 2500 },
+          ],
+        },
+      ]);
+
+      const onSaleRes = await service.getProducts({
+        categorySlug: 'elbise',
+        onSale: 'true',
+        minPrice: 300,
+        maxPrice: 400,
+      });
+      expect(onSaleRes.data.map((p: any) => p.id)).toEqual(['p-sale-low']);
+      expect(onSaleRes.meta.priceRange).toEqual({ min: 350, max: 650 });
+    });
+
+    it('QA L11: checkout & legal preview DTOs preserve legacy shipping address bounds (fullName 100, address 500) while saved address DTOs keep tighter bounds (title 50, fullName 60, address 300)', async () => {
+      const pipe = new ValidationPipe({
+        whitelist: true,
+        forbidNonWhitelisted: true,
+        transform: true,
+      });
+      const validUuid = '11111111-1111-4111-8111-111111111111';
+
+      // Legacy long shipping address (fullName=100, address=500, city=100, district=100) succeeds in CheckoutDto & LegalPreviewDto
+      const legacyLongShipping = {
+        fullName: 'A'.repeat(CHECKOUT_SHIPPING_ADDRESS_MAX_LENGTHS.fullName),
+        phone: '05551234567',
+        email: 'ayse@example.com',
+        address: 'B'.repeat(CHECKOUT_SHIPPING_ADDRESS_MAX_LENGTHS.address),
+        city: 'C'.repeat(CHECKOUT_SHIPPING_ADDRESS_MAX_LENGTHS.city),
+        district: 'D'.repeat(CHECKOUT_SHIPPING_ADDRESS_MAX_LENGTHS.district),
+      };
+
+      await expect(
+        pipe.transform(
+          {
+            items: [{ variantId: validUuid, quantity: 1 }],
+            shippingAddress: legacyLongShipping,
+            paymentMethod: PaymentMethod.CASH,
+            legalConsent: VALID_LEGAL_CONSENT,
+          },
+          { type: 'body', metatype: CheckoutDto },
+        ),
+      ).resolves.toBeDefined();
+
+      await expect(
+        pipe.transform(
+          {
+            items: [{ variantId: validUuid, quantity: 1 }],
+            shippingAddress: legacyLongShipping,
+          },
+          { type: 'body', metatype: LegalPreviewDto },
+        ),
+      ).resolves.toBeDefined();
+
+      // Exceeding 100 / 500 still rejected in CheckoutDto & LegalPreviewDto
+      await expect(
+        pipe.transform(
+          {
+            items: [{ variantId: validUuid, quantity: 1 }],
+            shippingAddress: {
+              ...legacyLongShipping,
+              fullName: 'A'.repeat(
+                CHECKOUT_SHIPPING_ADDRESS_MAX_LENGTHS.fullName + 1,
+              ),
+            },
+            paymentMethod: PaymentMethod.CASH,
+            legalConsent: VALID_LEGAL_CONSENT,
+          },
+          { type: 'body', metatype: CheckoutDto },
+        ),
+      ).rejects.toBeInstanceOf(BadRequestException);
+
+      await expect(
+        pipe.transform(
+          {
+            items: [{ variantId: validUuid, quantity: 1 }],
+            shippingAddress: {
+              ...legacyLongShipping,
+              address: 'B'.repeat(
+                CHECKOUT_SHIPPING_ADDRESS_MAX_LENGTHS.address + 1,
+              ),
+            },
+          },
+          { type: 'body', metatype: LegalPreviewDto },
+        ),
+      ).rejects.toBeInstanceOf(BadRequestException);
+
+      // Saved address DTOs keep tighter bounds: title=50, fullName=60, address=300, city=60, district=60, phone=20
+      const maxSavedAddress = {
+        title: 'T'.repeat(CUSTOMER_ADDRESS_MAX_LENGTHS.title),
+        fullName: 'A'.repeat(CUSTOMER_ADDRESS_MAX_LENGTHS.fullName),
+        phone: '05551234567',
+        address: 'B'.repeat(CUSTOMER_ADDRESS_MAX_LENGTHS.address),
+        city: 'C'.repeat(CUSTOMER_ADDRESS_MAX_LENGTHS.city),
+        district: 'D'.repeat(CUSTOMER_ADDRESS_MAX_LENGTHS.district),
+      };
+      await expect(
+        pipe.transform(maxSavedAddress, {
+          type: 'body',
+          metatype: CreateCustomerAddressDto,
+        }),
+      ).resolves.toBeDefined();
+
+      await expect(
+        pipe.transform(
+          { address: 'B'.repeat(CUSTOMER_ADDRESS_MAX_LENGTHS.address + 1) },
+          { type: 'body', metatype: UpdateCustomerAddressDto },
+        ),
+      ).rejects.toBeInstanceOf(BadRequestException);
+    });
+  });
+
+  describe('Faz 3d - QA Tur 2 Fixes', () => {
+    it('QA F3d-2: updateCustomerProfile allows updating phone when only a guest record (password=null, googleId=null) uses that number', async () => {
+      prisma.customer.findUnique.mockResolvedValueOnce({
+        id: 'cust-registered-1',
+        firstName: 'Ayşe',
+        lastName: 'Yılmaz',
+        email: 'ayse@example.com',
+        phone: '+905550000001',
+        marketingConsent: false,
+      });
+      // Registered-only conflict lookup returns null (guest with same phone is ignored by OR filter)
+      prisma.customer.findFirst.mockResolvedValueOnce(null);
+      prisma.customer.update.mockResolvedValueOnce({
+        id: 'cust-registered-1',
+        firstName: 'Ayşe',
+        lastName: 'Yılmaz',
+        email: 'ayse@example.com',
+        phone: '+905321234567',
+        marketingConsent: false,
+      });
+
+      const updated = await service.updateCustomerProfile('cust-registered-1', {
+        phone: '0532 123 45 67',
+      });
+
+      expect(prisma.customer.findFirst).toHaveBeenCalledWith({
+        where: {
+          id: { not: 'cust-registered-1' },
+          phone: {
+            in: expect.arrayContaining([
+              '+905321234567',
+              '05321234567',
+              '5321234567',
+            ]),
+          },
+          OR: [{ password: { not: null } }, { googleId: { not: null } }],
+        },
+        select: { id: true },
+      });
+      expect(prisma.customer.update).toHaveBeenCalledWith({
+        where: { id: 'cust-registered-1' },
+        data: expect.objectContaining({
+          phone: '+905321234567',
+        }),
+      });
+      expect(updated.phone).toBe('+905321234567');
+    });
+
+    it('QA F3d-3: registerCustomer normalizes phone to E.164, rejects invalid phone with 400 Turkish message, and checks phone conflicts only among registered accounts with candidate variants', async () => {
+      // 1) Invalid phone -> 400 Turkish BadRequestException
+      prisma.customer.findFirst.mockResolvedValueOnce(null); // email check
+      await expect(
+        service.registerCustomer({
+          firstName: 'Elif',
+          lastName: 'Demir',
+          email: 'elif@example.com',
+          phone: '12345',
+          password: 'Password123!',
+          kvkkAcknowledged: true,
+        }),
+      ).rejects.toThrow(
+        new BadRequestException(
+          'Geçerli bir telefon numarası giriniz (ör. 05XX XXX XX XX)',
+        ),
+      );
+      expect(prisma.customer.create).not.toHaveBeenCalled();
+
+      // 2) Conflict with an existing registered account -> generic 400 (numaranın kayıtlı olduğu ele verilmez)
+      prisma.customer.findFirst
+        .mockResolvedValueOnce(null) // email check
+        .mockResolvedValueOnce({ id: 'cust-reg-owner' }); // phone conflict check
+      await expect(
+        service.registerCustomer({
+          firstName: 'Elif',
+          lastName: 'Demir',
+          email: 'elif@example.com',
+          phone: '0532 987 65 43',
+          password: 'Password123!',
+          kvkkAcknowledged: true,
+        }),
+      ).rejects.toThrow(new BadRequestException(REGISTER_FAILED_MESSAGE));
+      expect(prisma.customer.findFirst).toHaveBeenLastCalledWith({
+        where: {
+          phone: {
+            in: expect.arrayContaining([
+              '+905329876543',
+              '05329876543',
+              '5329876543',
+            ]),
+          },
+          OR: [{ password: { not: null } }, { googleId: { not: null } }],
+        },
+        select: { id: true },
+      });
+
+      // 3) Valid phone with no registered conflict (guest record ignored by OR filter) -> stores canonical E.164
+      prisma.customer.findFirst
+        .mockResolvedValueOnce(null) // email check
+        .mockResolvedValueOnce(null); // phone conflict check
+      prisma.customer.create.mockResolvedValueOnce({ id: 'cust-reg-new' });
+
+      const res = await service.registerCustomer({
+        firstName: 'Elif',
+        lastName: 'Demir',
+        email: 'elif@example.com',
+        phone: '0 (532) 987-65-43',
+        password: 'Password123!',
+        kvkkAcknowledged: true,
+      });
+
+      expect(res.success).toBe(true);
+      expect(prisma.customer.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            email: 'elif@example.com',
+            phone: '+905329876543',
+          }),
+        }),
+      );
+    });
+
+    it('QA F3d-4: loginGoogle prioritizes unlinked (googleId: null) records before falling back to other-googleId 409 conflict', async () => {
+      const verifySpy = jest.spyOn(OAuth2Client.prototype, 'verifyIdToken');
+      try {
+        // 1) Passwordless unlinked record (googleId: null) exists -> linked instead of throwing 409
+        verifySpy.mockImplementationOnce(
+          async () =>
+            ({
+              getPayload: () => ({
+                sub: 'google-sub-fresh',
+                email: 'shared@example.com',
+                email_verified: true,
+                given_name: 'Zeynep',
+                family_name: 'Kaya',
+              }),
+            }) as any,
+        );
+        prisma.customer.findUnique.mockResolvedValueOnce(null);
+        prisma.customer.findFirst
+          .mockResolvedValueOnce(null) // no password + googleId:null
+          .mockResolvedValueOnce({
+            id: 'cust-unlinked-guest',
+            email: 'shared@example.com',
+            password: null,
+            googleId: null,
+            firstName: 'Zeynep',
+            lastName: 'Kaya',
+            phone: null,
+            isActive: true,
+            kvkkAcknowledgedAt: null,
+            marketingConsent: false,
+          });
+        prisma.customer.update.mockResolvedValueOnce({
+          id: 'cust-unlinked-guest',
+          email: 'shared@example.com',
+          password: null,
+          googleId: 'google-sub-fresh',
+          firstName: 'Zeynep',
+          lastName: 'Kaya',
+          phone: null,
+          isActive: true,
+          kvkkAcknowledgedAt: new Date(),
+          marketingConsent: false,
+        });
+
+        const linked = await service.loginGoogle({ idToken: 'tok-unlinked' });
+        expect(linked.user.id).toBe('cust-unlinked-guest');
+        expect(prisma.customer.findFirst).toHaveBeenNthCalledWith(2, {
+          where: {
+            email: { equals: 'shared@example.com', mode: 'insensitive' },
+            googleId: null,
+          },
+          orderBy: { createdAt: 'asc' },
+        });
+        expect(prisma.customer.update).toHaveBeenCalledWith(
+          expect.objectContaining({
+            where: { id: 'cust-unlinked-guest' },
+            data: expect.objectContaining({ googleId: 'google-sub-fresh' }),
+          }),
+        );
+
+        // 2) No googleId: null record at all, only another googleId -> still 409 ConflictException
+        prisma.customer.findFirst.mockClear();
+        prisma.customer.update.mockClear();
+        verifySpy.mockImplementationOnce(
+          async () =>
+            ({
+              getPayload: () => ({
+                sub: 'google-sub-other-user',
+                email: 'taken@example.com',
+                email_verified: true,
+                given_name: 'Zeynep',
+                family_name: 'Kaya',
+              }),
+            }) as any,
+        );
+        prisma.customer.findUnique.mockResolvedValueOnce(null);
+        prisma.customer.findFirst
+          .mockResolvedValueOnce(null) // password + googleId:null
+          .mockResolvedValueOnce(null) // googleId:null
+          .mockResolvedValueOnce({
+            id: 'cust-linked-other',
+            email: 'taken@example.com',
+            password: null,
+            googleId: 'google-sub-existing-owner',
+            firstName: 'Zeynep',
+            lastName: 'Kaya',
+            isActive: true,
+          });
+
+        await expect(
+          service.loginGoogle({ idToken: 'tok-conflict' }),
+        ).rejects.toThrow(
+          new ConflictException(GOOGLE_EMAIL_LINKED_TO_OTHER_ACCOUNT_MESSAGE),
+        );
+        expect(prisma.customer.findFirst).toHaveBeenNthCalledWith(3, {
+          where: {
+            email: { equals: 'taken@example.com', mode: 'insensitive' },
+            googleId: { not: null },
+          },
+          orderBy: { createdAt: 'asc' },
+        });
+        expect(prisma.customer.update).not.toHaveBeenCalled();
+      } finally {
+        verifySpy.mockRestore();
+      }
     });
   });
 });

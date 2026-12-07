@@ -77,6 +77,7 @@ export class LegalService {
       customerId: customer?.id,
       customerGroupId: customer?.groupId ?? null,
       throwOnCouponError: false,
+      strictAvailability: true,
     });
 
     const orderContext = this.documentBuilder.buildOrderContext({

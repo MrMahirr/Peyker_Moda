@@ -15,6 +15,7 @@ import { CollectionsModule } from '../collections/collections.module';
 import { PaymentModule } from '../payment/payment.module';
 import { SettingsModule } from '../settings/settings.module';
 import { LegalCoreModule } from '../legal/legal-core.module';
+import { OrdersModule } from '../orders/orders.module';
 
 type JwtExpiresIn = NonNullable<
   NonNullable<JwtModuleOptions['signOptions']>['expiresIn']
@@ -30,6 +31,7 @@ type JwtExpiresIn = NonNullable<
     PaymentModule,
     SettingsModule,
     LegalCoreModule,
+    OrdersModule,
     JwtModule.registerAsync({
       imports: [ConfigModule],
       inject: [ConfigService],

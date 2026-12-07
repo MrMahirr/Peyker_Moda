@@ -6,13 +6,31 @@ import {
 } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { CreateCustomerDto, UpdateCustomerDto, CustomerQueryDto } from './dto';
-import { getPaginationParams, createPaginatedResult } from '../../common/utils';
+import {
+  getPaginationParams,
+  createPaginatedResult,
+  normalizeEmail,
+  buildPhoneMatchCandidates,
+  resolvePhoneStorageValue,
+} from '../../common/utils';
 
 @Injectable()
 export class CustomersService {
   private readonly logger = new Logger(CustomersService.name);
 
   constructor(private prisma: PrismaService) {}
+
+  /**
+   * Telefon alanı için arama koşulları: biçimden bağımsız eşleşme (0532…, +90532…, 532…)
+   * için `in` adayları + ham değerle kısmi (contains) eşleşme.
+   */
+  private buildPhoneSearchConditions(term: string): any[] {
+    const candidates = buildPhoneMatchCandidates(term);
+    return [
+      { phone: { contains: term, mode: 'insensitive' } },
+      ...(candidates.length > 0 ? [{ phone: { in: candidates } }] : []),
+    ];
+  }
 
   /**
    * Müşteri listesi (filtreleme ve sayfalama ile)
@@ -29,7 +47,7 @@ export class CustomersService {
         { firstName: { contains: trimmedSearch, mode: 'insensitive' } },
         { lastName: { contains: trimmedSearch, mode: 'insensitive' } },
         { email: { contains: trimmedSearch, mode: 'insensitive' } },
-        { phone: { contains: trimmedSearch, mode: 'insensitive' } },
+        ...this.buildPhoneSearchConditions(trimmedSearch),
       ];
 
       const terms = trimmedSearch.split(/\s+/).filter(Boolean);
@@ -250,10 +268,12 @@ export class CustomersService {
    * Yeni müşteri oluştur
    */
   async create(createCustomerDto: CreateCustomerDto) {
-    // Email benzersiz mi kontrol et
-    if (createCustomerDto.email) {
+    const normalizedEmail = normalizeEmail(createCustomerDto.email);
+
+    // Email benzersiz mi kontrol et (büyük/küçük harf duyarsız)
+    if (normalizedEmail) {
       const existingEmail = await this.prisma.customer.findFirst({
-        where: { email: createCustomerDto.email },
+        where: { email: { equals: normalizedEmail, mode: 'insensitive' } },
       });
 
       if (existingEmail) {
@@ -261,10 +281,12 @@ export class CustomersService {
       }
     }
 
-    // Telefon benzersiz mi kontrol et
+    // Telefon benzersiz mi kontrol et (biçimden bağımsız)
     if (createCustomerDto.phone) {
       const existingPhone = await this.prisma.customer.findFirst({
-        where: { phone: createCustomerDto.phone },
+        where: {
+          phone: { in: buildPhoneMatchCandidates(createCustomerDto.phone) },
+        },
       });
 
       if (existingPhone) {
@@ -287,6 +309,12 @@ export class CustomersService {
     const customer = await this.prisma.customer.create({
       data: {
         ...createCustomerDto,
+        ...(createCustomerDto.phone
+          ? { phone: resolvePhoneStorageValue(createCustomerDto.phone) }
+          : {}),
+        ...(createCustomerDto.email !== undefined
+          ? { email: normalizedEmail }
+          : {}),
         birthDate: createCustomerDto.birthDate
           ? new Date(createCustomerDto.birthDate)
           : undefined,
@@ -309,10 +337,18 @@ export class CustomersService {
   async update(id: string, updateCustomerDto: UpdateCustomerDto) {
     await this.findOne(id);
 
-    // Email değişiyorsa benzersizlik kontrol et
-    if (updateCustomerDto.email) {
+    const normalizedEmail =
+      updateCustomerDto.email !== undefined
+        ? normalizeEmail(updateCustomerDto.email)
+        : undefined;
+
+    // Email değişiyorsa benzersizlik kontrol et (büyük/küçük harf duyarsız)
+    if (normalizedEmail) {
       const existingEmail = await this.prisma.customer.findFirst({
-        where: { email: updateCustomerDto.email, NOT: { id } },
+        where: {
+          email: { equals: normalizedEmail, mode: 'insensitive' },
+          NOT: { id },
+        },
       });
 
       if (existingEmail) {
@@ -320,10 +356,13 @@ export class CustomersService {
       }
     }
 
-    // Telefon değişiyorsa benzersizlik kontrol et
+    // Telefon değişiyorsa benzersizlik kontrol et (biçimden bağımsız)
     if (updateCustomerDto.phone) {
       const existingPhone = await this.prisma.customer.findFirst({
-        where: { phone: updateCustomerDto.phone, NOT: { id } },
+        where: {
+          phone: { in: buildPhoneMatchCandidates(updateCustomerDto.phone) },
+          NOT: { id },
+        },
       });
 
       if (existingPhone) {
@@ -344,6 +383,12 @@ export class CustomersService {
     }
 
     const data: any = { ...updateCustomerDto };
+    if (normalizedEmail !== undefined) {
+      data.email = normalizedEmail;
+    }
+    if (updateCustomerDto.phone) {
+      data.phone = resolvePhoneStorageValue(updateCustomerDto.phone);
+    }
     if (updateCustomerDto.birthDate) {
       data.birthDate = new Date(updateCustomerDto.birthDate);
     }
@@ -385,8 +430,9 @@ export class CustomersService {
    * Telefon ile müşteri ara (POS için hızlı arama)
    */
   async findByPhone(phone: string) {
+    const candidates = buildPhoneMatchCandidates(phone);
     const customer = await this.prisma.customer.findFirst({
-      where: { phone },
+      where: { phone: { in: candidates.length > 0 ? candidates : [phone] } },
       include: {
         group: { select: { id: true, name: true, discount: true } },
       },
@@ -409,7 +455,7 @@ export class CustomersService {
         OR: [
           { firstName: { contains: term, mode: 'insensitive' } },
           { lastName: { contains: term, mode: 'insensitive' } },
-          { phone: { contains: term, mode: 'insensitive' } },
+          ...this.buildPhoneSearchConditions(term),
         ],
       },
       take: limit,

@@ -11,6 +11,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { CargoService } from '../cargo/cargo.service';
 import {
   DEFAULT_BUSINESS_TIMEZONE,
+  stampOrderDeliveredAtIfNull,
   toBusinessDayRange,
 } from '../../common/utils';
 import {
@@ -190,12 +191,17 @@ export class ShippingService {
       items: order.items,
     });
 
+    const initialStatus = dto.status ?? ShipmentStatus.PREPARING;
+    const initialDeliveredAt =
+      initialStatus === ShipmentStatus.DELIVERED ? new Date() : null;
+
     const shipment = await this.prisma.shipment.create({
       data: {
         orderId: order.id,
         carrierId: carrier.id,
         trackingNumber: providerShipment.trackingCode,
-        status: dto.status ?? ShipmentStatus.PREPARING,
+        status: initialStatus,
+        deliveredAt: initialDeliveredAt,
         recipientName: dto.recipientName,
         recipientPhone: dto.recipientPhone,
         recipientAddress: dto.recipientAddress,
@@ -216,6 +222,14 @@ export class ShippingService {
       },
     });
 
+    if (initialStatus === ShipmentStatus.DELIVERED && initialDeliveredAt) {
+      await stampOrderDeliveredAtIfNull(
+        this.prisma,
+        order.id,
+        initialDeliveredAt,
+      );
+    }
+
     this.logger.log(
       `Shipment created: ${shipment.trackingNumber} for order ${order.orderNumber}`,
     );
@@ -224,14 +238,17 @@ export class ShippingService {
   }
 
   async updateShipmentStatus(id: string, dto: UpdateShipmentStatusDto) {
-    await this.ensureShipmentExists(id);
+    const existingShipment = await this.ensureShipmentExists(id);
+    const deliveredAt =
+      dto.status === ShipmentStatus.DELIVERED
+        ? (existingShipment.deliveredAt ?? new Date())
+        : null;
 
     const shipment = await this.prisma.shipment.update({
       where: { id },
       data: {
         status: dto.status,
-        deliveredAt:
-          dto.status === ShipmentStatus.DELIVERED ? new Date() : null,
+        deliveredAt,
       },
       include: {
         order: {
@@ -242,6 +259,14 @@ export class ShippingService {
         },
       },
     });
+
+    if (dto.status === ShipmentStatus.DELIVERED && deliveredAt) {
+      await stampOrderDeliveredAtIfNull(
+        this.prisma,
+        shipment.orderId,
+        deliveredAt,
+      );
+    }
 
     return toShipmentResponse(shipment);
   }
@@ -261,16 +286,26 @@ export class ShippingService {
     const mappedStatus = mapCargoStatusToShipmentStatus(providerStatus.status);
 
     if (shipment.status !== mappedStatus) {
+      const deliveredAt =
+        mappedStatus === ShipmentStatus.DELIVERED
+          ? (shipment.deliveredAt ?? providerStatus.updatedAt ?? new Date())
+          : shipment.deliveredAt;
+
       await this.prisma.shipment.update({
         where: { id: shipment.id },
         data: {
           status: mappedStatus,
-          deliveredAt:
-            mappedStatus === ShipmentStatus.DELIVERED
-              ? providerStatus.updatedAt
-              : shipment.deliveredAt,
+          deliveredAt,
         },
       });
+
+      if (mappedStatus === ShipmentStatus.DELIVERED && deliveredAt) {
+        await stampOrderDeliveredAtIfNull(
+          this.prisma,
+          shipment.orderId,
+          deliveredAt,
+        );
+      }
     }
 
     return {

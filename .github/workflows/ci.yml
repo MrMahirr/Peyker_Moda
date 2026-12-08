@@ -80,6 +80,13 @@ jobs:
           RUSTFS_SECRET_KEY=ci_mock_rustfs_secret
           JWT_SECRET=ci_mock_jwt_secret_value_for_docker_build_validation
           ADMIN_PASSWORD=ci_mock_admin_password
+          CUSTOMER_JWT_SECRET=ci_mock_customer_jwt_secret_distinct_from_admin_jwt
+          STOREFRONT_URL=https://ci.peykermoda.invalid
+          TURNSTILE_SECRET_KEY=ci_mock_turnstile_secret
+          NEXT_PUBLIC_TURNSTILE_SITE_KEY=ci_mock_turnstile_site_key
+          SMTP_HOST=smtp.ci.invalid
+          SMTP_USER=ci_mock_smtp_user
+          SMTP_PASS=ci_mock_smtp_pass
           EOF
           cat <<'EOF' > docker-compose.ci.yml
           services:

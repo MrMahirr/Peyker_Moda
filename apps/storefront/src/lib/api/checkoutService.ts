@@ -1,10 +1,29 @@
-import { createApiErrorFromPayload } from "./apiError";
+import { getAccessToken } from "@/lib/auth/tokenStore";
+import {
+  clearPaymentSessionToken,
+  getPaymentSessionToken,
+} from "@/lib/payment/paymentSession";
+import { ApiError, createApiErrorFromPayload } from "./apiError";
 import { API_BASE_URL } from "./config";
 import { authFetch, safeParseJson } from "./http";
-import { CheckoutData, OrderResult, PaymentConfig } from "./types";
+import {
+  CheckoutData,
+  OrderResult,
+  PaymentAuthOptions,
+  PaymentConfig,
+} from "./types";
+
+export const PAYMENT_SESSION_EXPIRED_CODE = "PAYMENT_SESSION_EXPIRED";
+export const PAYMENT_SESSION_EXPIRED_MESSAGE =
+  "Ödeme oturumunuzun süresi doldu. Sipariş takibi üzerinden doğrulama kodu alarak ödemenize devam edebilirsiniz.";
 
 export interface CreateOrderOptions {
   idempotencyKey?: string;
+  isGuest?: boolean;
+}
+
+export interface InitializePaymentInput extends PaymentAuthOptions {
+  orderId: string;
 }
 
 export const checkoutService = {
@@ -41,11 +60,19 @@ export const checkoutService = {
       headers["Idempotency-Key"] = options.idempotencyKey;
     }
 
-    const response = await authFetch(`${API_BASE_URL}/store/checkout`, {
-      method: "POST",
-      headers,
-      body: JSON.stringify(checkoutData),
-    });
+    const useGuestFetch = Boolean(options?.isGuest) || !getAccessToken();
+    const response = useGuestFetch
+      ? await fetch(`${API_BASE_URL}/store/checkout`, {
+          method: "POST",
+          headers,
+          body: JSON.stringify(checkoutData),
+          cache: "no-store",
+        })
+      : await authFetch(`${API_BASE_URL}/store/checkout`, {
+          method: "POST",
+          headers,
+          body: JSON.stringify(checkoutData),
+        });
 
     const data = await safeParseJson(response);
 
@@ -60,9 +87,18 @@ export const checkoutService = {
     const record = data as {
       data?: { order?: Record<string, unknown> } & Record<string, unknown>;
       order?: Record<string, unknown>;
+      accountExists?: unknown;
+      paymentSessionToken?: unknown;
     } | null;
     const payload = record?.data ?? record;
     const order = (payload?.order ?? payload ?? {}) as Record<string, unknown>;
+
+    const accountExists = payload?.accountExists === true;
+    const paymentSessionToken =
+      typeof payload?.paymentSessionToken === "string" &&
+      payload.paymentSessionToken.trim().length > 0
+        ? payload.paymentSessionToken.trim()
+        : undefined;
 
     return {
       id: String(order.id ?? ""),
@@ -74,23 +110,69 @@ export const checkoutService = {
           ? order.reservationExpiresAt
           : null,
       createdAt: String(order.createdAt ?? new Date().toISOString()),
+      ...(accountExists ? { accountExists: true } : {}),
+      ...(paymentSessionToken ? { paymentSessionToken } : {}),
     };
   },
 
-  async initializePayment(data: {
-    orderId: string;
-  }): Promise<{ token: string; paymentPageUrl: string }> {
-    const response = await authFetch(`${API_BASE_URL}/payments/initialize`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({ orderId: data.orderId }),
-    });
+  async initializePayment(
+    data: InitializePaymentInput,
+  ): Promise<{ token: string; paymentPageUrl: string }> {
+    const hasAccessToken = Boolean(getAccessToken());
+    const explicitGuestToken = data.paymentSessionToken?.trim() || null;
+    const shouldUsePaymentSession =
+      Boolean(explicitGuestToken) ||
+      Boolean(data.isGuest) ||
+      (!hasAccessToken && Boolean(getPaymentSessionToken(data.orderId)));
+
+    let response: Response;
+
+    if (shouldUsePaymentSession) {
+      const sessionToken =
+        explicitGuestToken || getPaymentSessionToken(data.orderId);
+      if (!sessionToken) {
+        throw new ApiError({
+          status: 401,
+          code: PAYMENT_SESSION_EXPIRED_CODE,
+          message: PAYMENT_SESSION_EXPIRED_MESSAGE,
+        });
+      }
+
+      // Guest payment calls MUST send X-Payment-Session and NO Authorization header.
+      response = await fetch(`${API_BASE_URL}/payments/initialize`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Payment-Session": sessionToken,
+        },
+        body: JSON.stringify({ orderId: data.orderId }),
+        cache: "no-store",
+      });
+    } else {
+      response = await authFetch(`${API_BASE_URL}/payments/initialize`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ orderId: data.orderId }),
+      });
+    }
 
     const result = await safeParseJson(response);
 
     if (!response.ok) {
+      if (shouldUsePaymentSession && response.status === 401) {
+        clearPaymentSessionToken(data.orderId);
+        throw createApiErrorFromPayload(
+          401,
+          {
+            ...(result && typeof result === "object" ? result : {}),
+            code: PAYMENT_SESSION_EXPIRED_CODE,
+          },
+          PAYMENT_SESSION_EXPIRED_MESSAGE,
+        );
+      }
+
       throw createApiErrorFromPayload(
         response.status,
         result,

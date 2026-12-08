@@ -8,6 +8,8 @@ export type PaymentResultViewState =
   | "failed"
   | "cancelled"
   | "unauthenticated"
+  | "guest_lookup_required"
+  | "guest_session_expired"
   | "missing_order"
   | "error";
 
@@ -23,5 +25,8 @@ export interface PaymentResultHookState {
   pollAttempt: number;
   maxPollAttempts: number;
   isNotFound: boolean;
+  isGuest: boolean;
+  usedGuestTokenFallback: boolean;
+  showGuestAccountNotice: boolean;
   recheckStatus: () => void;
 }

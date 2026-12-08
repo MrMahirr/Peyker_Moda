@@ -1,10 +1,15 @@
 import { validateOrderShippingLimits } from "@/lib/address/limits";
 import type { CheckoutData } from "@/lib/api/types";
+import {
+  MAX_CART_LINE_QUANTITY,
+  MAX_CART_LINES,
+} from "@/lib/cart/availability";
 import type { CartItem, CouponData } from "@/lib/CartContext";
 import type {
   LegalCheckoutPreviewPayload,
   LegalCheckoutPreviewShippingAddress,
 } from "@/lib/legal";
+import { isValidEmail } from "@/lib/validation";
 
 export {
   CART_ITEMS_UNAVAILABLE_CODE,
@@ -14,6 +19,37 @@ export {
 export const IDEMPOTENCY_KEY_REUSED_CODE = "IDEMPOTENCY_KEY_REUSED";
 export const IDEMPOTENCY_KEY_REUSED_MESSAGE =
   "Sipariş bilgileri değişti, lütfen tekrar deneyin.";
+export const TURNSTILE_FAILED_CODE = "TURNSTILE_FAILED";
+export const TURNSTILE_FAILED_MESSAGE =
+  "Güvenlik doğrulaması başarısız oldu. Lütfen tekrar deneyin.";
+export const CHECKOUT_RATE_LIMIT_MESSAGE =
+  "Çok fazla deneme, lütfen biraz sonra tekrar deneyin.";
+
+export function validateCheckoutCartLimits(items: CartItem[]): string | null {
+  if (items.length === 0) {
+    return "Sepetinizde ürün bulunmuyor.";
+  }
+
+  if (items.length > MAX_CART_LINES) {
+    return `Tek siparişte en fazla ${MAX_CART_LINES} farklı ürün bulunabilir. Lütfen sepetinizi güncelleyin.`;
+  }
+
+  const invalidQuantityItem = items.find(
+    (item) =>
+      !Number.isInteger(item.quantity) ||
+      item.quantity < 1 ||
+      item.quantity > MAX_CART_LINE_QUANTITY,
+  );
+
+  if (invalidQuantityItem) {
+    const label = invalidQuantityItem.name?.trim()
+      ? `"${invalidQuantityItem.name.trim()}" ürünü için`
+      : "Bir ürün için";
+    return `${label} tek siparişte en fazla ${MAX_CART_LINE_QUANTITY} adet seçilebilir. Lütfen sepetinizi güncelleyin.`;
+  }
+
+  return null;
+}
 
 export function buildCheckoutCartSignature(
   items: CartItem[],
@@ -75,8 +111,6 @@ interface CheckoutCorePayload {
   paymentMethod: "CASH" | "CREDIT_CARD" | "BANK_TRANSFER";
   couponCode?: string;
 }
-
-const BASIC_EMAIL_REGEX = /^\S+@\S+\.\S+$/;
 
 export function validateCheckoutShippingLimits(
   form: CheckoutFormFields,
@@ -160,7 +194,7 @@ export function buildCheckoutLegalPreviewPayload(
   if (phone) shippingAddress.phone = phone;
 
   const email = (core.shippingAddress.email ?? "").trim();
-  if (email && BASIC_EMAIL_REGEX.test(email)) {
+  if (email && isValidEmail(email)) {
     shippingAddress.email = email;
   }
 
@@ -197,9 +231,11 @@ export function buildCheckoutOrderPayload(
   input: BuildCheckoutCoreInput & {
     expectedTotal?: number;
     legalVersion: string;
+    turnstileToken?: string | null;
   },
 ): CheckoutData {
   const core = buildCheckoutCorePayload(input);
+  const trimmedTurnstileToken = input.turnstileToken?.trim();
 
   return {
     items: core.items,
@@ -221,5 +257,6 @@ export function buildCheckoutOrderPayload(
       preInformationAccepted: true,
       distanceSalesAccepted: true,
     },
+    ...(trimmedTurnstileToken ? { turnstileToken: trimmedTurnstileToken } : {}),
   };
 }

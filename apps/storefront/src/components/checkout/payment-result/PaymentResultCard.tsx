@@ -1,11 +1,12 @@
 "use client";
 
-import { motion } from "framer-motion";
+import { motion, useReducedMotion } from "framer-motion";
 import type { PaymentStatusInfo } from "@/lib/api";
 import { formatPrice } from "@/lib/utils";
+import { CheckoutGuestAccountNotice } from "../CheckoutGuestAccountNotice";
 import {
   PAYMENT_RESULT_COPY,
-  getLoadingHintDescription,
+  getPaymentResultDescription,
   paymentResultCardVariants,
   paymentResultContentVariants,
 } from "./constants";
@@ -21,6 +22,8 @@ interface PaymentResultCardProps {
   maxPollAttempts: number;
   isNotFound: boolean;
   isRetryingPayment: boolean;
+  isGuest?: boolean;
+  showGuestAccountNotice?: boolean;
   loginHref: string;
   onRetryPayment: () => void;
   onRecheckStatus: () => void;
@@ -34,6 +37,8 @@ const BADGE_STYLE_MAP: Record<PaymentResultViewState, string> = {
   failed: "border-rose-200 bg-rose-50 text-rose-700",
   cancelled: "border-stone-200 bg-stone-100 text-stone-700",
   unauthenticated: "border-amber-200 bg-amber-50 text-amber-800",
+  guest_lookup_required: "border-stone-200 bg-stone-100 text-stone-700",
+  guest_session_expired: "border-amber-200 bg-amber-50 text-amber-900",
   missing_order: "border-stone-200 bg-stone-100 text-stone-700",
   error: "border-rose-200 bg-rose-50 text-rose-700",
 };
@@ -46,15 +51,20 @@ export function PaymentResultCard({
   maxPollAttempts,
   isNotFound,
   isRetryingPayment,
+  isGuest = false,
+  showGuestAccountNotice = false,
   loginHref,
   onRetryPayment,
   onRecheckStatus,
 }: PaymentResultCardProps) {
+  const shouldReduceMotion = useReducedMotion();
   const copy = PAYMENT_RESULT_COPY[viewState];
-  const description =
-    viewState === "loading"
-      ? getLoadingHintDescription(statusHint)
-      : copy.description;
+  const description = getPaymentResultDescription(
+    viewState,
+    statusHint,
+    isGuest,
+    isNotFound,
+  );
 
   const showOrderNumber =
     Boolean(paymentStatus?.orderNumber) &&
@@ -64,10 +74,17 @@ export function PaymentResultCard({
       viewState === "failed" ||
       viewState === "cancelled");
 
+  const shouldRenderGuestAccountNotice =
+    isGuest &&
+    showGuestAccountNotice &&
+    (viewState === "paid" ||
+      viewState === "pending_timeout" ||
+      viewState === "failed");
+
   return (
     <motion.section
-      variants={paymentResultCardVariants}
-      initial="hidden"
+      variants={shouldReduceMotion ? undefined : paymentResultCardVariants}
+      initial={shouldReduceMotion ? false : "hidden"}
       animate="visible"
       aria-live="polite"
       aria-atomic="true"
@@ -77,8 +94,8 @@ export function PaymentResultCard({
 
       <motion.div
         key={viewState}
-        variants={paymentResultContentVariants}
-        initial="hidden"
+        variants={shouldReduceMotion ? undefined : paymentResultContentVariants}
+        initial={shouldReduceMotion ? false : "hidden"}
         animate="visible"
       >
         <span
@@ -145,6 +162,10 @@ export function PaymentResultCard({
               )}
           </div>
         )}
+
+        {shouldRenderGuestAccountNotice && (
+          <CheckoutGuestAccountNotice className="mb-6" />
+        )}
       </motion.div>
 
       <PaymentResultActions
@@ -152,6 +173,7 @@ export function PaymentResultCard({
         canRetryPayment={Boolean(paymentStatus?.canRetryPayment)}
         isRetryingPayment={isRetryingPayment}
         isNotFound={isNotFound}
+        isGuest={isGuest}
         loginHref={loginHref}
         onRetryPayment={onRetryPayment}
         onRecheckStatus={onRecheckStatus}

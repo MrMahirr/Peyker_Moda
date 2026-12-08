@@ -29,7 +29,6 @@ import { formatPrice } from "@/lib/utils";
 import { useCart } from "@/lib/CartContext";
 import { MAX_CART_LINE_QUANTITY } from "@/lib/cart/availability";
 import { useCartCalculation } from "@/lib/cart/useCartCalculation";
-import { useAuth } from "@/lib/auth/AuthProvider";
 import { STORE_LEGAL_INFO_INCOMPLETE_MESSAGE } from "@/lib/api/companyService";
 import Swal from "sweetalert2";
 import { toast } from "sonner";
@@ -75,7 +74,6 @@ function CartPageSkeleton() {
 
 export default function CartPage() {
   const router = useRouter();
-  const { status: authStatus } = useAuth();
   const {
     items,
     hydrated,
@@ -536,14 +534,7 @@ export default function CartPage() {
                   disabled={isCheckoutDisabled}
                   onClick={() => {
                     if (isCheckoutDisabled || hasInvalidCoupon) return;
-                    if (authStatus === "anonymous") {
-                      toast.info(
-                        "Ödeme adımına geçmek için lütfen giriş yapın.",
-                      );
-                      router.push("/giris?returnUrl=/odeme");
-                    } else {
-                      router.push("/odeme");
-                    }
+                    router.push("/odeme");
                   }}
                   className="mb-4 h-14 w-full bg-stone-900 text-lg font-medium text-white shadow-lg transition-all hover:bg-amber-600 hover:shadow-xl disabled:cursor-not-allowed disabled:opacity-50"
                 >

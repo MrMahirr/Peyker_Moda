@@ -31,6 +31,7 @@ import {
   setAccessToken,
 } from "@/lib/auth/tokenStore";
 import { clearCartStorage } from "@/lib/cart/storage";
+import { clearAllPaymentSessionTokens } from "@/lib/payment/paymentSession";
 
 export type CustomerAuthStatus = "loading" | "authenticated" | "anonymous";
 
@@ -158,6 +159,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
       if (eventType === "logout" || eventType === "session-expired") {
         clearAccessToken();
+        if (eventType === "logout") {
+          clearAllPaymentSessionTokens();
+        }
         setCustomer(null);
         setStatus("anonymous");
         setConnectionError(false);
@@ -232,6 +236,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const finalizeDeliberateLogout = useCallback(() => {
     clearAccessToken();
+    clearAllPaymentSessionTokens();
     setCustomer(null);
     setStatus("anonymous");
     setConnectionError(false);

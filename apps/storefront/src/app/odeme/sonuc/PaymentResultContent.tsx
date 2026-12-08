@@ -8,6 +8,7 @@ import {
   usePaymentResult,
 } from "@/components/checkout/payment-result";
 import { useRetryPayment } from "@/hooks/useRetryPayment";
+import { getPaymentSessionToken } from "@/lib/payment/paymentSession";
 
 export default function PaymentResultContent() {
   const searchParams = useSearchParams();
@@ -20,6 +21,9 @@ export default function PaymentResultContent() {
     pollAttempt,
     maxPollAttempts,
     isNotFound,
+    isGuest,
+    usedGuestTokenFallback,
+    showGuestAccountNotice,
     recheckStatus,
   } = usePaymentResult(orderId);
 
@@ -32,7 +36,12 @@ export default function PaymentResultContent() {
   const handleRetryPayment = () => {
     const targetOrderId = paymentStatus?.orderId || orderId;
     if (!targetOrderId) return;
-    void retryPayment(targetOrderId);
+    void retryPayment(targetOrderId, undefined, {
+      paymentSessionToken: usedGuestTokenFallback
+        ? getPaymentSessionToken(targetOrderId)
+        : undefined,
+      onSessionExpired: recheckStatus,
+    });
   };
 
   return (
@@ -47,6 +56,8 @@ export default function PaymentResultContent() {
           maxPollAttempts={maxPollAttempts}
           isNotFound={isNotFound}
           isRetryingPayment={isRetrying}
+          isGuest={isGuest}
+          showGuestAccountNotice={showGuestAccountNotice}
           loginHref={loginHref}
           onRetryPayment={handleRetryPayment}
           onRecheckStatus={recheckStatus}

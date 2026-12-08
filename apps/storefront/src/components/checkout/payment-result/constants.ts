@@ -78,6 +78,18 @@ export const PAYMENT_RESULT_COPY: Record<
     description:
       "Sipariş ve ödeme durumunuzu güvenle görüntüleyebilmek için hesabınıza giriş yapmanız gerekmektedir.",
   },
+  guest_lookup_required: {
+    badgeLabel: "Sipariş Durumu",
+    title: "Ödeme durumunu Sipariş Takibi'nden görüntüleyebilirsiniz",
+    description:
+      "Hesabınız varsa önce giriş yaparak sipariş detaylarınıza doğrudan ulaşabilirsiniz. Misafir olarak sipariş verdiyseniz sipariş numaranız ve e-posta adresinizle Sipariş Takibi sayfasından güncel ödeme durumunu görüntüleyebilirsiniz.",
+  },
+  guest_session_expired: {
+    badgeLabel: "Oturum Süresi Doldu",
+    title: "Ödeme Oturumunuz Sona Erdi",
+    description:
+      "Hesabınız varsa önce giriş yaparak sipariş durumunuzu görüntüleyebilirsiniz. Misafir ödeme oturumunuzun süresi dolduysa sipariş numaranız ve e-posta adresinizle Sipariş Takibi sayfasından doğrulama kodu alarak devam edebilirsiniz.",
+  },
   missing_order: {
     badgeLabel: "Bilgilendirme",
     title: "Sipariş Bilgisi Bulunamadı",
@@ -91,6 +103,37 @@ export const PAYMENT_RESULT_COPY: Record<
       "Siparişin ödeme durumu şu anda doğrulanamadı. Tekrar kontrol edebilir veya Siparişlerim sayfasından güncel durumunuzu inceleyebilirsiniz.",
   },
 };
+
+export function getPaymentResultDescription(
+  viewState: PaymentResultViewState,
+  statusHint: string | null,
+  isGuest: boolean,
+  isNotFound = false,
+): string {
+  if (viewState === "loading") {
+    return getLoadingHintDescription(statusHint);
+  }
+  if (viewState === "error" && isNotFound) {
+    return isGuest
+      ? "Bu siparişin ödeme durumu mevcut oturumda görüntülenemedi. Sipariş numaranız ve e-posta adresinizle Sipariş Takibi sayfasından kontrol edebilirsiniz."
+      : "Bu sipariş mevcut hesabınızda bulunamadı. Siparişi misafir olarak verdiyseniz Sipariş Takibi sayfasından, hesabınızla verdiyseniz Siparişlerim sayfasından kontrol edebilirsiniz.";
+  }
+  if (isGuest) {
+    if (viewState === "paid") {
+      return "Siparişiniz onaylandı ve hazırlanma aşamasına alındı. Sipariş numaranız ve e-posta adresinizle Sipariş Takibi sayfasından takip edebilirsiniz.";
+    }
+    if (viewState === "pending_timeout") {
+      return "Ödemeniz hâlâ doğrulanıyor. Sipariş Takibi sayfasından güncel durumunuzu kontrol edebilirsiniz.";
+    }
+    if (viewState === "missing_order") {
+      return "Görüntülenecek bir sipariş bağlantısı bulunamadı. Sipariş durumunuzu Sipariş Takibi sayfasından kontrol edebilirsiniz.";
+    }
+    if (viewState === "error") {
+      return "Siparişin ödeme durumu şu anda doğrulanamadı. Tekrar kontrol edebilir veya Sipariş Takibi sayfasından güncel durumunuzu inceleyebilirsiniz.";
+    }
+  }
+  return PAYMENT_RESULT_COPY[viewState].description;
+}
 
 export function getLoadingHintDescription(statusHint: string | null): string {
   if (statusHint === "success") {

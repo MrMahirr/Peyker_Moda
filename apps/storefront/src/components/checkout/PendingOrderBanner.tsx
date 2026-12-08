@@ -4,6 +4,7 @@ import Link from "next/link";
 import {
   AlertTriangle,
   CheckCircle,
+  Clock,
   Loader2,
   RefreshCw,
   ShieldCheck,
@@ -14,6 +15,7 @@ import type { PaidPreviousOrderNotice, PendingCardOrderState } from "./types";
 
 interface PendingOrderBannerProps {
   pendingOrder: PendingCardOrderState;
+  isGuest?: boolean;
   retryingPayment: boolean;
   redirectingRetryPayment: boolean;
   isCancelling: boolean;
@@ -21,10 +23,12 @@ interface PendingOrderBannerProps {
   onRetryPayment: () => void;
   onCancelClick: () => void;
   onRecheckStatus: () => void;
+  onDismissGuestPending?: () => void;
 }
 
 export function PendingOrderBanner({
   pendingOrder,
+  isGuest = false,
   retryingPayment,
   redirectingRetryPayment,
   isCancelling,
@@ -32,9 +36,57 @@ export function PendingOrderBanner({
   onRetryPayment,
   onCancelClick,
   onRecheckStatus,
+  onDismissGuestPending,
 }: PendingOrderBannerProps) {
   const isBusy =
     retryingPayment || redirectingRetryPayment || isCancelling || isRechecking;
+
+  if (isGuest && pendingOrder.sessionExpired) {
+    return (
+      <div
+        role="status"
+        aria-live="polite"
+        className="mb-6 flex flex-col gap-3 rounded-xl border border-amber-200 bg-amber-50/90 px-5 py-4 text-sm text-amber-950 shadow-xs sm:flex-row sm:items-center sm:justify-between"
+      >
+        <div className="flex items-start gap-3">
+          <Clock
+            className="mt-0.5 h-5 w-5 shrink-0 text-amber-700"
+            aria-hidden="true"
+          />
+          <div className="space-y-1 leading-relaxed">
+            <p className="font-semibold text-amber-950">
+              Önceki misafir ödeme oturumunuzun süresi doldu
+            </p>
+            <p className="text-amber-900/90">
+              Önceki siparişinizin ödemesine e-posta doğrulama koduyla devam
+              etmek için Sipariş Takibi sayfasını kullanabilir veya yeni sipariş
+              oluşturabilirsiniz.
+            </p>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 pl-8 sm:shrink-0 sm:pl-0">
+          <Button
+            asChild
+            size="sm"
+            className="min-h-[44px] bg-stone-900 text-white hover:bg-amber-600"
+          >
+            <Link href="/siparis-takip">Sipariş Takibi</Link>
+          </Button>
+          {onDismissGuestPending && (
+            <button
+              type="button"
+              onClick={onDismissGuestPending}
+              aria-label="Bildirimi kapat"
+              className="flex h-11 w-11 items-center justify-center rounded-lg text-amber-800 transition-colors hover:bg-amber-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
+            >
+              <X className="h-4 w-4" aria-hidden="true" />
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  }
 
   if (pendingOrder.checkError) {
     return (
@@ -51,12 +103,14 @@ export function PendingOrderBanner({
           <p className="leading-relaxed text-amber-950">
             Önceki siparişinizin durumu doğrulanamadı —{" "}
             <Link
-              href="/profil?tab=orders"
+              href={isGuest ? "/siparis-takip" : "/profil?tab=orders"}
               className="font-medium underline underline-offset-4 hover:text-amber-800 focus-visible:rounded-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
             >
-              Siparişlerim
+              {isGuest ? "Sipariş Takibi" : "Siparişlerim"}
             </Link>
-            &apos;den kontrol edebilirsiniz.
+            {isGuest
+              ? " sayfasından kontrol edebilirsiniz."
+              : "'den kontrol edebilirsiniz."}
           </p>
         </div>
 
@@ -64,7 +118,7 @@ export function PendingOrderBanner({
           type="button"
           disabled={isRechecking}
           onClick={onRecheckStatus}
-          className="inline-flex min-h-[36px] shrink-0 items-center gap-1.5 self-start rounded-lg px-2.5 py-1.5 text-sm font-medium text-amber-900 underline underline-offset-4 transition-colors hover:bg-amber-100/80 hover:text-amber-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:pointer-events-none disabled:opacity-60 sm:self-center"
+          className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 self-start rounded-lg px-2.5 py-1.5 text-sm font-medium text-amber-900 underline underline-offset-4 transition-colors hover:bg-amber-100/80 hover:text-amber-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:pointer-events-none disabled:opacity-60 sm:self-center"
         >
           {isRechecking ? (
             <>
@@ -100,9 +154,9 @@ export function PendingOrderBanner({
         <div className="space-y-1 text-sm leading-relaxed">
           <p className="font-semibold text-amber-950">{orderLabel}</p>
           <p className="text-amber-900/90">
-            Sepetiniz güncellendiği için yeni sipariş verebilir, dilerseniz
-            önceki siparişinizin ödemesini tamamlayabilir veya iptal
-            edebilirsiniz.
+            {isGuest
+              ? "Sepetiniz güncellendiği için yeni sipariş verebilir veya önceki siparişinizin ödemesini tamamlayabilirsiniz."
+              : "Sepetiniz güncellendiği için yeni sipariş verebilir, dilerseniz önceki siparişinizin ödemesini tamamlayabilir veya iptal edebilirsiniz."}
           </p>
         </div>
       </div>
@@ -112,7 +166,7 @@ export function PendingOrderBanner({
           <Button
             asChild
             size="sm"
-            className="min-h-[38px] bg-stone-900 text-white hover:bg-amber-600"
+            className="min-h-[44px] bg-stone-900 text-white hover:bg-amber-600"
           >
             <Link
               href={`/odeme/sonuc?orderId=${encodeURIComponent(pendingOrder.id)}`}
@@ -126,7 +180,7 @@ export function PendingOrderBanner({
             size="sm"
             disabled={isBusy}
             onClick={onRetryPayment}
-            className="min-h-[38px] bg-stone-900 text-white hover:bg-amber-600"
+            className="min-h-[44px] bg-stone-900 text-white hover:bg-amber-600"
           >
             {redirectingRetryPayment || retryingPayment ? (
               <>
@@ -142,16 +196,29 @@ export function PendingOrderBanner({
           </Button>
         )}
 
-        <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          disabled={isBusy}
-          onClick={onCancelClick}
-          className="min-h-[38px] border-rose-200 bg-white text-rose-700 hover:border-rose-300 hover:bg-rose-50"
-        >
-          İptal et
-        </Button>
+        {isGuest ? (
+          onDismissGuestPending && (
+            <button
+              type="button"
+              onClick={onDismissGuestPending}
+              aria-label="Bekleyen sipariş bildirimini kapat"
+              className="flex h-11 w-11 items-center justify-center rounded-lg text-amber-800 transition-colors hover:bg-amber-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
+            >
+              <X className="h-4 w-4" aria-hidden="true" />
+            </button>
+          )
+        ) : (
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={isBusy}
+            onClick={onCancelClick}
+            className="min-h-[44px] border-rose-200 bg-white text-rose-700 hover:border-rose-300 hover:bg-rose-50"
+          >
+            İptal et
+          </Button>
+        )}
       </div>
     </div>
   );
@@ -160,12 +227,14 @@ export function PendingOrderBanner({
 interface PaidPreviousOrderBannerProps {
   notice: PaidPreviousOrderNotice;
   hasCartItems: boolean;
+  isGuest?: boolean;
   onDismiss: () => void;
 }
 
 export function PaidPreviousOrderBanner({
   notice,
   hasCartItems,
+  isGuest = false,
   onDismiss,
 }: PaidPreviousOrderBannerProps) {
   return (
@@ -187,7 +256,9 @@ export function PaidPreviousOrderBanner({
           <p className="text-emerald-900/90">
             {hasCartItems
               ? "Mevcut sepetiniz korundu. Dilerseniz yeni sipariş verebilir veya tamamlanan siparişinizi inceleyebilirsiniz."
-              : "Tamamlanan siparişinizin detaylarını Siparişlerim sayfasından inceleyebilirsiniz."}
+              : isGuest
+                ? "Tamamlanan siparişinizin durumunu Sipariş Takibi sayfasından inceleyebilirsiniz."
+                : "Tamamlanan siparişinizin detaylarını Siparişlerim sayfasından inceleyebilirsiniz."}
           </p>
         </div>
       </div>
@@ -197,15 +268,17 @@ export function PaidPreviousOrderBanner({
           asChild
           size="sm"
           variant="outline"
-          className="min-h-[38px] border-emerald-300 bg-white text-emerald-900 hover:bg-emerald-100"
+          className="min-h-[44px] border-emerald-300 bg-white text-emerald-900 hover:bg-emerald-100"
         >
-          <Link href="/profil?tab=orders">Siparişlerim</Link>
+          <Link href={isGuest ? "/siparis-takip" : "/profil?tab=orders"}>
+            {isGuest ? "Sipariş Takibi" : "Siparişlerim"}
+          </Link>
         </Button>
         <Button
           asChild
           size="sm"
           variant="outline"
-          className="min-h-[38px] border-emerald-300 bg-white text-emerald-900 hover:bg-emerald-100"
+          className="min-h-[44px] border-emerald-300 bg-white text-emerald-900 hover:bg-emerald-100"
         >
           <Link
             href={`/odeme/sonuc?orderId=${encodeURIComponent(notice.orderId)}`}
@@ -217,7 +290,7 @@ export function PaidPreviousOrderBanner({
           type="button"
           onClick={onDismiss}
           aria-label="Bildirimi kapat"
-          className="flex h-9 w-9 items-center justify-center rounded-lg text-emerald-700 transition-colors hover:bg-emerald-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600"
+          className="flex h-11 w-11 items-center justify-center rounded-lg text-emerald-700 transition-colors hover:bg-emerald-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600"
         >
           <X className="h-4 w-4" aria-hidden="true" />
         </button>

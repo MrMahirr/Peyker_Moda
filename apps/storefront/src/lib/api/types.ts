@@ -158,6 +158,12 @@ export interface CheckoutData {
   notes?: string;
   expectedTotal?: number;
   legalConsent: LegalConsentPayload;
+  turnstileToken?: string;
+}
+
+export interface PaymentAuthOptions {
+  paymentSessionToken?: string | null;
+  isGuest?: boolean;
 }
 
 export type PaymentState = "PAID" | "PENDING" | "FAILED" | "CANCELLED";
@@ -184,6 +190,8 @@ export interface OrderResult {
   status: string;
   reservationExpiresAt?: string | null;
   createdAt: string;
+  accountExists?: boolean;
+  paymentSessionToken?: string;
 }
 
 export interface PaymentConfig {
@@ -282,6 +290,29 @@ export interface StoreCustomer {
 
 export type StoreUser = StoreCustomer;
 
+export interface RequestOrderTrackingCodePayload {
+  orderNumber: string;
+  email: string;
+  turnstileToken?: string;
+}
+
+export interface VerifyOrderTrackingCodePayload {
+  orderNumber: string;
+  email: string;
+  code: string;
+}
+
+export interface TrackedOrderItem {
+  name?: string;
+  product?: string | null;
+  variantId?: string;
+  image?: string;
+  size?: string | null;
+  color?: string | null;
+  quantity: number;
+  price: number;
+}
+
 export interface TrackedOrder {
   id: string;
   orderNumber: string;
@@ -290,9 +321,12 @@ export interface TrackedOrder {
   total: number;
   reservationExpiresAt?: string | null;
   createdAt: string;
-  items?: Array<{ name: string; quantity: number; price: number }>;
+  items?: TrackedOrderItem[];
   shippingAddress?: string;
-  trackingNumber?: string;
+  trackingNumber?: string | null;
+  cargoTrackingCode?: string | null;
+  cargoProvider?: string | null;
+  paymentSessionToken?: string;
 }
 
 export interface CollectionData {

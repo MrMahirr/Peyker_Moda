@@ -1,15 +1,7 @@
 import { createApiErrorFromPayload } from "./apiError";
-import { getAccessToken, getAuthHeaders } from "./authStorage";
 import { API_BASE_URL } from "./config";
+import { authFetch, safeParseJson } from "./http";
 import { CheckoutData, OrderResult, PaymentConfig } from "./types";
-
-async function safeParseJson(response: Response): Promise<unknown> {
-  try {
-    return await response.json();
-  } catch {
-    return null;
-  }
-}
 
 export interface CreateOrderOptions {
   idempotencyKey?: string;
@@ -42,12 +34,14 @@ export const checkoutService = {
     checkoutData: CheckoutData,
     options?: CreateOrderOptions,
   ): Promise<OrderResult> {
-    const headers = getAuthHeaders(true);
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+    };
     if (options?.idempotencyKey) {
       headers["Idempotency-Key"] = options.idempotencyKey;
     }
 
-    const response = await fetch(`${API_BASE_URL}/store/checkout`, {
+    const response = await authFetch(`${API_BASE_URL}/store/checkout`, {
       method: "POST",
       headers,
       body: JSON.stringify(checkoutData),
@@ -86,15 +80,11 @@ export const checkoutService = {
   async initializePayment(data: {
     orderId: string;
   }): Promise<{ token: string; paymentPageUrl: string }> {
-    const token = getAccessToken();
-    const headers: Record<string, string> = {
-      "Content-Type": "application/json",
-    };
-    if (token) headers.Authorization = `Bearer ${token}`;
-
-    const response = await fetch(`${API_BASE_URL}/payments/initialize`, {
+    const response = await authFetch(`${API_BASE_URL}/payments/initialize`, {
       method: "POST",
-      headers,
+      headers: {
+        "Content-Type": "application/json",
+      },
       body: JSON.stringify({ orderId: data.orderId }),
     });
 

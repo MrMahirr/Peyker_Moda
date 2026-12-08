@@ -11,9 +11,8 @@ import {
 } from "react";
 
 import { storeApi } from "@/lib/api";
-import { subscribeAuthChange } from "@/lib/auth/authEvents";
+import { useAuth } from "@/lib/auth/AuthProvider";
 
-import { hasFavoriteAccess } from "./favorites/auth";
 import {
   addFavoriteId,
   mapFavoritesToIds,
@@ -27,33 +26,22 @@ const FavoritesContext = createContext<FavoritesContextValue | undefined>(
 );
 
 export const FavoritesProvider = ({ children }: { children: ReactNode }) => {
+  const { status, customer } = useAuth();
   const [favorites, setFavorites] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
 
-  const loadFavorites = useCallback(async () => {
-    if (!hasFavoriteAccess()) {
-      setFavorites([]);
-      setLoading(false);
-      return;
-    }
-
-    setLoading(true);
-    try {
-      const favoriteProducts = await storeApi.getFavorites();
-      setFavorites(mapFavoritesToIds(favoriteProducts));
-    } catch (error) {
-      console.error("Failed to fetch favorites:", error);
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+  const customerId = customer?.id ?? null;
 
   useEffect(() => {
     let active = true;
 
-    const initFavorites = async () => {
-      await Promise.resolve();
-      if (!hasFavoriteAccess()) {
+    const syncFavorites = async () => {
+      if (status === "loading") {
+        return;
+      }
+
+      if (status !== "authenticated" || !customerId) {
+        await Promise.resolve();
         if (active) {
           setFavorites([]);
           setLoading(false);
@@ -75,29 +63,16 @@ export const FavoritesProvider = ({ children }: { children: ReactNode }) => {
       }
     };
 
-    void initFavorites();
-
-    const unsubscribe = subscribeAuthChange((eventType) => {
-      if (eventType === "logout" || eventType === "session-expired") {
-        setFavorites([]);
-        setLoading(false);
-        return;
-      }
-
-      if (eventType === "login") {
-        void loadFavorites();
-      }
-    });
+    void syncFavorites();
 
     return () => {
       active = false;
-      unsubscribe();
     };
-  }, [loadFavorites]);
+  }, [customerId, status]);
 
   const toggleFavorite = useCallback(
     async (id: string, name?: string) => {
-      if (!hasFavoriteAccess()) {
+      if (status !== "authenticated") {
         favoriteMessages.loginRequired();
         return;
       }
@@ -127,7 +102,7 @@ export const FavoritesProvider = ({ children }: { children: ReactNode }) => {
 
       favoriteMessages.addFailed();
     },
-    [favorites],
+    [favorites, status],
   );
 
   const isFavorite = useCallback(
@@ -135,14 +110,21 @@ export const FavoritesProvider = ({ children }: { children: ReactNode }) => {
     [favorites],
   );
 
+  const effectiveFavorites = useMemo(
+    () => (status === "authenticated" ? favorites : []),
+    [favorites, status],
+  );
+
+  const effectiveLoading = status === "loading" ? true : loading;
+
   const value = useMemo<FavoritesContextValue>(
     () => ({
-      favorites,
+      favorites: effectiveFavorites,
       toggleFavorite,
       isFavorite,
-      loading,
+      loading: effectiveLoading,
     }),
-    [favorites, isFavorite, loading, toggleFavorite],
+    [effectiveFavorites, effectiveLoading, isFavorite, toggleFavorite],
   );
 
   return (

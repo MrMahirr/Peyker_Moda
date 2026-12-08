@@ -29,7 +29,7 @@ import { formatPrice } from "@/lib/utils";
 import { useCart } from "@/lib/CartContext";
 import { MAX_CART_LINE_QUANTITY } from "@/lib/cart/availability";
 import { useCartCalculation } from "@/lib/cart/useCartCalculation";
-import { getAccessToken } from "@/lib/api/authStorage";
+import { useAuth } from "@/lib/auth/AuthProvider";
 import { STORE_LEGAL_INFO_INCOMPLETE_MESSAGE } from "@/lib/api/companyService";
 import Swal from "sweetalert2";
 import { toast } from "sonner";
@@ -75,6 +75,7 @@ function CartPageSkeleton() {
 
 export default function CartPage() {
   const router = useRouter();
+  const { status: authStatus } = useAuth();
   const {
     items,
     hydrated,
@@ -535,8 +536,7 @@ export default function CartPage() {
                   disabled={isCheckoutDisabled}
                   onClick={() => {
                     if (isCheckoutDisabled || hasInvalidCoupon) return;
-                    const token = getAccessToken();
-                    if (!token) {
+                    if (authStatus === "anonymous") {
                       toast.info(
                         "Ödeme adımına geçmek için lütfen giriş yapın.",
                       );

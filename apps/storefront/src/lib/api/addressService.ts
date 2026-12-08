@@ -1,11 +1,10 @@
-import {
-  clearAuthSession,
-  getAccessToken,
-  getAuthHeaders,
-  redirectToLogin,
-} from "./authStorage";
 import { API_BASE_URL } from "./config";
-import { assertResponseOk, safeParseJson, unwrapApiData } from "./http";
+import {
+  assertResponseOk,
+  authFetch,
+  safeParseJson,
+  unwrapApiData,
+} from "./http";
 import { AddressPayload, AddressResponse } from "./types";
 
 function sanitizeAddressPayload(addressData: AddressPayload): AddressPayload {
@@ -31,26 +30,13 @@ function sanitizeAddressPayload(addressData: AddressPayload): AddressPayload {
   return payload;
 }
 
-function handleUnauthorized(response: Response): boolean {
-  if (response.status === 401) {
-    clearAuthSession();
-    redirectToLogin();
-    return true;
-  }
-  return false;
-}
-
 export const addressService = {
   async getAddresses(): Promise<AddressResponse[]> {
-    const token = getAccessToken();
-    if (!token) return [];
-
-    const response = await fetch(`${API_BASE_URL}/store/addresses`, {
-      headers: getAuthHeaders(),
+    const response = await authFetch(`${API_BASE_URL}/store/addresses`, {
       cache: "no-store",
     });
 
-    if (handleUnauthorized(response)) {
+    if (response.status === 401) {
       return [];
     }
 
@@ -62,20 +48,11 @@ export const addressService = {
   },
 
   async addAddress(addressData: AddressPayload): Promise<AddressResponse> {
-    const token = getAccessToken();
-    if (!token) {
-      throw new Error("Adres eklemek için giriş yapmanız gerekiyor.");
-    }
-
-    const response = await fetch(`${API_BASE_URL}/store/addresses`, {
+    const response = await authFetch(`${API_BASE_URL}/store/addresses`, {
       method: "POST",
-      headers: getAuthHeaders(true),
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify(sanitizeAddressPayload(addressData)),
     });
-
-    if (handleUnauthorized(response)) {
-      throw new Error("Oturumunuz sona erdi. Lütfen tekrar giriş yapın.");
-    }
 
     const raw = await safeParseJson(response);
     assertResponseOk(response, raw, "Adres eklenemedi.");
@@ -87,23 +64,14 @@ export const addressService = {
     id: string,
     addressData: AddressPayload,
   ): Promise<AddressResponse> {
-    const token = getAccessToken();
-    if (!token) {
-      throw new Error("Adres güncellemek için giriş yapmanız gerekiyor.");
-    }
-
-    const response = await fetch(
+    const response = await authFetch(
       `${API_BASE_URL}/store/addresses/${encodeURIComponent(id)}`,
       {
         method: "PUT",
-        headers: getAuthHeaders(true),
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify(sanitizeAddressPayload(addressData)),
       },
     );
-
-    if (handleUnauthorized(response)) {
-      throw new Error("Oturumunuz sona erdi. Lütfen tekrar giriş yapın.");
-    }
 
     const raw = await safeParseJson(response);
     assertResponseOk(response, raw, "Adres güncellenemedi.");
@@ -112,22 +80,12 @@ export const addressService = {
   },
 
   async deleteAddress(id: string): Promise<boolean> {
-    const token = getAccessToken();
-    if (!token) {
-      throw new Error("Adres silmek için giriş yapmanız gerekiyor.");
-    }
-
-    const response = await fetch(
+    const response = await authFetch(
       `${API_BASE_URL}/store/addresses/${encodeURIComponent(id)}`,
       {
         method: "DELETE",
-        headers: getAuthHeaders(),
       },
     );
-
-    if (handleUnauthorized(response)) {
-      throw new Error("Oturumunuz sona erdi. Lütfen tekrar giriş yapın.");
-    }
 
     const raw = await safeParseJson(response);
     assertResponseOk(response, raw, "Adres silinemedi.");
@@ -136,24 +94,12 @@ export const addressService = {
   },
 
   async setDefaultAddress(id: string): Promise<boolean> {
-    const token = getAccessToken();
-    if (!token) {
-      throw new Error(
-        "Varsayılan adresi değiştirmek için giriş yapmanız gerekiyor.",
-      );
-    }
-
-    const response = await fetch(
+    const response = await authFetch(
       `${API_BASE_URL}/store/addresses/${encodeURIComponent(id)}/default`,
       {
         method: "PATCH",
-        headers: getAuthHeaders(),
       },
     );
-
-    if (handleUnauthorized(response)) {
-      throw new Error("Oturumunuz sona erdi. Lütfen tekrar giriş yapın.");
-    }
 
     const raw = await safeParseJson(response);
     assertResponseOk(response, raw, "Varsayılan adres güncellenemedi.");

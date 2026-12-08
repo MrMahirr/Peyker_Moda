@@ -1,38 +1,19 @@
-import {
-  clearAuthSession,
-  getAccessToken,
-  redirectToLogin,
-} from "./authStorage";
 import { API_BASE_URL } from "./config";
+import { authFetch, safeParseJson, unwrapApiData } from "./http";
 import { FavoriteResponse } from "./types";
-
-const handleFavoriteAuthError = async (response: Response, context: string) => {
-  const text = await response.text();
-  console.error(`${context} (Server Error):`, text);
-
-  if (response.status === 401) {
-    clearAuthSession();
-    redirectToLogin();
-  }
-};
 
 export const favoriteService = {
   async getFavorites(): Promise<FavoriteResponse[]> {
-    const token = getAccessToken();
-    if (!token) return [];
     try {
-      const response = await fetch(`${API_BASE_URL}/store/favorites`, {
-        headers: { Authorization: `Bearer ${token}` },
+      const response = await authFetch(`${API_BASE_URL}/store/favorites`, {
+        cache: "no-store",
       });
-      if (response.status === 401) {
-        clearAuthSession();
-        return [];
-      }
       if (!response.ok) {
         return [];
       }
-      const data = await response.json();
-      return data.data || [];
+      const raw = await safeParseJson(response);
+      const data = unwrapApiData<FavoriteResponse[]>(raw);
+      return Array.isArray(data) ? data : [];
     } catch (error) {
       console.error("Failed to fetch favorites:", error);
       return [];
@@ -40,24 +21,17 @@ export const favoriteService = {
   },
 
   async addFavorite(productId: string): Promise<boolean> {
-    const token = getAccessToken();
-    if (!token) return false;
     try {
-      const response = await fetch(
-        `${API_BASE_URL}/store/favorites/${productId}`,
+      const response = await authFetch(
+        `${API_BASE_URL}/store/favorites/${encodeURIComponent(productId)}`,
         {
           method: "POST",
           headers: {
-            Authorization: `Bearer ${token}`,
             "Content-Type": "application/json",
           },
         },
       );
-      if (!response.ok) {
-        await handleFavoriteAuthError(response, "Failed to add favorite");
-        return false;
-      }
-      return true;
+      return response.ok;
     } catch (error) {
       console.error("Failed to add favorite:", error);
       return false;
@@ -65,24 +39,17 @@ export const favoriteService = {
   },
 
   async removeFavorite(productId: string): Promise<boolean> {
-    const token = getAccessToken();
-    if (!token) return false;
     try {
-      const response = await fetch(
-        `${API_BASE_URL}/store/favorites/${productId}`,
+      const response = await authFetch(
+        `${API_BASE_URL}/store/favorites/${encodeURIComponent(productId)}`,
         {
           method: "DELETE",
           headers: {
-            Authorization: `Bearer ${token}`,
             "Content-Type": "application/json",
           },
         },
       );
-      if (!response.ok) {
-        await handleFavoriteAuthError(response, "Failed to remove favorite");
-        return false;
-      }
-      return true;
+      return response.ok;
     } catch (error) {
       console.error("Failed to remove favorite:", error);
       return false;

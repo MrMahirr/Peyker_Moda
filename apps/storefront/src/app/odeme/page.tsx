@@ -22,6 +22,7 @@ import {
 import { PendingOrderPanel } from "@/components/checkout/PendingOrderPanel";
 import { useIdempotencyKey } from "@/components/checkout/hooks/useIdempotencyKey";
 import { usePendingCheckoutOrder } from "@/components/checkout/hooks/usePendingCheckoutOrder";
+import { ProtectedRouteConnectionError } from "@/components/shared/protected-route/ProtectedRouteConnectionError";
 import { useRetryPayment } from "@/hooks/useRetryPayment";
 import { useCart } from "@/lib/CartContext";
 import {
@@ -34,12 +35,8 @@ import {
   STORE_LEGAL_INFO_INCOMPLETE_CODE,
   STORE_LEGAL_INFO_INCOMPLETE_MESSAGE,
 } from "@/lib/api/companyService";
-import {
-  clearAuthSession,
-  getAccessToken,
-  getStoredUser,
-  redirectToLogin,
-} from "@/lib/api/authStorage";
+import { useAuth } from "@/lib/auth/AuthProvider";
+import { redirectToLogin } from "@/lib/auth/navigation";
 import {
   buildCheckoutCartSignature,
   buildCheckoutCorePayload,
@@ -73,6 +70,13 @@ const checkoutCardVariants: Variants = {
 
 export default function CheckoutPage() {
     const router = useRouter();
+    const {
+        status: authStatus,
+        customer,
+        connectionError,
+        isRetryingSession,
+        retrySessionCheck,
+    } = useAuth();
     const { items, hydrated, subtotal, clearCart, coupon, applyCoupon } = useCart();
     const { company, refreshCompanyInfo } = useCompanyInfo();
     const [loading, setLoading] = useState(false);
@@ -256,21 +260,28 @@ export default function CheckoutPage() {
     const isCartUnavailable =
         Boolean(unavailableNotice) || hasUnavailableItems;
 
+    const customerRef = useRef(customer);
+    useEffect(() => {
+        customerRef.current = customer;
+    }, [customer]);
+
+    const customerId = customer?.id ?? null;
+
     useEffect(() => {
         let cancelled = false;
         let redirectingToLogin = false;
 
-        if (!hydrated) {
+        if (!hydrated || authStatus === 'loading') {
             return () => {
                 cancelled = true;
             };
         }
 
         const checkAuthAndLoadData = async () => {
-            const token = getAccessToken();
-            if (!token) {
+            if (authStatus !== 'authenticated') {
+                redirectingToLogin = true;
                 toast.info('Ödeme sayfasına erişmek için giriş yapmalısınız.');
-                router.push('/giris?returnUrl=/odeme');
+                router.replace('/giris?returnUrl=/odeme');
                 return;
             }
 
@@ -288,19 +299,20 @@ export default function CheckoutPage() {
 
                     if (outcome === 'unauthorized') {
                         redirectingToLogin = true;
+                        redirectToLogin('/odeme');
                         return;
                     }
                 }
 
-                // Load User
-                const user = getStoredUser();
-                if (user) {
+                // Load User from AuthProvider
+                const currentCustomer = customerRef.current;
+                if (currentCustomer) {
                     setForm(prev => ({
                         ...prev,
-                        firstName: user.firstName || '',
-                        lastName: user.lastName || '',
-                        email: user.email || '',
-                        phone: user.phone || ''
+                        firstName: prev.firstName || currentCustomer.firstName || '',
+                        lastName: prev.lastName || currentCustomer.lastName || '',
+                        email: prev.email || currentCustomer.email || '',
+                        phone: prev.phone || currentCustomer.phone || ''
                     }));
                 }
 
@@ -337,7 +349,7 @@ export default function CheckoutPage() {
         return () => {
             cancelled = true;
         };
-    }, [router, hydrated, checkStoredPendingOrder]);
+    }, [authStatus, customerId, router, hydrated, checkStoredPendingOrder]);
 
     const handleAddressSelect = (id: string | 'new') => {
         resetIdempotencyKey();
@@ -522,7 +534,6 @@ export default function CheckoutPage() {
                 } catch (paymentError: unknown) {
                     writePendingPaymentOrderId(orderResult.id, currentCartSignature);
                     if (isApiError(paymentError) && paymentError.status === 401) {
-                        clearAuthSession();
                         redirectingRef.current = true;
                         setRedirecting(true);
                         toast.info('Siparişiniz oluşturuldu. Ödemeyi tamamlamak için tekrar giriş yapın.');
@@ -561,7 +572,6 @@ export default function CheckoutPage() {
         } catch (caughtError: unknown) {
             if (isApiError(caughtError)) {
                 if (caughtError.status === 401) {
-                    clearAuthSession();
                     redirectingRef.current = true;
                     setRedirecting(true);
                     toast.info('Oturumunuz sona erdi. Ödemeye devam etmek için tekrar giriş yapın.');
@@ -717,6 +727,15 @@ export default function CheckoutPage() {
             return () => window.cancelAnimationFrame(frameId);
         }
     }, [showPendingPanel, showPendingBanner, step]);
+
+    if (authStatus === 'loading' && connectionError) {
+        return (
+            <ProtectedRouteConnectionError
+                isRetrying={isRetryingSession}
+                onRetry={retrySessionCheck}
+            />
+        );
+    }
 
     if (isPageLoading || !hydrated) {
         return (

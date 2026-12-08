@@ -5,6 +5,7 @@ import { CookieConsentBanner, ConsentProvider } from "@/components/consent";
 import { CompanyInfoProvider } from "@/components/providers/CompanyInfoProvider";
 import { getCompanyInfo } from "@/lib/api/companyService";
 import type { CompanyInfoResponse } from "@/lib/api/types";
+import { AuthProvider } from "@/lib/auth/AuthProvider";
 import { CartProvider } from "@/lib/CartContext";
 import { FavoritesProvider } from "@/lib/FavoritesContext";
 import { serializeJsonLd } from "@/lib/seo/serializeJsonLd";
@@ -159,13 +160,15 @@ export default async function RootLayout({
         />
         <CompanyInfoProvider initialCompany={companyInfo}>
           <ConsentProvider legalVersion={companyInfo.legalVersion}>
-            <CartProvider>
-              <FavoritesProvider>
-                {children}
-                <CookieConsentBanner />
-                <Toaster position="top-right" richColors />
-              </FavoritesProvider>
-            </CartProvider>
+            <AuthProvider>
+              <CartProvider>
+                <FavoritesProvider>
+                  {children}
+                  <CookieConsentBanner />
+                  <Toaster position="top-right" richColors />
+                </FavoritesProvider>
+              </CartProvider>
+            </AuthProvider>
           </ConsentProvider>
         </CompanyInfoProvider>
       </body>

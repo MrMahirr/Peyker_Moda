@@ -1,6 +1,7 @@
 "use client";
 
 import { motion } from "framer-motion";
+import { EmailVerificationBanner } from "@/components/auth";
 import SearchModal from "@/components/shared/SearchModal";
 import { useCart } from "@/lib/CartContext";
 import { useFavorites } from "@/lib/FavoritesContext";
@@ -28,17 +29,21 @@ export default function Header() {
 
   return (
     <motion.header
-      className={`fixed top-0 w-full z-50 transition-all duration-500 border-b ${
+      className={`fixed top-0 z-50 w-full border-b transition-all duration-500 ${
         shouldApplyScrolledStyle
-          ? "bg-white/70 backdrop-blur-md shadow-sm border-stone-200 py-3"
-          : "bg-transparent border-transparent py-5"
+          ? "border-stone-200 bg-white/70 shadow-sm backdrop-blur-md"
+          : "border-transparent bg-transparent"
       }`}
       initial={{ y: -100 }}
       animate={{ y: 0 }}
       transition={{ duration: 0.6, ease: "easeOut" }}
     >
-      <div className="container mx-auto px-4 md:px-8 flex justify-between items-center">
-        <MobileNavigation 
+      <div
+        className={`container mx-auto flex items-center justify-between px-4 transition-all duration-500 md:px-8 ${
+          shouldApplyScrolledStyle ? "py-3" : "py-5"
+        }`}
+      >
+        <MobileNavigation
           collections={collections}
           shouldApplyScrolledStyle={shouldApplyScrolledStyle}
           hasSaleProducts={hasSaleProducts}
@@ -60,9 +65,11 @@ export default function Header() {
           isLoggedIn={isLoggedIn}
           user={user}
           onSearchClick={openSearch}
-          onLogout={logout}
+          onLogout={() => void logout()}
         />
       </div>
+
+      <EmailVerificationBanner variant="header" />
 
       <SearchModal isOpen={isSearchOpen} onClose={closeSearch} />
     </motion.header>

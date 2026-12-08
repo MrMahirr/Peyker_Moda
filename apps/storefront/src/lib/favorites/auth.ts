@@ -1,3 +1,3 @@
-import { getAccessToken } from "@/lib/api/authStorage";
+import { getAccessToken } from "@/lib/auth/tokenStore";
 
 export const hasFavoriteAccess = (): boolean => Boolean(getAccessToken());

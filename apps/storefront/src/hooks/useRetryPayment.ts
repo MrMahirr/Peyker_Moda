@@ -3,7 +3,7 @@
 import { useCallback, useRef, useState } from "react";
 import { toast } from "sonner";
 import { isApiError, storeApi } from "@/lib/api";
-import { clearAuthSession, redirectToLogin } from "@/lib/api/authStorage";
+import { redirectToLogin } from "@/lib/auth/navigation";
 import {
   readPendingPaymentOrderId,
   writePendingPaymentOrderId,
@@ -54,8 +54,7 @@ export function useRetryPayment({ source }: UseRetryPaymentOptions) {
         if (isApiError(err) && err.status === 401) {
           redirectingRef.current = true;
           setIsRedirecting(true);
-          clearAuthSession();
-          redirectToLogin();
+          redirectToLogin(source === "checkout" ? "/odeme" : undefined);
           return;
         }
 

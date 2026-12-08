@@ -1,7 +1,11 @@
 import { normalizeUnavailableItems } from "@/lib/cart/unavailableItems";
-import { getAuthHeaders } from "./authStorage";
 import { API_BASE_URL } from "./config";
-import { assertResponseOk, safeParseJson, unwrapApiData } from "./http";
+import {
+  assertResponseOk,
+  authFetch,
+  safeParseJson,
+  unwrapApiData,
+} from "./http";
 import {
   CartCalculation,
   CartCalculationItem,
@@ -72,8 +76,7 @@ export const cartService = {
   getShippingInfoServer,
   async getShippingInfo(): Promise<ShippingInfo | null> {
     try {
-      const response = await fetch(`${API_BASE_URL}/store/shipping-info`, {
-        headers: getAuthHeaders(),
+      const response = await authFetch(`${API_BASE_URL}/store/shipping-info`, {
         cache: "no-store",
       });
       if (!response.ok) {
@@ -108,11 +111,11 @@ export const cartService = {
     const query = trimmedCoupon
       ? `?coupon=${encodeURIComponent(trimmedCoupon)}`
       : "";
-    const response = await fetch(
+    const response = await authFetch(
       `${API_BASE_URL}/store/cart/calculate${query}`,
       {
         method: "POST",
-        headers: getAuthHeaders(true),
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           items: items.map((item) => ({
             variantId: item.variantId,

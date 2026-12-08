@@ -7,13 +7,8 @@ import {
   type OrderContractResponse,
 } from "@/lib/legal/types";
 import { createApiErrorFromPayload } from "./apiError";
-import {
-  clearAuthSession,
-  getAccessToken,
-  getAuthHeaders,
-  redirectToLogin,
-} from "./authStorage";
 import { API_BASE_URL } from "./config";
+import { authFetch, safeParseJson } from "./http";
 
 const SERVER_FETCH_TIMEOUT_MS = 3000;
 
@@ -38,14 +33,6 @@ function isLegalDocumentShape(value: unknown): value is LegalDocument {
     Array.isArray(doc.sections) &&
     Array.isArray(doc.related)
   );
-}
-
-async function safeParseJson(response: Response): Promise<unknown> {
-  try {
-    return await response.json();
-  } catch {
-    return null;
-  }
 }
 
 export async function getLegalDocument(
@@ -76,13 +63,16 @@ export async function fetchCheckoutLegalPreview(
   payload: LegalCheckoutPreviewPayload,
   signal?: AbortSignal,
 ): Promise<LegalCheckoutPreviewResponse> {
-  const response = await fetch(`${API_BASE_URL}/store/legal/checkout-preview`, {
-    method: "POST",
-    headers: getAuthHeaders(true),
-    body: JSON.stringify(payload),
-    cache: "no-store",
-    signal,
-  });
+  const response = await authFetch(
+    `${API_BASE_URL}/store/legal/checkout-preview`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+      cache: "no-store",
+      signal,
+    },
+  );
 
   const raw = await safeParseJson(response);
 
@@ -127,25 +117,15 @@ export async function fetchCheckoutLegalPreview(
 export async function getOrderContract(
   orderId: string,
 ): Promise<OrderContractResponse | null> {
-  const token = getAccessToken();
-  if (!token) {
-    clearAuthSession();
-    redirectToLogin();
-    return null;
-  }
-
-  const response = await fetch(
+  const response = await authFetch(
     `${API_BASE_URL}/store/orders/${encodeURIComponent(orderId)}/contract`,
     {
       method: "GET",
-      headers: getAuthHeaders(),
       cache: "no-store",
     },
   );
 
   if (response.status === 401) {
-    clearAuthSession();
-    redirectToLogin();
     return null;
   }
 

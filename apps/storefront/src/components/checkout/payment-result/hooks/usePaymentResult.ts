@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { isApiError, storeApi, type PaymentStatusInfo } from "@/lib/api";
-import { getAccessToken } from "@/lib/api/authStorage";
+import { useAuth } from "@/lib/auth/AuthProvider";
 import { useCart } from "@/lib/CartContext";
 import {
   clearPendingPaymentOrderId,
@@ -17,6 +17,11 @@ import type {
 export function usePaymentResult(
   orderId: string | null,
 ): PaymentResultHookState {
+  const {
+    status: authStatus,
+    connectionError,
+    retrySessionCheck,
+  } = useAuth();
   const { clearCart } = useCart();
   const [viewState, setViewState] =
     useState<PaymentResultViewState>("loading");
@@ -35,10 +40,13 @@ export function usePaymentResult(
     setPollAttempt(0);
     setViewState("loading");
     setCheckNonce((prev) => prev + 1);
-  }, []);
+    if (authStatus === "loading" && connectionError) {
+      void retrySessionCheck();
+    }
+  }, [authStatus, connectionError, retrySessionCheck]);
 
   useEffect(() => {
-    if (!normalizedOrderId) {
+    if (!normalizedOrderId || authStatus === "loading") {
       return;
     }
 
@@ -49,8 +57,7 @@ export function usePaymentResult(
       await Promise.resolve();
       if (cancelled) return;
 
-      const token = getAccessToken();
-      if (!token) {
+      if (authStatus !== "authenticated") {
         setPaymentStatus(null);
         setViewState("unauthenticated");
         return;
@@ -130,10 +137,14 @@ export function usePaymentResult(
         clearTimeout(timeoutId);
       }
     };
-  }, [normalizedOrderId, clearCart, checkNonce]);
+  }, [authStatus, normalizedOrderId, clearCart, checkNonce]);
 
   const resolvedViewState: PaymentResultViewState = normalizedOrderId
-    ? viewState
+    ? authStatus === "loading"
+      ? connectionError
+        ? "error"
+        : "loading"
+      : viewState
     : "missing_order";
 
   return {

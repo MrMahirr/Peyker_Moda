@@ -267,16 +267,20 @@ export interface Order {
   }>;
 }
 
-export interface StoreUser {
-  id?: string;
-  firstName?: string;
-  lastName?: string;
-  email?: string;
-  phone?: string;
-  marketingConsent?: boolean;
+export interface StoreCustomer {
+  id: string;
+  firstName: string;
+  lastName: string;
+  email: string;
+  phone: string | null;
+  emailVerified: boolean;
+  hasPassword: boolean;
+  marketingConsent: boolean;
   kvkkAcknowledgedAt?: string | null;
   marketingConsentAt?: string | null;
 }
+
+export type StoreUser = StoreCustomer;
 
 export interface TrackedOrder {
   id: string;

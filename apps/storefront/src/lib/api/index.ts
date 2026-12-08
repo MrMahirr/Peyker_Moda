@@ -3,6 +3,13 @@ export * from "./types";
 export { ApiError, isApiError } from "./apiError";
 export type { ApiErrorData } from "./apiError";
 export { API_BASE_URL } from "./config";
+export { authFetch } from "./http";
+export type {
+  ChangePasswordPayload,
+  DeleteAccountPayload,
+  ProfilePayload,
+  RegisterPayload,
+} from "./authService";
 
 import { addressService } from "./addressService";
 import { authService } from "./authService";

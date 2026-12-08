@@ -11,6 +11,7 @@ import {
   createAuthThrottleSkipIf,
 } from './auth-throttle.decorator';
 import { StorefrontController } from '../../modules/storefront/storefront.controller';
+import { StorefrontAuthController } from '../../modules/storefront/auth/storefront-auth.controller';
 import { AuthController } from '../../modules/auth/auth.controller';
 
 const createMockContext = (
@@ -78,8 +79,8 @@ describe('AuthThrottle decorator & scoped auth throttler (A5)', () => {
     }
   });
 
-  it('enforces the 5/min auth throttler on @AuthThrottle-decorated storefront login', async () => {
-    const ctx = createMockContext(StorefrontController, 'login');
+  it('enforces the 5/min auth throttler on @AuthThrottle-decorated storefront register', async () => {
+    const ctx = createMockContext(StorefrontAuthController, 'register');
 
     for (let i = 0; i < 5; i += 1) {
       await expect(guard.canActivate(ctx)).resolves.toBe(true);
@@ -90,9 +91,15 @@ describe('AuthThrottle decorator & scoped auth throttler (A5)', () => {
 
   it('marks storefront auth endpoints and admin login/register with @AuthThrottle()', () => {
     const authHandlers = [
-      StorefrontController.prototype.login,
-      StorefrontController.prototype.register,
-      StorefrontController.prototype.loginGoogle,
+      StorefrontAuthController.prototype.login,
+      StorefrontAuthController.prototype.register,
+      StorefrontAuthController.prototype.loginGoogle,
+      StorefrontAuthController.prototype.forgotPassword,
+      StorefrontAuthController.prototype.resetPassword,
+      StorefrontAuthController.prototype.verifyEmail,
+      StorefrontAuthController.prototype.resendVerificationEmail,
+      StorefrontAuthController.prototype.changePassword,
+      StorefrontAuthController.prototype.deleteProfile,
       AuthController.prototype.login,
       AuthController.prototype.register,
     ];
@@ -100,6 +107,13 @@ describe('AuthThrottle decorator & scoped auth throttler (A5)', () => {
     for (const handler of authHandlers) {
       expect(Reflect.getMetadata(AUTH_THROTTLE_KEY, handler)).toBe(true);
     }
+
+    expect(
+      Reflect.getMetadata(
+        AUTH_THROTTLE_KEY,
+        StorefrontAuthController.prototype.refresh,
+      ),
+    ).toBeUndefined();
 
     expect(
       Reflect.getMetadata(

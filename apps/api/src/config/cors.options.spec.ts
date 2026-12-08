@@ -30,7 +30,7 @@ describe('CORS configuration (cors.options.ts)', () => {
       methods: 'GET,HEAD,PUT,PATCH,POST,DELETE,OPTIONS',
       credentials: true,
       allowedHeaders:
-        'Content-Type,Accept,Authorization,X-Requested-With,Idempotency-Key',
+        'Content-Type,Accept,Authorization,X-Requested-With,Idempotency-Key,X-PM-Auth',
       exposedHeaders: CORS_EXPOSED_HEADERS,
     });
     expect(options.exposedHeaders).toEqual(

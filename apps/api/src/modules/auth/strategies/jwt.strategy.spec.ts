@@ -1,5 +1,6 @@
 import { UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { JwtService } from '@nestjs/jwt';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { TOKEN_TYPE } from '../auth.constants';
 import { JwtStrategy } from './jwt.strategy';
@@ -80,5 +81,29 @@ describe('JwtStrategy', () => {
       }),
     ).rejects.toThrow(UnauthorizedException);
     expect(mockPrismaService.user.findUnique).not.toHaveBeenCalled();
+  });
+
+  it('rejects customer JWT payloads and customer tokens signed with CUSTOMER_JWT_SECRET', async () => {
+    await expect(
+      strategy.validate({
+        sub: 'customer-1',
+        typ: 'customer',
+        sid: 'session-1',
+      } as unknown as Parameters<JwtStrategy['validate']>[0]),
+    ).rejects.toThrow(UnauthorizedException);
+    expect(mockPrismaService.user.findUnique).not.toHaveBeenCalled();
+
+    const adminSecret = 'admin-secret-at-least-32-characters-long-1111';
+    const customerSecret = 'customer-secret-at-least-32-characters-long-2222';
+    const customerJwtService = new JwtService({ secret: customerSecret });
+    const adminJwtService = new JwtService({ secret: adminSecret });
+
+    const customerToken = customerJwtService.sign({
+      sub: 'customer-1',
+      typ: 'customer',
+      sid: 'session-1',
+    });
+
+    expect(() => adminJwtService.verify(customerToken)).toThrow();
   });
 });

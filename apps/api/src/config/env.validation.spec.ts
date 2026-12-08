@@ -1,10 +1,12 @@
-import { validate } from './env.validation';
+import { buildCustomerRefreshCookiePath } from './app.config';
+import { DEFAULT_STOREFRONT_URL, validate } from './env.validation';
 
 describe('Environment Validation', () => {
   const validConfig = {
     NODE_ENV: 'development',
     PORT: '3000',
     JWT_SECRET: 'super-secret-key-change-in-production-long-enough',
+    CUSTOMER_JWT_SECRET: 'customer-secret-key-different-and-long-enough-32',
     DATABASE_URL: 'postgresql://user:pass@localhost:5432/db',
     ADMIN_EMAIL: 'admin@peyker.com',
     ADMIN_PASSWORD: 'securePassword123',
@@ -34,6 +36,7 @@ describe('Environment Validation', () => {
     const invalidConfig = {
       ...validConfig,
       NODE_ENV: 'production',
+      STOREFRONT_URL: 'https://peykermoda.com',
       ADMIN_PASSWORD: 'Admin123!',
     };
     expect(() => validate(invalidConfig)).toThrow(
@@ -45,6 +48,7 @@ describe('Environment Validation', () => {
     const invalidConfig = {
       ...validConfig,
       NODE_ENV: 'production',
+      STOREFRONT_URL: 'https://peykermoda.com',
       JWT_SECRET: 'super-secret-key-change-in-production',
     };
     expect(() => validate(invalidConfig)).toThrow(
@@ -88,5 +92,90 @@ describe('Environment Validation', () => {
     expect(() => validate({ ...validConfig, TRUST_PROXY_HOPS: 'abc' })).toThrow(
       'Invalid environment variables',
     );
+  });
+
+  it('requires CUSTOMER_JWT_SECRET >= 32 chars and distinct from JWT_SECRET, with expected defaults', () => {
+    const valid = validate(validConfig);
+    expect(valid.CUSTOMER_JWT_EXPIRES_IN).toBe('15m');
+    expect(valid.CUSTOMER_REFRESH_TTL_DAYS).toBe(30);
+
+    const { CUSTOMER_JWT_SECRET: _missing, ...withoutCustomerSecret } =
+      validConfig;
+    expect(() => validate(withoutCustomerSecret)).toThrow(
+      'Invalid environment variables',
+    );
+
+    expect(() =>
+      validate({ ...validConfig, CUSTOMER_JWT_SECRET: 'too-short-secret' }),
+    ).toThrow('Invalid environment variables');
+
+    expect(() =>
+      validate({
+        ...validConfig,
+        CUSTOMER_JWT_SECRET: validConfig.JWT_SECRET,
+      }),
+    ).toThrow('Invalid environment variables');
+
+    expect(() =>
+      validate({
+        ...validConfig,
+        NODE_ENV: 'production',
+        STOREFRONT_URL: 'https://peykermoda.com',
+        CUSTOMER_JWT_SECRET: 'super-secret-key-change-in-production',
+      }),
+    ).toThrow('Insecure JWT secret in production');
+
+    const custom = validate({
+      ...validConfig,
+      CUSTOMER_JWT_EXPIRES_IN: '10m',
+      CUSTOMER_REFRESH_TTL_DAYS: '14',
+    });
+    expect(custom.CUSTOMER_JWT_EXPIRES_IN).toBe('10m');
+    expect(custom.CUSTOMER_REFRESH_TTL_DAYS).toBe(14);
+
+    expect(() =>
+      validate({ ...validConfig, CUSTOMER_REFRESH_TTL_DAYS: '0' }),
+    ).toThrow('Invalid environment variables');
+  });
+
+  it('defaults STOREFRONT_URL to http://localhost:3500 in development and requires valid https:// URL in production (O4)', () => {
+    expect(DEFAULT_STOREFRONT_URL).toBe('http://localhost:3500');
+    expect(validate(validConfig).STOREFRONT_URL).toBe(DEFAULT_STOREFRONT_URL);
+    expect(
+      validate({ ...validConfig, STOREFRONT_URL: '' }).STOREFRONT_URL,
+    ).toBe('http://localhost:3500');
+
+    // Production: missing or empty STOREFRONT_URL rejected
+    expect(() => validate({ ...validConfig, NODE_ENV: 'production' })).toThrow(
+      'Invalid environment variables',
+    );
+    expect(() =>
+      validate({ ...validConfig, NODE_ENV: 'production', STOREFRONT_URL: '' }),
+    ).toThrow('Invalid environment variables');
+
+    // Production: non-https URL rejected
+    expect(() =>
+      validate({
+        ...validConfig,
+        NODE_ENV: 'production',
+        STOREFRONT_URL: 'http://peykermoda.com',
+      }),
+    ).toThrow('Invalid environment variables');
+
+    // Production: valid https URL accepted
+    const prod = validate({
+      ...validConfig,
+      NODE_ENV: 'production',
+      STOREFRONT_URL: 'https://peykermoda.com',
+    });
+    expect(prod.STOREFRONT_URL).toBe('https://peykermoda.com');
+  });
+
+  it('derives customer refresh cookie path from configured API prefix', () => {
+    expect(buildCustomerRefreshCookiePath()).toBe('/api/store/auth');
+    expect(buildCustomerRefreshCookiePath('api')).toBe('/api/store/auth');
+    expect(buildCustomerRefreshCookiePath('/v2/')).toBe('/v2/store/auth');
+    expect(buildCustomerRefreshCookiePath('v1/api')).toBe('/v1/api/store/auth');
+    expect(buildCustomerRefreshCookiePath('')).toBe('/store/auth');
   });
 });

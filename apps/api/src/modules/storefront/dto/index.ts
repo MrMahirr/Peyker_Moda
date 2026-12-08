@@ -33,6 +33,11 @@ import {
   MAX_CART_LINES,
   ORDER_NUMBER_REGEX,
 } from '../storefront.constants';
+import {
+  CUSTOMER_DELETE_CONFIRMATION,
+  CUSTOMER_DELETE_CONFIRMATION_INVALID_MESSAGE,
+} from '../auth/customer-auth.constants';
+import { normalizeCustomerDeleteConfirmation } from '../auth/customer-auth-cookie.util';
 
 const PreserveRawInput = () =>
   Transform(
@@ -395,6 +400,72 @@ export class GoogleLoginDto {
       'Ticari elektronik ileti izni geçerli bir boolean değer olmalıdır.',
   })
   marketingConsent?: boolean;
+}
+
+export class CustomerForgotPasswordDto {
+  @ApiProperty({ example: 'musteri@example.com' })
+  @TrimString()
+  @IsEmail({}, { message: 'Geçerli bir e-posta adresi giriniz' })
+  @MaxLength(254, { message: 'E-posta en fazla 254 karakter olabilir' })
+  email: string;
+}
+
+export class CustomerResetPasswordDto {
+  @ApiProperty({ example: 'raw-reset-token' })
+  @TrimString()
+  @IsString({ message: 'Sıfırlama bağlantısı geçersiz' })
+  @IsNotEmpty({ message: 'Sıfırlama bağlantısı zorunludur' })
+  @MaxLength(256, { message: 'Sıfırlama bağlantısı geçersiz' })
+  token: string;
+
+  @ApiProperty({ example: 'YeniSifre123!' })
+  @IsString({ message: 'Şifre metin olmalıdır' })
+  @MinLength(8, { message: 'Şifre en az 8 karakter olmalıdır' })
+  @MaxLength(128, { message: 'Şifre en fazla 128 karakter olabilir' })
+  password: string;
+}
+
+export class CustomerVerifyEmailDto {
+  @ApiProperty({ example: 'raw-verify-token' })
+  @TrimString()
+  @IsString({ message: 'Doğrulama bağlantısı geçersiz' })
+  @IsNotEmpty({ message: 'Doğrulama bağlantısı zorunludur' })
+  @MaxLength(256, { message: 'Doğrulama bağlantısı geçersiz' })
+  token: string;
+}
+
+export class ChangeCustomerPasswordDto {
+  @ApiPropertyOptional({ example: 'MevcutSifre123!' })
+  @IsOptional()
+  @IsString({ message: 'Mevcut şifre metin olmalıdır' })
+  @MaxLength(128, { message: 'Mevcut şifre en fazla 128 karakter olabilir' })
+  currentPassword?: string;
+
+  @ApiProperty({ example: 'YeniSifre123!' })
+  @IsString({ message: 'Yeni şifre metin olmalıdır' })
+  @MinLength(8, { message: 'Yeni şifre en az 8 karakter olmalıdır' })
+  @MaxLength(128, { message: 'Yeni şifre en fazla 128 karakter olabilir' })
+  newPassword: string;
+}
+
+export class DeleteCustomerAccountDto {
+  @ApiProperty({ example: CUSTOMER_DELETE_CONFIRMATION })
+  @Transform(({ value }) =>
+    typeof value === 'string'
+      ? normalizeCustomerDeleteConfirmation(value)
+      : value,
+  )
+  @IsString({ message: CUSTOMER_DELETE_CONFIRMATION_INVALID_MESSAGE })
+  @Equals(CUSTOMER_DELETE_CONFIRMATION, {
+    message: CUSTOMER_DELETE_CONFIRMATION_INVALID_MESSAGE,
+  })
+  confirmation: string;
+
+  @ApiPropertyOptional({ example: 'Sifre123!' })
+  @IsOptional()
+  @IsString({ message: 'Şifre metin olmalıdır' })
+  @MaxLength(128, { message: 'Şifre en fazla 128 karakter olabilir' })
+  password?: string;
 }
 
 export class UpdateCustomerProfileDto {

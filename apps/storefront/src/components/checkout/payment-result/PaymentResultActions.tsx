@@ -7,6 +7,7 @@ import {
   Loader2,
   LogIn,
   RefreshCw,
+  Search,
   ShoppingBag,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -17,6 +18,7 @@ interface PaymentResultActionsProps {
   canRetryPayment: boolean;
   isRetryingPayment: boolean;
   isNotFound: boolean;
+  isGuest?: boolean;
   loginHref: string;
   onRetryPayment: () => void;
   onRecheckStatus: () => void;
@@ -32,16 +34,23 @@ export function PaymentResultActions({
   canRetryPayment,
   isRetryingPayment,
   isNotFound,
+  isGuest = false,
   loginHref,
   onRetryPayment,
   onRecheckStatus,
 }: PaymentResultActionsProps) {
+  const ordersHref = isGuest ? "/siparis-takip" : "/profil?tab=orders";
+  const ordersActionLabel = isGuest ? "Siparişi Takip Et" : "Siparişlerime Git";
+  const ordersSecondaryLabel = isGuest
+    ? "Sipariş Takibi Sayfasına Git"
+    : "Siparişlerim Sayfasına Git";
+
   if (viewState === "loading" || viewState === "pending") {
     return (
       <div className="flex flex-col gap-3">
-        <Link href="/profil?tab=orders" className="w-full">
+        <Link href={ordersHref} className="w-full">
           <Button variant="outline" className={SECONDARY_BTN_CLASS}>
-            Siparişlerim Sayfasına Git
+            {ordersSecondaryLabel}
           </Button>
         </Link>
       </div>
@@ -51,9 +60,9 @@ export function PaymentResultActions({
   if (viewState === "pending_timeout") {
     return (
       <div className="flex flex-col gap-3">
-        <Link href="/profil?tab=orders" className="w-full">
+        <Link href={ordersHref} className="w-full">
           <Button className={PRIMARY_BTN_CLASS}>
-            Siparişlerime Git
+            {ordersActionLabel}
             <ArrowRight className="ml-2 h-4 w-4" aria-hidden="true" />
           </Button>
         </Link>
@@ -73,9 +82,9 @@ export function PaymentResultActions({
   if (viewState === "paid") {
     return (
       <div className="flex flex-col gap-3">
-        <Link href="/profil?tab=orders" className="w-full">
+        <Link href={ordersHref} className="w-full">
           <Button className={PRIMARY_BTN_CLASS}>
-            Siparişlerime Git
+            {ordersActionLabel}
             <ArrowRight className="ml-2 h-4 w-4" aria-hidden="true" />
           </Button>
         </Link>
@@ -131,9 +140,9 @@ export function PaymentResultActions({
             Sepete Dön
           </Button>
         </Link>
-        <Link href="/profil?tab=orders" className="w-full">
+        <Link href={ordersHref} className="w-full">
           <Button variant="outline" className={SECONDARY_BTN_CLASS}>
-            Siparişlerime Git
+            {ordersActionLabel}
           </Button>
         </Link>
       </div>
@@ -158,6 +167,44 @@ export function PaymentResultActions({
     );
   }
 
+  if (viewState === "guest_lookup_required") {
+    return (
+      <div className="flex flex-col gap-3">
+        <Link href="/siparis-takip" className="w-full">
+          <Button className={PRIMARY_BTN_CLASS}>
+            <Search className="mr-2 h-4 w-4" aria-hidden="true" />
+            Sipariş Takibi
+          </Button>
+        </Link>
+        <Link href={loginHref} className="w-full">
+          <Button variant="outline" className={SECONDARY_BTN_CLASS}>
+            <LogIn className="mr-2 h-4 w-4" aria-hidden="true" />
+            Giriş yap
+          </Button>
+        </Link>
+      </div>
+    );
+  }
+
+  if (viewState === "guest_session_expired") {
+    return (
+      <div className="flex flex-col gap-3">
+        <Link href="/siparis-takip" className="w-full">
+          <Button className={PRIMARY_BTN_CLASS}>
+            <Search className="mr-2 h-4 w-4" aria-hidden="true" />
+            Sipariş Takibi ile Devam Et
+          </Button>
+        </Link>
+        <Link href={loginHref} className="w-full">
+          <Button variant="outline" className={SECONDARY_BTN_CLASS}>
+            <LogIn className="mr-2 h-4 w-4" aria-hidden="true" />
+            Giriş yap
+          </Button>
+        </Link>
+      </div>
+    );
+  }
+
   if (viewState === "unauthenticated") {
     return (
       <div className="flex flex-col gap-3">
@@ -167,9 +214,9 @@ export function PaymentResultActions({
             Giriş Yap
           </Button>
         </Link>
-        <Link href="/profil?tab=orders" className="w-full">
+        <Link href="/siparis-takip" className="w-full">
           <Button variant="outline" className={SECONDARY_BTN_CLASS}>
-            Siparişlerim
+            Misafir Sipariş Takibi
           </Button>
         </Link>
       </div>
@@ -179,15 +226,34 @@ export function PaymentResultActions({
   if (viewState === "missing_order") {
     return (
       <div className="flex flex-col gap-3">
-        <Link href="/profil?tab=orders" className="w-full">
+        <Link href={ordersHref} className="w-full">
           <Button className={PRIMARY_BTN_CLASS}>
-            Siparişlerime Git
+            {ordersActionLabel}
             <ArrowRight className="ml-2 h-4 w-4" aria-hidden="true" />
           </Button>
         </Link>
         <Link href="/" className="w-full">
           <Button variant="outline" className={SECONDARY_BTN_CLASS}>
             Alışverişe Devam Et
+          </Button>
+        </Link>
+      </div>
+    );
+  }
+
+  if (isNotFound && !isGuest) {
+    return (
+      <div className="flex flex-col gap-3">
+        <Link href="/siparis-takip" className="w-full">
+          <Button className={PRIMARY_BTN_CLASS}>
+            <Search className="mr-2 h-4 w-4" aria-hidden="true" />
+            Sipariş Takibi
+          </Button>
+        </Link>
+        <Link href={ordersHref} className="w-full">
+          <Button variant="outline" className={SECONDARY_BTN_CLASS}>
+            {ordersActionLabel}
+            <ArrowRight className="ml-2 h-4 w-4" aria-hidden="true" />
           </Button>
         </Link>
       </div>
@@ -206,12 +272,12 @@ export function PaymentResultActions({
           Tekrar Kontrol Et
         </Button>
       )}
-      <Link href="/profil?tab=orders" className="w-full">
+      <Link href={ordersHref} className="w-full">
         <Button
           variant={isNotFound ? "default" : "outline"}
           className={isNotFound ? PRIMARY_BTN_CLASS : SECONDARY_BTN_CLASS}
         >
-          Siparişlerime Git
+          {ordersActionLabel}
           <ArrowRight className="ml-2 h-4 w-4" aria-hidden="true" />
         </Button>
       </Link>

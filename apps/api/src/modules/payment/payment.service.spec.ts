@@ -887,6 +887,102 @@ describe('PaymentService, PaymentController & IyzicoPaymentProvider (C1, L5, D2)
         }),
       });
     });
+
+    it('allows payment-session actor only for matching guest order (password=null, googleId=null) and forbids mismatches or credentialed accounts (ÖD-Y6)', async () => {
+      const guestOrder = {
+        id: 'order-guest-1',
+        customerId: 'cust-guest-1',
+        status: OrderStatus.PENDING,
+        paymentStatus: PaymentStatus.PENDING,
+        totalAmount: 200,
+        paidAmount: 0,
+        reservationExpiresAt: new Date(Date.now() + 60 * 60_000),
+        shippingAddress: {
+          fullName: 'Misafir Kullanıcı',
+          phone: '+905551234567',
+          email: 'guest@example.com',
+          address: 'Moda Cd. No:10',
+          district: 'Kadıköy',
+          city: 'Istanbul',
+        },
+        customer: {
+          id: 'cust-guest-1',
+          firstName: 'Misafir',
+          lastName: 'Kullanıcı',
+          email: 'guest@example.com',
+          phone: '+905551234567',
+          password: null,
+          googleId: null,
+        },
+        items: [],
+      };
+
+      prisma.order.findUnique.mockResolvedValueOnce(guestOrder);
+      const res = await service.initializePayment('order-guest-1', '10.0.0.9', {
+        kind: 'payment-session',
+        orderId: 'order-guest-1',
+      });
+      expect(res).toEqual({
+        token: 'iyz-cf-token-1',
+        paymentPageUrl: 'https://sandbox-cpp.iyzipay.com?token=iyz-cf-token-1',
+      });
+
+      // Mismatched orderId -> ForbiddenException
+      provider.initializePayment.mockClear();
+      prisma.order.findUnique.mockResolvedValueOnce(guestOrder);
+      await expect(
+        service.initializePayment('order-guest-1', '10.0.0.9', {
+          kind: 'payment-session',
+          orderId: 'order-other-2',
+        }),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+      expect(provider.initializePayment).not.toHaveBeenCalled();
+
+      // Credentialed customer (password set) -> ForbiddenException
+      prisma.order.findUnique.mockResolvedValueOnce({
+        ...guestOrder,
+        customer: {
+          ...guestOrder.customer,
+          password: '$2a$12$hashedpassword',
+          googleId: null,
+        },
+      });
+      await expect(
+        service.initializePayment('order-guest-1', '10.0.0.9', {
+          kind: 'payment-session',
+          orderId: 'order-guest-1',
+        }),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+
+      // Credentialed customer (googleId set) -> ForbiddenException
+      prisma.order.findUnique.mockResolvedValueOnce({
+        ...guestOrder,
+        customer: {
+          ...guestOrder.customer,
+          password: null,
+          googleId: 'google-sub-123',
+        },
+      });
+      await expect(
+        service.initializePayment('order-guest-1', '10.0.0.9', {
+          kind: 'payment-session',
+          orderId: 'order-guest-1',
+        }),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+
+      // Missing customer row -> ForbiddenException
+      prisma.order.findUnique.mockResolvedValueOnce({
+        ...guestOrder,
+        customer: null,
+      });
+      await expect(
+        service.initializePayment('order-guest-1', '10.0.0.9', {
+          kind: 'payment-session',
+          orderId: 'order-guest-1',
+        }),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+      expect(provider.initializePayment).not.toHaveBeenCalled();
+    });
   });
 
   describe('#3, #5, #8 - payment config, concurrent cancel refund guard & callback redirects', () => {

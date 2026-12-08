@@ -124,13 +124,13 @@ describe('AuthThrottle decorator & scoped auth throttler (A5)', () => {
     expect(
       Reflect.getMetadata(
         AUTH_THROTTLE_KEY,
-        StorefrontController.prototype.trackOrder,
+        StorefrontController.prototype.requestOrderTrackCode,
       ),
     ).toBeUndefined();
     expect(
       Reflect.getMetadata(
         'THROTTLER:SKIPauth',
-        StorefrontController.prototype.trackOrder,
+        StorefrontController.prototype.requestOrderTrackCode,
       ),
     ).toBeUndefined();
   });

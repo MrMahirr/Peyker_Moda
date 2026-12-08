@@ -1,4 +1,9 @@
 import { redirectToLogin } from "@/lib/auth/navigation";
+import { getAccessToken } from "@/lib/auth/tokenStore";
+import {
+  clearPaymentSessionToken,
+  getPaymentSessionToken,
+} from "@/lib/payment/paymentSession";
 import {
   ApiError,
   createApiErrorFromPayload,
@@ -17,17 +22,25 @@ import {
   InvoiceDownloadResult,
   Order,
   OrderContractResponse,
+  PaymentAuthOptions,
   PaymentState,
   PaymentStatusInfo,
+  RequestOrderTrackingCodePayload,
   ReturnRequestPayload,
   ReturnResponse,
   TrackedOrder,
+  TrackedOrderItem,
+  VerifyOrderTrackingCodePayload,
 } from "./types";
 
-const ORDER_TRACK_NOT_FOUND_MESSAGE =
-  "Sipariş bulunamadı. Sipariş numarası ve telefonu kontrol edin.";
-const ORDER_TRACK_UNAVAILABLE_MESSAGE =
-  "Şu anda sorgulanamıyor, lütfen tekrar deneyin.";
+export const ORDER_TRACK_VERIFY_FAILED_MESSAGE =
+  "Doğrulama kodu geçersiz veya süresi dolmuş.";
+export const ORDER_TRACK_RATE_LIMIT_MESSAGE =
+  "Çok fazla deneme yaptınız. Lütfen biraz sonra tekrar deneyin.";
+export const ORDER_TRACK_UNAVAILABLE_MESSAGE =
+  "Sipariş takibi şu anda kullanılamıyor. Lütfen daha sonra tekrar deneyin.";
+export const ORDER_TRACK_TURNSTILE_FAILED_MESSAGE =
+  "Güvenlik doğrulaması başarısız oldu. Lütfen tekrar deneyin.";
 
 function parseInvoiceFilename(
   contentDisposition: string | null,
@@ -61,13 +74,23 @@ function parseInvoiceFilename(
 }
 
 export const orderService = {
-  async trackOrder(orderNumber: string, phone: string): Promise<TrackedOrder> {
+  async requestTrackingCode(
+    payload: RequestOrderTrackingCodePayload,
+  ): Promise<{ ok: true }> {
+    const body: Record<string, string> = {
+      orderNumber: payload.orderNumber.trim().toUpperCase(),
+      email: payload.email.trim(),
+    };
+    if (payload.turnstileToken?.trim()) {
+      body.turnstileToken = payload.turnstileToken.trim();
+    }
+
     let response: Response;
     try {
-      response = await fetch(`${API_BASE_URL}/store/orders/track`, {
+      response = await fetch(`${API_BASE_URL}/store/orders/track/request-code`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ orderNumber, phone }),
+        body: JSON.stringify(body),
         cache: "no-store",
       });
     } catch {
@@ -79,35 +102,130 @@ export const orderService = {
 
     const raw = await safeParseJson(response);
 
-    if (response.status === 404) {
+    if (!response.ok) {
+      if (response.status === 403) {
+        throw createApiErrorFromPayload(
+          403,
+          raw,
+          ORDER_TRACK_TURNSTILE_FAILED_MESSAGE,
+        );
+      }
+      if (response.status === 429) {
+        throw createApiErrorFromPayload(
+          429,
+          raw,
+          ORDER_TRACK_RATE_LIMIT_MESSAGE,
+        );
+      }
+      if (response.status === 503) {
+        throw createApiErrorFromPayload(
+          503,
+          raw,
+          ORDER_TRACK_UNAVAILABLE_MESSAGE,
+        );
+      }
       throw createApiErrorFromPayload(
-        404,
+        response.status,
         raw,
-        ORDER_TRACK_NOT_FOUND_MESSAGE,
+        ORDER_TRACK_UNAVAILABLE_MESSAGE,
       );
     }
 
-    if (!response.ok) {
+    return { ok: true };
+  },
+
+  async verifyTrackingCode(
+    payload: VerifyOrderTrackingCodePayload,
+  ): Promise<TrackedOrder> {
+    let response: Response;
+    try {
+      response = await fetch(`${API_BASE_URL}/store/orders/track/verify`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          orderNumber: payload.orderNumber.trim().toUpperCase(),
+          email: payload.email.trim(),
+          code: payload.code.trim(),
+        }),
+        cache: "no-store",
+      });
+    } catch {
       throw new ApiError({
-        status: response.status,
+        status: 0,
         message: ORDER_TRACK_UNAVAILABLE_MESSAGE,
       });
     }
 
-    const payload = unwrapApiData<
-      TrackedOrder & { totalAmount?: number | string }
+    const raw = await safeParseJson(response);
+
+    if (!response.ok) {
+      if (response.status === 400) {
+        throw createApiErrorFromPayload(
+          400,
+          raw,
+          ORDER_TRACK_VERIFY_FAILED_MESSAGE,
+        );
+      }
+      if (response.status === 429) {
+        throw createApiErrorFromPayload(
+          429,
+          raw,
+          ORDER_TRACK_RATE_LIMIT_MESSAGE,
+        );
+      }
+      if (response.status === 503) {
+        throw createApiErrorFromPayload(
+          503,
+          raw,
+          ORDER_TRACK_UNAVAILABLE_MESSAGE,
+        );
+      }
+      throw createApiErrorFromPayload(
+        response.status,
+        raw,
+        ORDER_TRACK_UNAVAILABLE_MESSAGE,
+      );
+    }
+
+    const data = unwrapApiData<
+      TrackedOrder & {
+        totalAmount?: number | string;
+        items?: Array<
+          TrackedOrderItem & { price?: number | string; product?: string | null }
+        >;
+      }
     >(raw);
 
-    if (!payload) {
+    if (!data || !data.id) {
       throw new ApiError({
-        status: 404,
-        message: ORDER_TRACK_NOT_FOUND_MESSAGE,
+        status: 400,
+        message: ORDER_TRACK_VERIFY_FAILED_MESSAGE,
       });
     }
 
+    const normalizedItems: TrackedOrderItem[] | undefined = Array.isArray(
+      data.items,
+    )
+      ? data.items.map((item) => ({
+          ...item,
+          name: item.name ?? item.product ?? undefined,
+          price: Number(item.price ?? 0),
+          quantity: Number(item.quantity ?? 0),
+        }))
+      : undefined;
+
+    const paymentSessionToken =
+      typeof data.paymentSessionToken === "string" &&
+      data.paymentSessionToken.trim().length > 0
+        ? data.paymentSessionToken.trim()
+        : undefined;
+
     return {
-      ...payload,
-      total: Number(payload.totalAmount ?? payload.total ?? 0),
+      ...data,
+      total: Number(data.totalAmount ?? data.total ?? 0),
+      trackingNumber: data.trackingNumber ?? data.cargoTrackingCode ?? null,
+      items: normalizedItems,
+      ...(paymentSessionToken ? { paymentSessionToken } : {}),
     };
   },
 
@@ -127,16 +245,51 @@ export const orderService = {
     return Array.isArray(data) ? data : [];
   },
 
-  async getPaymentStatus(orderId: string): Promise<PaymentStatusInfo | null> {
-    const response = await authFetch(
-      `${API_BASE_URL}/store/orders/${encodeURIComponent(orderId)}/payment-status`,
-      {
-        method: "GET",
-        cache: "no-store",
-      },
-    );
+  async getPaymentStatus(
+    orderId: string,
+    options?: PaymentAuthOptions,
+  ): Promise<PaymentStatusInfo | null> {
+    const hasAccessToken = Boolean(getAccessToken());
+    const explicitGuestToken = options?.paymentSessionToken?.trim() || null;
+    const shouldUsePaymentSession =
+      Boolean(explicitGuestToken) ||
+      Boolean(options?.isGuest) ||
+      (!hasAccessToken && Boolean(getPaymentSessionToken(orderId)));
+
+    let response: Response;
+
+    if (shouldUsePaymentSession) {
+      const sessionToken =
+        explicitGuestToken || getPaymentSessionToken(orderId);
+      if (!sessionToken) {
+        return null;
+      }
+
+      // Guest payment status calls MUST send X-Payment-Session and NO Authorization header.
+      response = await fetch(
+        `${API_BASE_URL}/store/orders/${encodeURIComponent(orderId)}/payment-status`,
+        {
+          method: "GET",
+          headers: {
+            "X-Payment-Session": sessionToken,
+          },
+          cache: "no-store",
+        },
+      );
+    } else {
+      response = await authFetch(
+        `${API_BASE_URL}/store/orders/${encodeURIComponent(orderId)}/payment-status`,
+        {
+          method: "GET",
+          cache: "no-store",
+        },
+      );
+    }
 
     if (response.status === 401) {
+      if (shouldUsePaymentSession) {
+        clearPaymentSessionToken(orderId);
+      }
       return null;
     }
 

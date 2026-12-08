@@ -292,4 +292,6 @@ export class ValidateCouponDto {
 
 export type ValidateCouponInput = ValidateCouponDto & {
   customerId?: string;
+  customerEmail?: string | null;
+  customerPhone?: string | null;
 };

@@ -26,6 +26,28 @@ function isValidTimeZone(tz: string): boolean {
 const emptyStringToUndefined = (val: unknown) =>
   typeof val === 'string' && val.trim() === '' ? undefined : val;
 
+const parseEnvBoolean = (val: unknown) => {
+  if (val === undefined || val === null) {
+    return undefined;
+  }
+  if (typeof val === 'boolean') {
+    return val;
+  }
+  if (typeof val === 'string') {
+    const normalized = val.trim().toLowerCase();
+    if (normalized === '') {
+      return undefined;
+    }
+    if (normalized === 'true') {
+      return true;
+    }
+    if (normalized === 'false') {
+      return false;
+    }
+  }
+  return val;
+};
+
 export const envSchema = z
   .object({
     NODE_ENV: z
@@ -123,6 +145,20 @@ export const envSchema = z
       z.coerce.number().int().positive().optional(),
     ),
 
+    // Cloudflare Turnstile (bot protection)
+    TURNSTILE_SECRET_KEY: z.preprocess(
+      emptyStringToUndefined,
+      z.string().optional(),
+    ),
+    TURNSTILE_ALLOWED_HOSTNAMES: z.preprocess(
+      emptyStringToUndefined,
+      z.string().optional(),
+    ),
+    TRUST_CLOUDFLARE_IP: z.preprocess(
+      parseEnvBoolean,
+      z.boolean().default(false),
+    ),
+
     // Business / Localization
     BUSINESS_TIMEZONE: z
       .string()
@@ -169,6 +205,14 @@ export const envSchema = z
             message: 'STOREFRONT_URL must be a valid https URL',
           });
         }
+      }
+
+      if (!data.TURNSTILE_SECRET_KEY) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['TURNSTILE_SECRET_KEY'],
+          message: 'TURNSTILE_SECRET_KEY is required in production',
+        });
       }
     }
   })

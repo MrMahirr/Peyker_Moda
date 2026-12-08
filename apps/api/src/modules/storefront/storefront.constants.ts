@@ -41,8 +41,18 @@ export const CART_ITEMS_UNAVAILABLE_CODE = 'CART_ITEMS_UNAVAILABLE';
 export const CART_ITEMS_UNAVAILABLE_MESSAGE =
   'Sepetinizdeki bazı ürünler artık satın alınamıyor.';
 
-export const TRACK_ORDER_NOT_FOUND_MESSAGE =
-  'Sipariş bulunamadı. Sipariş numarası ve telefonu kontrol edin.';
+export const ORDER_TRACK_OTP_TTL_SECONDS = 10 * 60;
+export const ORDER_TRACK_OTP_COOLDOWN_SECONDS = 60;
+export const ORDER_TRACK_OTP_MAX_ATTEMPTS = 5;
+export const ORDER_TRACK_OTP_DAILY_QUOTA = 5;
+export const ORDER_TRACK_OTP_DAILY_QUOTA_TTL_SECONDS = 24 * 60 * 60;
+export const ORDER_TRACK_OTP_MIN_RESPONSE_MS = 200;
+
+export const ORDER_TRACK_VERIFY_FAILED_MESSAGE =
+  'Doğrulama kodu geçersiz veya süresi dolmuş.';
+
+export const ORDER_TRACK_SERVICE_UNAVAILABLE_MESSAGE =
+  'Sipariş takibi şu anda kullanılamıyor. Lütfen daha sonra tekrar deneyin.';
 
 export const PROFILE_PHONE_UPDATE_ERROR_MESSAGE =
   'Telefon numarası güncellenemedi. Lütfen farklı bir numara deneyin veya bizimle iletişime geçin.';

@@ -198,9 +198,12 @@ export const clearCartStorage = (): void => {
   clearPendingPaymentOrderId();
 };
 
+export type PendingPaymentOrderSource = "checkout" | "track";
+
 export interface PendingPaymentOrderRecord {
   orderId: string;
   cartSignature: string | null;
+  source: PendingPaymentOrderSource;
 }
 
 export const readPendingPaymentOrder = (): PendingPaymentOrderRecord | null => {
@@ -217,12 +220,15 @@ export const readPendingPaymentOrder = (): PendingPaymentOrderRecord | null => {
         const parsed = JSON.parse(trimmed) as {
           orderId?: unknown;
           cartSignature?: unknown;
+          source?: unknown;
         } | null;
         if (
           parsed &&
           typeof parsed.orderId === "string" &&
           parsed.orderId.trim()
         ) {
+          const source: PendingPaymentOrderSource =
+            parsed.source === "track" ? "track" : "checkout";
           return {
             orderId: parsed.orderId.trim(),
             cartSignature:
@@ -230,6 +236,7 @@ export const readPendingPaymentOrder = (): PendingPaymentOrderRecord | null => {
               parsed.cartSignature.length > 0
                 ? parsed.cartSignature
                 : null,
+            source,
           };
         }
         return null;
@@ -241,6 +248,7 @@ export const readPendingPaymentOrder = (): PendingPaymentOrderRecord | null => {
     return {
       orderId: trimmed,
       cartSignature: null,
+      source: "checkout",
     };
   } catch {
     return null;
@@ -250,27 +258,34 @@ export const readPendingPaymentOrder = (): PendingPaymentOrderRecord | null => {
 export const writePendingPaymentOrder = (
   orderId: string,
   cartSignature?: string | null,
+  source?: PendingPaymentOrderSource,
 ): void => {
   if (!canUseStorage()) return;
   const normalizedOrderId = orderId.trim();
   if (!normalizedOrderId) return;
+
+  const existing = readPendingPaymentOrder();
+  const isSameExisting = Boolean(
+    existing && existing.orderId === normalizedOrderId,
+  );
 
   let resolvedSignature: string | null =
     typeof cartSignature === "string" && cartSignature.length > 0
       ? cartSignature
       : null;
 
-  if (cartSignature === undefined) {
-    const existing = readPendingPaymentOrder();
-    if (existing && existing.orderId === normalizedOrderId) {
-      resolvedSignature = existing.cartSignature;
-    }
+  if (cartSignature === undefined && isSameExisting && existing) {
+    resolvedSignature = existing.cartSignature;
   }
+
+  const resolvedSource: PendingPaymentOrderSource =
+    source ?? (isSameExisting && existing ? existing.source : "checkout");
 
   try {
     const record: PendingPaymentOrderRecord = {
       orderId: normalizedOrderId,
       cartSignature: resolvedSignature,
+      source: resolvedSource,
     };
     window.sessionStorage.setItem(
       PENDING_PAYMENT_ORDER_ID_KEY,
@@ -287,8 +302,9 @@ export const readPendingPaymentOrderId = (): string | null =>
 export const writePendingPaymentOrderId = (
   orderId: string,
   cartSignature?: string | null,
+  source?: PendingPaymentOrderSource,
 ): void => {
-  writePendingPaymentOrder(orderId, cartSignature);
+  writePendingPaymentOrder(orderId, cartSignature, source);
 };
 
 export const clearPendingPaymentOrderId = (): void => {

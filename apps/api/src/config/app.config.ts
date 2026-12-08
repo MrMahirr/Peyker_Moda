@@ -92,6 +92,15 @@ export default registerAs('app', () => {
     googleClientId: process.env.GOOGLE_CLIENT_ID || '',
     googleClientSecret: process.env.GOOGLE_CLIENT_SECRET || '',
 
+    // Cloudflare Turnstile
+    turnstileSecretKey: process.env.TURNSTILE_SECRET_KEY?.trim() || '',
+    turnstileAllowedHostnames: (process.env.TURNSTILE_ALLOWED_HOSTNAMES || '')
+      .split(',')
+      .map((hostname) => hostname.trim().toLowerCase())
+      .filter(Boolean),
+    trustCloudflareIp:
+      process.env.TRUST_CLOUDFLARE_IP?.trim().toLowerCase() === 'true',
+
     // Business / Localization
     businessTimezone:
       process.env.BUSINESS_TIMEZONE || DEFAULT_BUSINESS_TIMEZONE,

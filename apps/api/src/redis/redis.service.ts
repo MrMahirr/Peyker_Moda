@@ -2,6 +2,26 @@ import { Injectable, OnModuleDestroy, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import Redis from 'ioredis';
 
+const INCREMENT_WITH_EXPIRE_LUA = `
+local current = redis.call('INCR', KEYS[1])
+if current == 1 or redis.call('TTL', KEYS[1]) == -1 then
+  redis.call('EXPIRE', KEYS[1], tonumber(ARGV[1]))
+end
+return current
+`;
+
+const COMPARE_AND_DELETE_LUA = `
+local current = redis.call('GET', KEYS[1])
+if not current or current ~= ARGV[1] then
+  return 0
+end
+redis.call('DEL', KEYS[1])
+if KEYS[2] and KEYS[2] ~= '' then
+  redis.call('DEL', KEYS[2])
+end
+return 1
+`;
+
 @Injectable()
 export class RedisService implements OnModuleDestroy {
   private readonly client: Redis;
@@ -87,6 +107,40 @@ export class RedisService implements OnModuleDestroy {
 
   async increment(key: string): Promise<number> {
     return this.client.incr(key);
+  }
+
+  /**
+   * Anahtarı atomik olarak artırır; ilk artışta (veya TTL yoksa) süreyi aynı Lua adımında atar.
+   */
+  async incrementWithExpire(key: string, ttlSeconds: number): Promise<number> {
+    const result = await this.client.eval(
+      INCREMENT_WITH_EXPIRE_LUA,
+      1,
+      key,
+      String(ttlSeconds),
+    );
+    return Number(result);
+  }
+
+  /**
+   * Anahtarın değeri beklenen değerle eşleşiyorsa atomik olarak siler (isteğe bağlı ikinci anahtarla birlikte).
+   * Eşzamanlı tek kullanımlık tüketim (compare-and-delete) için kullanılır.
+   */
+  async compareAndDelete(
+    key: string,
+    expectedValue: string,
+    extraDeleteKey?: string,
+  ): Promise<boolean> {
+    const result = extraDeleteKey
+      ? await this.client.eval(
+          COMPARE_AND_DELETE_LUA,
+          2,
+          key,
+          extraDeleteKey,
+          expectedValue,
+        )
+      : await this.client.eval(COMPARE_AND_DELETE_LUA, 1, key, expectedValue);
+    return Number(result) === 1;
   }
 
   async expire(key: string, ttlSeconds: number): Promise<void> {

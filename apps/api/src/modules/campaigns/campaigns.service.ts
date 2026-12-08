@@ -16,8 +16,10 @@ import {
 } from './dto';
 import {
   DEFAULT_BUSINESS_TIMEZONE,
+  buildPhoneMatchCandidates,
   endOfBusinessDay,
   fromCents,
+  normalizeEmail,
   startOfBusinessDay,
   toCents,
 } from '../../common/utils';
@@ -482,15 +484,24 @@ export class CampaignsService {
       );
     }
 
-    // Müşteri bazlı kullanım kontrolü (yalnızca iptal edilmemiş siparişler sayılır)
-    if (!isCampaign && validateDto.customerId && coupon.usageLimitPerCustomer) {
-      const customerUsage = await client.order.count({
-        where: {
+    // Müşteri bazlı kullanım kontrolü (misafir/kayıtlı ayrımı nedeniyle aynı normalize e-posta
+    // veya telefon numarasını paylaşan tüm müşteri kayıtlarının iptal edilmemiş siparişleri sayılır)
+    const hasCustomerIdentity = Boolean(
+      validateDto.customerId ||
+        normalizeEmail(validateDto.customerEmail) ||
+        (typeof validateDto.customerPhone === 'string' &&
+          validateDto.customerPhone.trim().length > 0),
+    );
+    if (!isCampaign && hasCustomerIdentity && coupon.usageLimitPerCustomer) {
+      const customerUsage = await this.countCustomerCouponUsage(
+        client,
+        coupon.code,
+        {
           customerId: validateDto.customerId,
-          couponCode: coupon.code,
-          status: { not: OrderStatus.CANCELLED },
+          email: validateDto.customerEmail,
+          phone: validateDto.customerPhone,
         },
-      });
+      );
 
       if (customerUsage >= coupon.usageLimitPerCustomer) {
         throw new BadRequestException('Bu kuponu daha fazla kullanamazsınız');
@@ -536,6 +547,102 @@ export class CampaignsService {
   }
 
   /**
+   * Sipariş veren müşterinin (misafir veya kayıtlı) kendisiyle aynı normalize e-posta
+   * veya normalize telefon numarasını paylaşan tüm müşteri kayıtlarındaki iptal edilmemiş
+   * kupon kullanımlarını sayar.
+   */
+  private async countCustomerCouponUsage(
+    client: Prisma.TransactionClient | PrismaService,
+    couponCode: string,
+    identity: {
+      customerId?: string;
+      email?: string | null;
+      phone?: string | null;
+    },
+  ): Promise<number> {
+    const customerIds = new Set<string>();
+    if (identity.customerId) {
+      customerIds.add(identity.customerId);
+    }
+
+    const rawEmails: Array<string | null | undefined> = [identity.email];
+    const rawPhones: Array<string | null | undefined> = [identity.phone];
+
+    if (
+      identity.customerId &&
+      typeof client.customer?.findUnique === 'function'
+    ) {
+      const orderingCustomer = await client.customer.findUnique({
+        where: { id: identity.customerId },
+        select: { email: true, phone: true },
+      });
+      if (orderingCustomer) {
+        rawEmails.push(orderingCustomer.email);
+        rawPhones.push(orderingCustomer.phone);
+      }
+    }
+
+    const normalizedEmails = new Set<string>();
+    for (const rawEmail of rawEmails) {
+      const normalized = normalizeEmail(rawEmail);
+      if (normalized) {
+        normalizedEmails.add(normalized);
+      }
+    }
+
+    const phoneCandidates = new Set<string>();
+    for (const rawPhone of rawPhones) {
+      for (const candidate of buildPhoneMatchCandidates(rawPhone)) {
+        phoneCandidates.add(candidate);
+      }
+      if (typeof rawPhone === 'string') {
+        const digitsOnly = rawPhone.replace(/\D/g, '');
+        if (digitsOnly.length >= 7) {
+          phoneCandidates.add(digitsOnly);
+        }
+      }
+    }
+
+    const contactFilters: Prisma.CustomerWhereInput[] = [];
+    for (const email of normalizedEmails) {
+      contactFilters.push({
+        email: { equals: email, mode: 'insensitive' },
+      });
+    }
+    if (phoneCandidates.size > 0) {
+      contactFilters.push({
+        phone: { in: Array.from(phoneCandidates) },
+      });
+    }
+
+    if (
+      contactFilters.length > 0 &&
+      typeof client.customer?.findMany === 'function'
+    ) {
+      const matchingCustomers = await client.customer.findMany({
+        where: { OR: contactFilters },
+        select: { id: true },
+      });
+      for (const row of matchingCustomers) {
+        customerIds.add(row.id);
+      }
+    }
+
+    if (customerIds.size === 0) {
+      return 0;
+    }
+
+    const ids = Array.from(customerIds);
+    return client.order.count({
+      where: {
+        customerId: ids.length === 1 ? ids[0] : { in: ids },
+        couponCode,
+        status: { not: OrderStatus.CANCELLED },
+      },
+    });
+  }
+
+  /**
    * Kuponu veya kodlu kampanyayı atomik olarak kullan (checkout transaction içinde çağrılır)
    */
   async useCoupon(
@@ -566,13 +673,11 @@ export class CampaignsService {
       }
 
       if (customerId && coupon.usageLimitPerCustomer) {
-        const customerUsage = await client.order.count({
-          where: {
-            customerId,
-            couponCode: coupon.code,
-            status: { not: OrderStatus.CANCELLED },
-          },
-        });
+        const customerUsage = await this.countCustomerCouponUsage(
+          client,
+          coupon.code,
+          { customerId },
+        );
 
         if (customerUsage >= coupon.usageLimitPerCustomer) {
           throw new BadRequestException('Bu kuponu daha fazla kullanamazsınız');

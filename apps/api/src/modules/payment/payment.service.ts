@@ -57,6 +57,10 @@ import {
 import { parseFrozenContractSnapshot } from '../legal/legal.types';
 import { EmailService } from '../email/email.service';
 import { PaymentSettingsService } from '../settings/payment-settings.service';
+import {
+  isPaymentSessionActor,
+  type PaymentSessionActor,
+} from './payment-session-token.service';
 
 const STAFF_ROLES = new Set(['admin', 'manager', 'staff']);
 const EXPECTED_CURRENCY = 'TRY';
@@ -86,7 +90,8 @@ const UNKNOWN_REFUND_USER_MESSAGE =
 
 export type PaymentVerificationSource = 'callback' | 'webhook' | 'reconcile';
 
-export interface PaymentActor {
+export interface StandardPaymentActor {
+  kind?: 'customer' | 'staff';
   id: string;
   email?: string | null;
   firstName?: string | null;
@@ -94,6 +99,8 @@ export interface PaymentActor {
   roleName?: string;
   role?: { name?: string };
 }
+
+export type PaymentActor = StandardPaymentActor | PaymentSessionActor;
 
 export interface CheckoutFormInitResponse {
   token: string;
@@ -284,7 +291,10 @@ export class PaymentService {
   }
 
   private isStaffActor(actor: PaymentActor | undefined): boolean {
-    const roleName = actor?.role?.name || actor?.roleName;
+    if (!actor || isPaymentSessionActor(actor)) {
+      return false;
+    }
+    const roleName = actor.role?.name || actor.roleName;
     return Boolean(roleName && STAFF_ROLES.has(roleName.toLowerCase()));
   }
 
@@ -366,13 +376,19 @@ export class PaymentService {
         ? (order.shippingAddress as Record<string, any>)
         : {};
 
+    const standardActor =
+      actor && !isPaymentSessionActor(actor) ? actor : undefined;
+
     const rawFullName =
       (typeof shipping.fullName === 'string' && shipping.fullName.trim()) ||
       [order.customer?.firstName, order.customer?.lastName]
         .filter(Boolean)
         .join(' ')
         .trim() ||
-      [actor?.firstName, actor?.lastName].filter(Boolean).join(' ').trim() ||
+      [standardActor?.firstName, standardActor?.lastName]
+        .filter(Boolean)
+        .join(' ')
+        .trim() ||
       'Misafir Müşteri';
 
     const nameParts = rawFullName.split(/\s+/).filter(Boolean);
@@ -431,7 +447,8 @@ export class PaymentService {
       '34000';
 
     const buyer: PaymentBuyerParams = {
-      id: order.customerId || order.customer?.id || actor?.id || order.id,
+      id:
+        order.customerId || order.customer?.id || standardActor?.id || order.id,
       name: firstName,
       surname: lastName,
       gsmNumber,
@@ -542,7 +559,17 @@ export class PaymentService {
       throw new NotFoundException('Sipariş bulunamadı');
     }
 
-    if (!this.isStaffActor(actor)) {
+    if (isPaymentSessionActor(actor)) {
+      const isGuestCustomer =
+        Boolean(order.customer) &&
+        order.customer!.password === null &&
+        order.customer!.googleId === null;
+      if (order.id !== actor.orderId || !isGuestCustomer) {
+        throw new ForbiddenException(
+          'Bu sipariş için ödeme başlatma yetkiniz bulunmamaktadır',
+        );
+      }
+    } else if (!this.isStaffActor(actor)) {
       if (!actor?.id || order.customerId !== actor.id) {
         throw new ForbiddenException(
           'Bu sipariş için ödeme başlatma yetkiniz bulunmamaktadır',

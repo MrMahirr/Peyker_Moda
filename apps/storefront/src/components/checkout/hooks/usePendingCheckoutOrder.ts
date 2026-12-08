@@ -7,6 +7,10 @@ import {
   clearPendingPaymentOrderId,
   type PendingPaymentOrderRecord,
 } from "@/lib/cart/storage";
+import {
+  clearGuestAccountExistsNotice,
+  clearPaymentSessionToken,
+} from "@/lib/payment/paymentSession";
 import type { PaidPreviousOrderNotice, PendingCardOrderState } from "../types";
 
 const PENDING_CHECK_ERROR_MESSAGE =
@@ -17,16 +21,19 @@ type PaymentStatusOutcome = "PAID" | "CANCELLED" | "EXPIRED" | "PENDING";
 export type InitialPendingCheckOutcome =
   | PaymentStatusOutcome
   | "unauthorized"
+  | "guest_session_expired"
   | "cleared"
   | "error";
 
 interface UsePendingCheckoutOrderOptions {
+  isGuest: boolean;
   resetIdempotencyKey: () => void;
   onCheckoutError?: (message: string) => void;
   onClearCheckoutError?: () => void;
 }
 
 export function usePendingCheckoutOrder({
+  isGuest,
   resetIdempotencyKey,
   onCheckoutError,
   onClearCheckoutError,
@@ -39,6 +46,7 @@ export function usePendingCheckoutOrder({
   const [isRechecking, setIsRechecking] = useState(false);
   const [isCancelling, setIsCancelling] = useState(false);
   const [cancelDialogOpen, setCancelDialogOpen] = useState(false);
+  const [dismissGuestDialogOpen, setDismissGuestDialogOpen] = useState(false);
   const [cancelError, setCancelError] = useState<string | null>(null);
 
   const onCheckoutErrorRef = useRef(onCheckoutError);
@@ -56,16 +64,19 @@ export function usePendingCheckoutOrder({
     (
       paymentStatus: PaymentStatusInfo,
       cartSignature: string | null,
-      options: { recoveredFromSession: boolean },
+      options: { recoveredFromSession: boolean; accountExists?: boolean },
     ): PaymentStatusOutcome => {
       if (paymentStatus.paymentState === "PAID") {
         // Do NOT call clearCart() — the payment result page already clears the cart,
         // and the customer may have started a new cart since then.
         resetIdempotencyKey();
         clearPendingPaymentOrderId();
+        clearPaymentSessionToken(paymentStatus.orderId);
+        clearGuestAccountExistsNotice(paymentStatus.orderId);
         setPendingCardOrder(null);
         setDismissedCheckError(false);
         setCancelDialogOpen(false);
+        setDismissGuestDialogOpen(false);
         setCancelError(null);
         setPaidPreviousOrder({
           orderId: paymentStatus.orderId,
@@ -77,10 +88,13 @@ export function usePendingCheckoutOrder({
 
       if (paymentStatus.paymentState === "CANCELLED") {
         clearPendingPaymentOrderId();
+        clearPaymentSessionToken(paymentStatus.orderId);
+        clearGuestAccountExistsNotice(paymentStatus.orderId);
         resetIdempotencyKey();
         setPendingCardOrder(null);
         setDismissedCheckError(false);
         setCancelDialogOpen(false);
+        setDismissGuestDialogOpen(false);
         setCancelError(null);
         return "CANCELLED";
       }
@@ -96,10 +110,13 @@ export function usePendingCheckoutOrder({
         (paymentStatus.paymentState === "FAILED" || isReservationExpired)
       ) {
         clearPendingPaymentOrderId();
+        clearPaymentSessionToken(paymentStatus.orderId);
+        clearGuestAccountExistsNotice(paymentStatus.orderId);
         resetIdempotencyKey();
         setPendingCardOrder(null);
         setDismissedCheckError(false);
         setCancelDialogOpen(false);
+        setDismissGuestDialogOpen(false);
         setCancelError(null);
         return "EXPIRED";
       }
@@ -112,6 +129,8 @@ export function usePendingCheckoutOrder({
         recoveredFromSession: options.recoveredFromSession,
         cartSignature,
         checkError: null,
+        sessionExpired: false,
+        accountExists: options.accountExists,
       });
       setDismissedCheckError(false);
       return "PENDING";
@@ -125,15 +144,33 @@ export function usePendingCheckoutOrder({
       options: {
         isCancelled?: () => boolean;
         currentCartSignature?: string;
+        isGuestOverride?: boolean;
       } = {},
     ): Promise<InitialPendingCheckOutcome> => {
+      const effectiveIsGuest = options.isGuestOverride ?? isGuest;
       try {
         const paymentStatus = await storeApi.getPaymentStatus(
           storedPending.orderId,
+          { isGuest: effectiveIsGuest },
         );
         if (options.isCancelled?.()) return "cleared";
 
         if (!paymentStatus) {
+          if (effectiveIsGuest) {
+            clearPaymentSessionToken(storedPending.orderId);
+            setPendingCardOrder({
+              id: storedPending.orderId,
+              orderNumber: "",
+              reservationExpiresAt: null,
+              canRetryPayment: false,
+              recoveredFromSession: true,
+              cartSignature: storedPending.cartSignature,
+              checkError: null,
+              sessionExpired: true,
+            });
+            setDismissedCheckError(false);
+            return "guest_session_expired";
+          }
           return "unauthorized";
         }
 
@@ -164,6 +201,7 @@ export function usePendingCheckoutOrder({
             pendingErr.status === 400)
         ) {
           clearPendingPaymentOrderId();
+          clearPaymentSessionToken(storedPending.orderId);
           setPendingCardOrder(null);
           return "cleared";
         }
@@ -186,7 +224,7 @@ export function usePendingCheckoutOrder({
         return "error";
       }
     },
-    [applyPaymentStatus],
+    [applyPaymentStatus, isGuest],
   );
 
   const recheckPendingOrder = useCallback(async () => {
@@ -196,15 +234,32 @@ export function usePendingCheckoutOrder({
     try {
       const paymentStatus = await storeApi.getPaymentStatus(
         pendingCardOrder.id,
+        { isGuest },
       );
       if (!paymentStatus) {
+        if (isGuest) {
+          clearPaymentSessionToken(pendingCardOrder.id);
+          setPendingCardOrder((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  checkError: null,
+                  sessionExpired: true,
+                  canRetryPayment: false,
+                }
+              : prev,
+          );
+        }
         return;
       }
 
       const outcome = applyPaymentStatus(
         paymentStatus,
         pendingCardOrder.cartSignature,
-        { recoveredFromSession: pendingCardOrder.recoveredFromSession },
+        {
+          recoveredFromSession: pendingCardOrder.recoveredFromSession,
+          accountExists: pendingCardOrder.accountExists,
+        },
       );
 
       if (outcome === "CANCELLED") {
@@ -226,6 +281,7 @@ export function usePendingCheckoutOrder({
           caught.status === 400)
       ) {
         clearPendingPaymentOrderId();
+        clearPaymentSessionToken(pendingCardOrder.id);
         resetIdempotencyKey();
         setPendingCardOrder(null);
         setDismissedCheckError(false);
@@ -248,7 +304,13 @@ export function usePendingCheckoutOrder({
     } finally {
       setIsRechecking(false);
     }
-  }, [applyPaymentStatus, isRechecking, pendingCardOrder, resetIdempotencyKey]);
+  }, [
+    applyPaymentStatus,
+    isGuest,
+    isRechecking,
+    pendingCardOrder,
+    resetIdempotencyKey,
+  ]);
 
   const openCancelDialog = useCallback(() => {
     setCancelError(null);
@@ -263,7 +325,7 @@ export function usePendingCheckoutOrder({
   }, []);
 
   const confirmCancelPendingOrder = useCallback(async () => {
-    if (!pendingCardOrder || isCancelling) return;
+    if (!pendingCardOrder || isCancelling || isGuest) return;
 
     const targetOrder = pendingCardOrder;
     setIsCancelling(true);
@@ -385,7 +447,49 @@ export function usePendingCheckoutOrder({
     } finally {
       setIsCancelling(false);
     }
-  }, [applyPaymentStatus, isCancelling, pendingCardOrder, resetIdempotencyKey]);
+  }, [
+    applyPaymentStatus,
+    isCancelling,
+    isGuest,
+    pendingCardOrder,
+    resetIdempotencyKey,
+  ]);
+
+  const openDismissGuestDialog = useCallback(() => {
+    setDismissGuestDialogOpen(true);
+  }, []);
+
+  const handleDismissGuestDialogOpenChange = useCallback((open: boolean) => {
+    setDismissGuestDialogOpen(open);
+  }, []);
+
+  const dismissGuestPendingOrder = useCallback(() => {
+    if (pendingCardOrder?.id) {
+      clearPaymentSessionToken(pendingCardOrder.id);
+      clearGuestAccountExistsNotice(pendingCardOrder.id);
+    }
+    clearPendingPaymentOrderId();
+    resetIdempotencyKey();
+    setPendingCardOrder(null);
+    setDismissedCheckError(false);
+    setCancelDialogOpen(false);
+    setDismissGuestDialogOpen(false);
+    setCancelError(null);
+    onClearCheckoutErrorRef.current?.();
+  }, [pendingCardOrder, resetIdempotencyKey]);
+
+  const markPendingSessionExpired = useCallback(() => {
+    setPendingCardOrder((prev) => {
+      if (!prev) return prev;
+      clearPaymentSessionToken(prev.id);
+      return {
+        ...prev,
+        canRetryPayment: false,
+        sessionExpired: true,
+        checkError: null,
+      };
+    });
+  }, []);
 
   const ignorePendingCheckError = useCallback(() => {
     // Keep the pending record in sessionStorage intact so it is not lost.
@@ -400,6 +504,7 @@ export function usePendingCheckoutOrder({
     setPendingCardOrder(null);
     setDismissedCheckError(false);
     setCancelDialogOpen(false);
+    setDismissGuestDialogOpen(false);
     setCancelError(null);
   }, []);
 
@@ -411,12 +516,17 @@ export function usePendingCheckoutOrder({
     isRechecking,
     isCancelling,
     cancelDialogOpen,
+    dismissGuestDialogOpen,
     cancelError,
     checkStoredPendingOrder,
     recheckPendingOrder,
     openCancelDialog,
     handleCancelDialogOpenChange,
     confirmCancelPendingOrder,
+    openDismissGuestDialog,
+    handleDismissGuestDialogOpenChange,
+    dismissGuestPendingOrder,
+    markPendingSessionExpired,
     ignorePendingCheckError,
     dismissPaidPreviousOrder,
     clearPendingOrderState,

@@ -6,6 +6,8 @@ import { DEFAULT_CUSTOMER_JWT_EXPIRES_IN } from '../../config/env.validation';
 import { AuditLogsModule } from '../audit-logs/audit-logs.module';
 import { StorefrontController } from './storefront.controller';
 import { StorefrontService } from './storefront.service';
+import { OrderTrackingOtpService } from './order-tracking-otp.service';
+import { CustomerOrPaymentSessionGuard } from './guards/customer-or-payment-session.guard';
 import { CampaignsModule } from '../campaigns/campaigns.module';
 import { InvoicesModule } from '../invoices/invoices.module';
 import { ReturnsModule } from '../returns/returns.module';
@@ -63,6 +65,8 @@ type JwtExpiresIn = NonNullable<
   controllers: [StorefrontAuthController, StorefrontController],
   providers: [
     StorefrontService,
+    OrderTrackingOtpService,
+    CustomerOrPaymentSessionGuard,
     CustomerSessionService,
     CustomerAuthTokenService,
     CustomerAuthService,
@@ -73,6 +77,11 @@ type JwtExpiresIn = NonNullable<
     PageHeaderStorageService,
     BannerStorageService,
   ],
-  exports: [StorefrontService, CustomerAuthService, CustomerSessionService],
+  exports: [
+    StorefrontService,
+    OrderTrackingOtpService,
+    CustomerAuthService,
+    CustomerSessionService,
+  ],
 })
 export class StorefrontModule {}

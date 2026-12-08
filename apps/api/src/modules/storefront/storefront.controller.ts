@@ -25,11 +25,13 @@ import {
 } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import { StorefrontService } from './storefront.service';
+import { OrderTrackingOtpService } from './order-tracking-otp.service';
 import {
   StoreProductQueryDto,
   UpdateCartDto,
   CheckoutDto,
-  TrackOrderDto,
+  TrackOrderRequestCodeDto,
+  TrackOrderVerifyDto,
   CreateCustomerAddressDto,
   UpdateCustomerAddressDto,
 } from './dto';
@@ -38,6 +40,14 @@ import {
   CustomerJwtAuthGuard,
   OptionalCustomerJwtAuthGuard,
 } from '../../common/guards';
+import {
+  TURNSTILE_ACTION_CHECKOUT,
+  TURNSTILE_ACTION_TRACK,
+  TurnstileGuard,
+  TurnstileOptions,
+} from '../../common/turnstile';
+import { isPaymentSessionActor } from '../payment/payment-session-token.service';
+import { CustomerOrPaymentSessionGuard } from './guards/customer-or-payment-session.guard';
 import { streamPdfFile } from '../../common/utils';
 
 const PublicStoreReadThrottle = Throttle({
@@ -47,7 +57,10 @@ const PublicStoreReadThrottle = Throttle({
 @ApiTags('Storefront')
 @Controller('store')
 export class StorefrontController {
-  constructor(private readonly storefrontService: StorefrontService) {}
+  constructor(
+    private readonly storefrontService: StorefrontService,
+    private readonly orderTrackingOtpService: OrderTrackingOtpService,
+  ) {}
 
   // ========== HOME / SETTINGS ==========
 
@@ -250,7 +263,11 @@ export class StorefrontController {
   // ========== CHECKOUT ==========
 
   @Post('checkout')
-  @UseGuards(OptionalCustomerJwtAuthGuard)
+  @UseGuards(OptionalCustomerJwtAuthGuard, TurnstileGuard)
+  @TurnstileOptions({
+    skipAuthenticated: true,
+    action: TURNSTILE_ACTION_CHECKOUT,
+  })
   @Throttle({ default: { limit: 5, ttl: 60000 } })
   @ApiOperation({ summary: 'Sipariş oluştur' })
   @ApiResponse({ status: 201, description: 'Sipariş oluşturuldu' })
@@ -279,11 +296,12 @@ export class StorefrontController {
   }
 
   @Get('orders/:id/payment-status')
-  @UseGuards(CustomerJwtAuthGuard)
+  @UseGuards(CustomerOrPaymentSessionGuard)
   @ApiBearerAuth('JWT-customer')
   @ApiOperation({ summary: 'Sipariş Ödeme Durumu' })
   async getOrderPaymentStatus(@Req() req: any, @Param('id') orderId: string) {
-    return this.storefrontService.getOrderPaymentStatus(req.user.id, orderId);
+    const actor = isPaymentSessionActor(req.user) ? req.user : req.user.id;
+    return this.storefrontService.getOrderPaymentStatus(actor, orderId);
   }
 
   @Get('orders/:id/contract')
@@ -294,13 +312,27 @@ export class StorefrontController {
     return this.storefrontService.getOrderContract(req.user.id, orderId);
   }
 
-  @Post('orders/track')
+  @Post('orders/track/request-code')
+  @HttpCode(HttpStatus.OK)
+  @UseGuards(TurnstileGuard)
+  @TurnstileOptions({ action: TURNSTILE_ACTION_TRACK })
   @Throttle({ default: { limit: 5, ttl: 60000 } })
-  @ApiOperation({ summary: 'Sipariş takibi' })
-  async trackOrder(@Body() trackOrderDto: TrackOrderDto) {
-    return this.storefrontService.trackOrder(
-      trackOrderDto.orderNumber,
-      trackOrderDto.phone,
+  @ApiOperation({ summary: 'Sipariş takibi için e-posta doğrulama kodu iste' })
+  @ApiResponse({ status: 200, description: '{ ok: true }' })
+  async requestOrderTrackCode(@Body() dto: TrackOrderRequestCodeDto) {
+    return this.orderTrackingOtpService.requestCode(dto.orderNumber, dto.email);
+  }
+
+  @Post('orders/track/verify')
+  @HttpCode(HttpStatus.OK)
+  @Throttle({ default: { limit: 10, ttl: 60000 } })
+  @ApiOperation({ summary: 'Sipariş takibi e-posta doğrulama kodunu doğrula' })
+  @ApiResponse({ status: 200, description: 'Doğrulanmış sipariş özeti' })
+  async verifyOrderTrackCode(@Body() dto: TrackOrderVerifyDto) {
+    return this.orderTrackingOtpService.verifyCode(
+      dto.orderNumber,
+      dto.email,
+      dto.code,
     );
   }
 

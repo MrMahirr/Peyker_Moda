@@ -230,6 +230,17 @@ export class CheckoutDto {
   @ValidateNested()
   @Type(() => LegalConsentDto)
   legalConsent: LegalConsentDto;
+
+  @ApiPropertyOptional({
+    example: '0.turnstile-token...',
+    description:
+      'Cloudflare Turnstile doğrulama belirteci (yalnızca misafir siparişlerde zorunludur)',
+  })
+  @IsOptional()
+  @TrimString()
+  @IsString({ message: 'Güvenlik doğrulama kodu metin olmalıdır' })
+  @MaxLength(2048, { message: 'Güvenlik doğrulama kodu geçersiz' })
+  turnstileToken?: string;
 }
 
 // ========== PRODUCT QUERY ==========
@@ -502,7 +513,7 @@ export class UpdateCustomerProfileDto {
   marketingConsent?: boolean;
 }
 
-export class TrackOrderDto {
+export class TrackOrderRequestCodeDto {
   @ApiProperty({ example: 'PM-20260824-14907' })
   @Transform(({ value }) =>
     typeof value === 'string' ? value.trim().toUpperCase() : value,
@@ -514,13 +525,48 @@ export class TrackOrderDto {
   })
   orderNumber: string;
 
-  @ApiProperty({ example: '05551234567' })
+  @ApiProperty({ example: 'musteri@example.com' })
   @TrimString()
-  @IsString({ message: 'Telefon numarası metin olmalıdır' })
-  @IsNotEmpty({ message: 'Telefon numarası zorunludur' })
-  @MinLength(7, { message: 'Telefon numarası en az 7 karakter olmalıdır' })
-  @MaxLength(20, { message: 'Telefon numarası en fazla 20 karakter olabilir' })
-  phone: string;
+  @IsEmail({}, { message: 'Geçerli bir e-posta adresi giriniz' })
+  @MaxLength(254, { message: 'E-posta en fazla 254 karakter olabilir' })
+  email: string;
+
+  @ApiPropertyOptional({
+    example: '0.turnstile-token...',
+    description: 'Cloudflare Turnstile doğrulama belirteci',
+  })
+  @IsOptional()
+  @TrimString()
+  @IsString({ message: 'Güvenlik doğrulama kodu metin olmalıdır' })
+  @MaxLength(2048, { message: 'Güvenlik doğrulama kodu geçersiz' })
+  turnstileToken?: string;
+}
+
+export class TrackOrderVerifyDto {
+  @ApiProperty({ example: 'PM-20260824-14907' })
+  @Transform(({ value }) =>
+    typeof value === 'string' ? value.trim().toUpperCase() : value,
+  )
+  @IsString({ message: 'Sipariş numarası metin olmalıdır' })
+  @IsNotEmpty({ message: 'Sipariş numarası zorunludur' })
+  @Matches(ORDER_NUMBER_REGEX, {
+    message: 'Geçerli bir sipariş numarası giriniz (ör. PM-20260824-14907)',
+  })
+  orderNumber: string;
+
+  @ApiProperty({ example: 'musteri@example.com' })
+  @TrimString()
+  @IsEmail({}, { message: 'Geçerli bir e-posta adresi giriniz' })
+  @MaxLength(254, { message: 'E-posta en fazla 254 karakter olabilir' })
+  email: string;
+
+  @ApiProperty({ example: '123456' })
+  @TrimString()
+  @IsString({ message: 'Doğrulama kodu metin olmalıdır' })
+  @Matches(/^\d{6}$/, {
+    message: 'Doğrulama kodu 6 haneli sayı olmalıdır',
+  })
+  code: string;
 }
 
 // ========== CUSTOMER ADDRESSES ==========

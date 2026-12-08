@@ -49,7 +49,6 @@ import {
   STOREFRONT_ORDER_PAYMENT_STATUS_SELECT,
   STOREFRONT_PRODUCT_DETAIL_SELECT,
   STOREFRONT_PRODUCT_PRICE_RANGE_SELECT,
-  STOREFRONT_TRACK_ORDER_SELECT,
   canRetryOrderPayment,
   resolveOrderPaymentState,
 } from './storefront.mappers';
@@ -58,7 +57,6 @@ import {
   CreateCustomerAddressDto,
   CustomerLoginDto,
   CustomerRegisterDto,
-  TrackOrderDto,
   UpdateCartDto,
   UpdateCustomerAddressDto,
   UpdateCustomerProfileDto,
@@ -73,8 +71,15 @@ import {
   PRODUCT_PRICE_RANGE_CACHE_TTL_MS,
   PROFILE_PHONE_UPDATE_ERROR_MESSAGE,
   REGISTER_FAILED_MESSAGE,
-  TRACK_ORDER_NOT_FOUND_MESSAGE,
 } from './storefront.constants';
+import {
+  TURNSTILE_ACTION_CHECKOUT,
+  TURNSTILE_OPTIONS_KEY,
+  TurnstileGuard,
+} from '../../common/turnstile';
+import { OptionalCustomerJwtAuthGuard } from '../../common/guards';
+import { PaymentSessionTokenService } from '../payment/payment-session-token.service';
+import { CustomerOrPaymentSessionGuard } from './guards/customer-or-payment-session.guard';
 import { LegalPreviewDto } from '../legal/dto/legal-preview.dto';
 import { TransformInterceptor } from '../../common/interceptors/transform.interceptor';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -323,6 +328,9 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
       returnsService as any,
       priceListsService as unknown as PriceListsService,
       {} as any,
+      {
+        sign: jest.fn((orderId: string) => `signed-ps:${orderId}`),
+      } as unknown as PaymentSessionTokenService,
       paymentService as unknown as PaymentService,
       taxSettingsService as unknown as TaxSettingsService,
       undefined,
@@ -1423,14 +1431,6 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
       );
     });
 
-    it('applies strict 5/min throttle metadata on POST /store/orders/track', () => {
-      const handler = StorefrontController.prototype.trackOrder;
-      const limit = Reflect.getMetadata('THROTTLER:LIMITdefault', handler);
-      const ttl = Reflect.getMetadata('THROTTLER:TTLdefault', handler);
-      expect(limit).toBe(5);
-      expect(ttl).toBe(60000);
-    });
-
     it('normalises guest identity once and takes pg_advisory_xact_lock before lookup/create, coupon lock, and stock decrement', async () => {
       expect(
         normalizeGuestIdentity(
@@ -1900,7 +1900,7 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
       });
     });
 
-    it('A3 - getCustomerOrders and trackOrder use explicit select and strip internal order/payment fields', async () => {
+    it('A3 - getCustomerOrders uses explicit select and strips internal order/payment fields', async () => {
       const createdAt = new Date('2026-02-01T10:00:00.000Z');
       prisma.order.findMany.mockResolvedValueOnce([
         {
@@ -1984,55 +1984,6 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
         cargoTrackingCode: 'TRK123',
         cargoProvider: 'YURTICI',
       });
-
-      // trackOrder explicit select & safe output (queries by orderNumber, checks normalized phone in memory)
-      prisma.order.findFirst.mockResolvedValueOnce({
-        id: 'ord-1',
-        orderNumber: 'PM-20260201-00100',
-        status: OrderStatus.SHIPPED,
-        paymentStatus: PaymentStatus.COMPLETED,
-        totalAmount: 450,
-        reservationExpiresAt: null,
-        cargoTrackingCode: 'TRK123',
-        cargoProvider: 'YURTICI',
-        shippingAddress: { phone: '+90 555 123 45 67' },
-        customer: { phone: '05551234567' },
-        createdAt,
-        userId: 'staff-user-99',
-        notes: 'internal',
-        barcodeValue: 'BC-1',
-        posSessionId: 'pos-1',
-        items: [
-          {
-            variantId: 'var-1',
-            quantity: 1,
-            total: 450,
-            variant: {
-              size: 'M',
-              color: 'Siyah',
-              product: { name: 'Elbise', images: ['/img.jpg'] },
-            },
-          },
-        ],
-      });
-
-      const tracked = await service.trackOrder(
-        'PM-20260201-00100',
-        '05551234567',
-      );
-      expect(prisma.order.findFirst).toHaveBeenCalledWith({
-        where: {
-          orderNumber: 'PM-20260201-00100',
-        },
-        select: STOREFRONT_TRACK_ORDER_SELECT,
-      });
-      expect(tracked).not.toHaveProperty('userId');
-      expect(tracked).not.toHaveProperty('notes');
-      expect(tracked).not.toHaveProperty('barcodeValue');
-      expect(tracked).not.toHaveProperty('posSessionId');
-      expect(tracked).not.toHaveProperty('shippingAddress');
-      expect(tracked).not.toHaveProperty('customer');
-      expect(tracked.trackingNumber).toBe('TRK123');
     });
 
     it('A4 - loginGoogle rejects unverified Google emails and links only when email_verified === true', async () => {
@@ -2321,12 +2272,15 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
           }),
         }) as unknown as Response;
 
-        const controller = new StorefrontController({
-          getOrderInvoicePdf: jest.fn().mockResolvedValue({
-            filePath: tmpPdfPath,
-            filename: pdfMeta.filename,
-          }),
-        } as unknown as StorefrontService);
+        const controller = new StorefrontController(
+          {
+            getOrderInvoicePdf: jest.fn().mockResolvedValue({
+              filePath: tmpPdfPath,
+              filename: pdfMeta.filename,
+            }),
+          } as unknown as StorefrontService,
+          {} as any,
+        );
 
         await controller.downloadOrderInvoicePdf(
           { user: { id: 'cust-1' } },
@@ -2344,12 +2298,15 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
         );
 
         // Missing file on disk throws NotFoundException (404 JSON via HttpExceptionFilter)
-        const missingController = new StorefrontController({
-          getOrderInvoicePdf: jest.fn().mockResolvedValue({
-            filePath: `${tmpPdfPath}.missing`,
-            filename: pdfMeta.filename,
-          }),
-        } as unknown as StorefrontService);
+        const missingController = new StorefrontController(
+          {
+            getOrderInvoicePdf: jest.fn().mockResolvedValue({
+              filePath: `${tmpPdfPath}.missing`,
+              filename: pdfMeta.filename,
+            }),
+          } as unknown as StorefrontService,
+          {} as any,
+        );
 
         await expect(
           missingController.downloadOrderInvoicePdf(
@@ -2417,6 +2374,9 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
         returnsService as any,
         priceListsService as unknown as PriceListsService,
         {} as any,
+        {
+          sign: jest.fn((orderId: string) => `signed-ps:${orderId}`),
+        } as unknown as PaymentSessionTokenService,
         paymentService as unknown as PaymentService,
         taxSettingsService as unknown as TaxSettingsService,
         opts?.redisService as unknown as RedisService | undefined,
@@ -3644,7 +3604,7 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
       }
     });
 
-    it('Item 2 & 3: validates MAX_CART_LINE_QUANTITY=20, MAX_CART_LINES=50, address MaxLength bounds, blank profile names, register password MinLength(8), and TrackOrderDto regex', async () => {
+    it('Item 2 & 3: validates MAX_CART_LINE_QUANTITY=20, MAX_CART_LINES=50, address MaxLength bounds, blank profile names, and register password MinLength(8)', async () => {
       const pipe = new ValidationPipe({
         whitelist: true,
         forbidNonWhitelisted: true,
@@ -3766,27 +3726,6 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
           { type: 'body', metatype: CustomerRegisterDto },
         ),
       ).resolves.toBeDefined();
-
-      // TrackOrderDto validates PM-YYYYMMDD-XXXXX and phone bounds
-      const validTrack = await pipe.transform(
-        { orderNumber: ' pm-20260824-14907 ', phone: '0555 123 45 67' },
-        { type: 'body', metatype: TrackOrderDto },
-      );
-      expect(validTrack.orderNumber).toBe('PM-20260824-14907');
-
-      await expect(
-        pipe.transform(
-          { orderNumber: 'ORD-12345', phone: '05551234567' },
-          { type: 'body', metatype: TrackOrderDto },
-        ),
-      ).rejects.toBeInstanceOf(BadRequestException);
-
-      await expect(
-        pipe.transform(
-          { orderNumber: 'PM-20260824-14907', phone: '5'.repeat(21) },
-          { type: 'body', metatype: TrackOrderDto },
-        ),
-      ).rejects.toBeInstanceOf(BadRequestException);
     });
 
     it('Item 4: getProducts filters minPrice/maxPrice against final (discounted) price and returns pre-filter priceRange in meta', async () => {
@@ -3980,64 +3919,6 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
         ),
       );
       expect(intercepted).toBeUndefined();
-    });
-
-    it('Item 6: trackOrder normalizes phone formats, matches shippingAddress.phone OR customer.phone, and returns uniform 404 message on any failure', async () => {
-      const baseOrder = {
-        id: 'ord-trk-1',
-        orderNumber: 'PM-20260824-14907',
-        status: OrderStatus.SHIPPED,
-        paymentStatus: PaymentStatus.COMPLETED,
-        totalAmount: 450,
-        reservationExpiresAt: null,
-        cargoTrackingCode: 'TRK-99',
-        cargoProvider: 'YURTICI',
-        createdAt: new Date('2026-08-24T10:00:00.000Z'),
-        items: [],
-      };
-
-      // Matches shippingAddress.phone across formats (+90 555..., 0555..., 555...)
-      prisma.order.findFirst.mockResolvedValueOnce({
-        ...baseOrder,
-        shippingAddress: { phone: '+90 (555) 123-45-67' },
-        customer: { phone: null },
-      });
-      const res1 = await service.trackOrder(
-        'pm-20260824-14907',
-        '555 123 45 67',
-      );
-      expect(res1.orderNumber).toBe('PM-20260824-14907');
-
-      // Matches customer.phone when shippingAddress has a different recipient phone
-      prisma.order.findFirst.mockResolvedValueOnce({
-        ...baseOrder,
-        shippingAddress: { phone: '05320001122' },
-        customer: { phone: '05551234567' },
-      });
-      const res2 = await service.trackOrder(
-        'PM-20260824-14907',
-        '+905551234567',
-      );
-      expect(res2.orderNumber).toBe('PM-20260824-14907');
-
-      // Uniform 404 for: order not found, mismatched phone, invalid phone
-      prisma.order.findFirst.mockResolvedValueOnce(null);
-      await expect(
-        service.trackOrder('PM-20260824-99999', '05551234567'),
-      ).rejects.toThrow(new NotFoundException(TRACK_ORDER_NOT_FOUND_MESSAGE));
-
-      prisma.order.findFirst.mockResolvedValueOnce({
-        ...baseOrder,
-        shippingAddress: { phone: '05320001122' },
-        customer: { phone: '05320001122' },
-      });
-      await expect(
-        service.trackOrder('PM-20260824-14907', '05551234567'),
-      ).rejects.toThrow(new NotFoundException(TRACK_ORDER_NOT_FOUND_MESSAGE));
-
-      await expect(
-        service.trackOrder('PM-20260824-14907', 'gecersiz'),
-      ).rejects.toThrow(new NotFoundException(TRACK_ORDER_NOT_FOUND_MESSAGE));
     });
 
     it('Item 7: register, login, and loginGoogle normalize emails with trim().toLowerCase() and query case-insensitively', async () => {
@@ -5313,6 +5194,449 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
       } finally {
         verifySpy.mockRestore();
       }
+    });
+  });
+
+  describe('Faz 4b - guest checkout security, accountExists, paymentSessionToken, Turnstile & guest payment-status', () => {
+    const validGuestAddress = {
+      fullName: 'Misafir Kullanıcı',
+      phone: '05551234567',
+      email: 'Registered@Example.COM',
+      address: 'Bağdat Cad. No:10',
+      city: 'İstanbul',
+      district: 'Kadıköy',
+    };
+
+    const createCheckoutServiceWithExtras = (opts?: {
+      redis?: Partial<RedisService>;
+      paymentSessionTokenService?: Partial<PaymentSessionTokenService>;
+    }) =>
+      new StorefrontService(
+        prisma as unknown as PrismaService,
+        campaignsService as unknown as CampaignsService,
+        {
+          sendOrderConfirmation: jest.fn().mockResolvedValue(undefined),
+        } as any,
+        jwtService as any,
+        configService as any,
+        {} as any,
+        {} as any,
+        invoicesService as any,
+        returnsService as any,
+        priceListsService as unknown as PriceListsService,
+        {} as any,
+        (opts?.paymentSessionTokenService ?? {
+          sign: jest.fn((orderId: string) => `signed-ps:${orderId}`),
+        }) as unknown as PaymentSessionTokenService,
+        paymentService as unknown as PaymentService,
+        taxSettingsService as unknown as TaxSettingsService,
+        opts?.redis as unknown as RedisService,
+        shippingSettingsService as unknown as ShippingSettingsService,
+        {
+          getCompanyInfo: jest.fn().mockResolvedValue(
+            buildCompanyInfo({
+              legalName: 'Peyker Moda Tekstil Ltd. Şti.',
+              tradeName: 'Peyker Moda',
+              mersisNo: '0123456789012345',
+              taxOffice: 'Kadıköy',
+              taxNumber: '1234567890',
+              tradeRegistryNo: '123456-5',
+              address: 'Bağdat Cad. No:123',
+              city: 'İstanbul',
+              district: 'Kadıköy',
+              postalCode: '34710',
+              phone: '+90 216 555 00 00',
+              email: 'info@peykermoda.com',
+              kepAddress: '',
+              returnAddress: '',
+              customerServiceHours: '09:00-18:00',
+              websiteUrl: 'https://peykermoda.com',
+              cargoCompany: 'Yurtiçi Kargo',
+              returnShippingPolicy: 'Ücretsiz iade',
+            }),
+          ),
+          assertCompleteForOrders: jest.fn(),
+        } as unknown as CompanyInfoService,
+        undefined,
+        undefined,
+      );
+
+    beforeEach(() => {
+      prisma.variant.findMany.mockResolvedValue([
+        {
+          id: 'var-4b-1',
+          sku: 'SKU-4B-1',
+          size: 'M',
+          color: 'Siyah',
+          stock: 10,
+          price: 300,
+          isActive: true,
+          product: {
+            id: 'prod-4b-1',
+            name: 'Elbise',
+            slug: 'elbise',
+            basePrice: 300,
+            salePrice: null,
+            images: [],
+            categoryId: 'cat-1',
+            isActive: true,
+            deletedAt: null,
+          },
+        },
+      ]);
+      tx.order.create.mockResolvedValue({
+        id: 'ord-4b-1',
+        orderNumber: 'PM-20261208-10001',
+        totalAmount: 329.99,
+        status: OrderStatus.PENDING,
+        reservationExpiresAt: new Date('2026-12-09T12:00:00.000Z'),
+        items: [],
+        customer: {
+          firstName: 'Misafir',
+          lastName: 'Kullanıcı',
+          phone: '05551234567',
+        },
+      });
+    });
+
+    it('returns accountExists: true ONLY for guest checkout whose email matches a credentialed account, while isolating the order to a separate guest row', async () => {
+      const tokenSvc = {
+        sign: jest.fn().mockReturnValue('signed-payment-session-jwt'),
+      };
+      const checkoutSvc = createCheckoutServiceWithExtras({
+        paymentSessionTokenService: tokenSvc,
+      });
+
+      // 1) Guest with email belonging to a credentialed account:
+      // pre-cart guest lookup -> null; post-tx credentialed lookup -> { id: 'reg-1' }
+      prisma.customer.findFirst
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce({ id: 'reg-1' });
+      tx.customer.findFirst.mockResolvedValue(null);
+      tx.customer.create.mockResolvedValueOnce({ id: 'guest-separate-1' });
+
+      const guestCardRes = await checkoutSvc.checkout({
+        items: [{ variantId: 'var-4b-1', quantity: 1 }],
+        paymentMethod: PaymentMethod.CREDIT_CARD,
+        shippingAddress: validGuestAddress,
+        legalConsent: VALID_LEGAL_CONSENT,
+      });
+
+      expect(tx.order.create.mock.calls[0][0].data.customerId).toBe(
+        'guest-separate-1',
+      );
+      expect(guestCardRes.accountExists).toBe(true);
+      expect(guestCardRes.paymentSessionToken).toBe(
+        'signed-payment-session-jwt',
+      );
+      expect(tokenSvc.sign).toHaveBeenCalledWith('ord-4b-1');
+      expect(prisma.customer.findFirst).toHaveBeenLastCalledWith({
+        where: {
+          email: { equals: 'registered@example.com', mode: 'insensitive' },
+          OR: [{ password: { not: null } }, { googleId: { not: null } }],
+        },
+        select: { id: true },
+      });
+
+      // 2) Guest with email NOT belonging to any credentialed account + CASH -> no accountExists, no paymentSessionToken
+      tokenSvc.sign.mockClear();
+      prisma.customer.findFirst
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce(null);
+      tx.customer.create.mockResolvedValueOnce({ id: 'guest-separate-2' });
+
+      const guestCashRes = await checkoutSvc.checkout({
+        items: [{ variantId: 'var-4b-1', quantity: 1 }],
+        paymentMethod: PaymentMethod.CASH,
+        shippingAddress: {
+          ...validGuestAddress,
+          email: 'newguest@example.com',
+        },
+        legalConsent: VALID_LEGAL_CONSENT,
+      });
+
+      expect(guestCashRes.accountExists).toBeUndefined();
+      expect(guestCashRes.paymentSessionToken).toBeUndefined();
+      expect(tokenSvc.sign).not.toHaveBeenCalled();
+
+      // 3) Authenticated customer card checkout -> NEVER returns accountExists or paymentSessionToken
+      prisma.customer.findFirst.mockClear();
+      tx.customer.findUnique.mockResolvedValueOnce({
+        id: 'reg-1',
+        email: 'registered@example.com',
+      });
+
+      const authCardRes = await checkoutSvc.checkout(
+        {
+          items: [{ variantId: 'var-4b-1', quantity: 1 }],
+          paymentMethod: PaymentMethod.CREDIT_CARD,
+          shippingAddress: validGuestAddress,
+          legalConsent: VALID_LEGAL_CONSENT,
+        },
+        'reg-1',
+      );
+
+      expect(authCardRes.accountExists).toBeUndefined();
+      expect(authCardRes.paymentSessionToken).toBeUndefined();
+      expect(tokenSvc.sign).not.toHaveBeenCalled();
+      expect(prisma.customer.findFirst).not.toHaveBeenCalled();
+    });
+
+    it('excludes turnstileToken from checkout idempotency request body hash', async () => {
+      const store = new Map<string, string>();
+      const redisMock = {
+        isAvailable: jest.fn().mockReturnValue(true),
+        setIfNotExists: jest.fn(async (k: string, v: string) => {
+          if (store.has(k)) return false;
+          store.set(k, v);
+          return true;
+        }),
+        get: jest.fn(async (k: string) => store.get(k) ?? null),
+        set: jest.fn(async (k: string, v: string) => {
+          store.set(k, v);
+        }),
+        del: jest.fn(async (k: string) => {
+          store.delete(k);
+        }),
+      };
+
+      const checkoutSvc = createCheckoutServiceWithExtras({ redis: redisMock });
+      prisma.customer.findFirst.mockResolvedValue(null);
+      tx.customer.findFirst.mockResolvedValue(null);
+      tx.customer.create.mockResolvedValue({ id: 'guest-idem-1' });
+
+      const idemKey = '11111111-2222-4333-8444-555555555555';
+      const first = await checkoutSvc.checkout(
+        {
+          items: [{ variantId: 'var-4b-1', quantity: 1 }],
+          paymentMethod: PaymentMethod.CASH,
+          shippingAddress: validGuestAddress,
+          legalConsent: VALID_LEGAL_CONSENT,
+          turnstileToken: 'first-turnstile-token',
+        },
+        undefined,
+        null,
+        idemKey,
+      );
+
+      // Retry with a different fresh turnstileToken and the SAME Idempotency-Key returns cached response
+      const second = await checkoutSvc.checkout(
+        {
+          items: [{ variantId: 'var-4b-1', quantity: 1 }],
+          paymentMethod: PaymentMethod.CASH,
+          shippingAddress: validGuestAddress,
+          legalConsent: VALID_LEGAL_CONSENT,
+          turnstileToken: 'second-fresh-turnstile-token',
+        },
+        undefined,
+        null,
+        idemKey,
+      );
+
+      expect(second).toEqual(JSON.parse(JSON.stringify(first)));
+      expect(tx.order.create).toHaveBeenCalledTimes(1);
+    });
+
+    it('never caches paymentSessionToken in Redis and re-signs a fresh token on guest card idempotent replay', async () => {
+      const store = new Map<string, string>();
+      const redisMock = {
+        isAvailable: jest.fn().mockReturnValue(true),
+        setIfNotExists: jest.fn(async (k: string, v: string) => {
+          if (store.has(k)) return false;
+          store.set(k, v);
+          return true;
+        }),
+        get: jest.fn(async (k: string) => store.get(k) ?? null),
+        set: jest.fn(async (k: string, v: string) => {
+          store.set(k, v);
+        }),
+        del: jest.fn(async (k: string) => {
+          store.delete(k);
+        }),
+      };
+
+      let signCounter = 0;
+      const tokenSvc = {
+        sign: jest.fn((orderId: string) => {
+          signCounter += 1;
+          return `fresh-token-${signCounter}:${orderId}`;
+        }),
+      };
+
+      const checkoutSvc = createCheckoutServiceWithExtras({
+        redis: redisMock,
+        paymentSessionTokenService: tokenSvc,
+      });
+      prisma.customer.findFirst.mockResolvedValue(null);
+      tx.customer.findFirst.mockResolvedValue(null);
+      tx.customer.create.mockResolvedValue({ id: 'guest-idem-card-1' });
+
+      const idemKey = '22222222-3333-4444-8555-666666666666';
+      const cardDto = {
+        items: [{ variantId: 'var-4b-1', quantity: 1 }],
+        paymentMethod: PaymentMethod.CREDIT_CARD,
+        shippingAddress: validGuestAddress,
+        legalConsent: VALID_LEGAL_CONSENT,
+      };
+
+      const first = await checkoutSvc.checkout(
+        cardDto,
+        undefined,
+        null,
+        idemKey,
+      );
+      expect(first.paymentSessionToken).toBe('fresh-token-1:ord-4b-1');
+
+      // Cached Redis payload must NOT persist paymentSessionToken
+      const [cachedKey, cachedValue] = Array.from(store.entries())[0];
+      expect(cachedValue).not.toContain('fresh-token-1');
+      expect(
+        JSON.parse(cachedValue).response.paymentSessionToken,
+      ).toBeUndefined();
+
+      // Replay must re-sign a fresh paymentSessionToken
+      const second = await checkoutSvc.checkout(
+        cardDto,
+        undefined,
+        null,
+        idemKey,
+      );
+      expect(second.paymentSessionToken).toBe('fresh-token-2:ord-4b-1');
+      expect(second.order.id).toBe('ord-4b-1');
+      expect(tokenSvc.sign).toHaveBeenCalledTimes(2);
+      expect(tx.order.create).toHaveBeenCalledTimes(1);
+
+      // Even if a legacy cached Redis payload contained an expired token, replay must never return it
+      const legacyParsed = JSON.parse(cachedValue);
+      legacyParsed.response.paymentSessionToken = 'stale-expired-token';
+      store.set(cachedKey, JSON.stringify(legacyParsed));
+
+      const third = await checkoutSvc.checkout(
+        cardDto,
+        undefined,
+        null,
+        idemKey,
+      );
+      expect(third.paymentSessionToken).toBe('fresh-token-3:ord-4b-1');
+      expect(third.paymentSessionToken).not.toBe('stale-expired-token');
+    });
+
+    it('validates CheckoutDto item bounds (ArrayNotEmpty, ArrayMaxSize 50, quantity Max 20) and controller guard/throttle metadata', async () => {
+      const pipe = new ValidationPipe({
+        whitelist: true,
+        forbidNonWhitelisted: true,
+        transform: true,
+      });
+      const validUuid = '11111111-1111-4111-8111-111111111111';
+      const base = {
+        paymentMethod: PaymentMethod.CASH,
+        shippingAddress: validGuestAddress,
+        legalConsent: VALID_LEGAL_CONSENT,
+        turnstileToken: 'cf-tok',
+      };
+
+      await expect(
+        pipe.transform(
+          { ...base, items: [] },
+          { type: 'body', metatype: CheckoutDto },
+        ),
+      ).rejects.toBeInstanceOf(BadRequestException);
+
+      await expect(
+        pipe.transform(
+          {
+            ...base,
+            items: Array.from({ length: MAX_CART_LINES + 1 }, () => ({
+              variantId: validUuid,
+              quantity: 1,
+            })),
+          },
+          { type: 'body', metatype: CheckoutDto },
+        ),
+      ).rejects.toBeInstanceOf(BadRequestException);
+
+      await expect(
+        pipe.transform(
+          {
+            ...base,
+            items: [
+              { variantId: validUuid, quantity: MAX_CART_LINE_QUANTITY + 1 },
+            ],
+          },
+          { type: 'body', metatype: CheckoutDto },
+        ),
+      ).rejects.toBeInstanceOf(BadRequestException);
+
+      const checkoutHandler = StorefrontController.prototype.checkout;
+      expect(Reflect.getMetadata('__guards__', checkoutHandler)).toEqual([
+        OptionalCustomerJwtAuthGuard,
+        TurnstileGuard,
+      ]);
+      expect(
+        Reflect.getMetadata(TURNSTILE_OPTIONS_KEY, checkoutHandler),
+      ).toEqual({
+        skipAuthenticated: true,
+        action: TURNSTILE_ACTION_CHECKOUT,
+      });
+      expect(
+        Reflect.getMetadata('THROTTLER:LIMITdefault', checkoutHandler),
+      ).toBe(5);
+      expect(Reflect.getMetadata('THROTTLER:TTLdefault', checkoutHandler)).toBe(
+        60000,
+      );
+
+      const paymentStatusHandler =
+        StorefrontController.prototype.getOrderPaymentStatus;
+      expect(Reflect.getMetadata('__guards__', paymentStatusHandler)).toEqual([
+        CustomerOrPaymentSessionGuard,
+      ]);
+    });
+
+    it('allows guest payment-status lookup via PaymentSessionActor scoped strictly to matching guest order', async () => {
+      prisma.order.findFirst.mockResolvedValueOnce({
+        id: 'ord-guest-ps-1',
+        orderNumber: 'PM-20261208-20001',
+        status: OrderStatus.CONFIRMED,
+        paymentStatus: PaymentStatus.COMPLETED,
+        totalAmount: 499.9,
+        paidAmount: 499.9,
+        reservationExpiresAt: null,
+        payments: [
+          {
+            method: PaymentMethod.CREDIT_CARD,
+            kind: PaymentKind.CHARGE,
+            status: PaymentStatus.COMPLETED,
+          },
+        ],
+        paymentAttempts: [],
+      });
+
+      const status = await service.getOrderPaymentStatus(
+        { kind: 'payment-session', orderId: 'ord-guest-ps-1' },
+        'ord-guest-ps-1',
+      );
+
+      expect(prisma.order.findFirst).toHaveBeenCalledWith({
+        where: {
+          id: 'ord-guest-ps-1',
+          OR: [{ id: 'ord-guest-ps-1' }, { orderNumber: 'ord-guest-ps-1' }],
+          customer: {
+            password: null,
+            googleId: null,
+          },
+        },
+        select: STOREFRONT_ORDER_PAYMENT_STATUS_SELECT,
+      });
+      expect(status.paymentState).toBe('PAID');
+
+      // Mismatched order or credentialed customer -> 404
+      prisma.order.findFirst.mockResolvedValueOnce(null);
+      await expect(
+        service.getOrderPaymentStatus(
+          { kind: 'payment-session', orderId: 'ord-guest-ps-1' },
+          'ord-other-999',
+        ),
+      ).rejects.toThrow(NotFoundException);
     });
   });
 });

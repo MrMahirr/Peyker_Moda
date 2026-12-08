@@ -6,6 +6,8 @@ export interface PendingCardOrderState {
   recoveredFromSession: boolean;
   cartSignature: string | null;
   checkError?: string | null;
+  sessionExpired?: boolean;
+  accountExists?: boolean;
 }
 
 export interface PaidPreviousOrderNotice {

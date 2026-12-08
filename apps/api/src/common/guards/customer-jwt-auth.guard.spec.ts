@@ -11,6 +11,9 @@ import request from 'supertest';
 import { PrismaService } from '../../prisma/prisma.service';
 import { StorefrontController } from '../../modules/storefront/storefront.controller';
 import { StorefrontService } from '../../modules/storefront/storefront.service';
+import { OrderTrackingOtpService } from '../../modules/storefront/order-tracking-otp.service';
+import { PaymentSessionTokenService } from '../../modules/payment/payment-session-token.service';
+import { TurnstileService } from '../turnstile';
 import { CustomerJwtStrategy } from '../../modules/storefront/strategies/customer-jwt.strategy';
 import { CUSTOMER_JWT_TYPE } from '../../modules/storefront/auth/customer-auth.constants';
 import { OptionalCustomerJwtAuthGuard } from './customer-jwt-auth.guard';
@@ -121,6 +124,20 @@ describe('OptionalCustomerJwtAuthGuard (Y2)', () => {
           },
           { provide: PrismaService, useValue: prisma },
           { provide: StorefrontService, useValue: storefrontService },
+          {
+            provide: OrderTrackingOtpService,
+            useValue: {
+              requestCode: jest.fn().mockResolvedValue({ ok: true }),
+              verifyCode: jest.fn(),
+            },
+          },
+          {
+            provide: TurnstileService,
+            useValue: {
+              verify: jest.fn().mockResolvedValue({ success: true }),
+            },
+          },
+          PaymentSessionTokenService,
         ],
       }).compile();
 

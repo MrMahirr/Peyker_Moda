@@ -2,10 +2,15 @@
 
 import { useEffect, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { Filter, Loader2, RefreshCw, Sparkles } from "lucide-react";
+import { Filter, Loader2, RefreshCw, ShoppingBag, Sparkles } from "lucide-react";
 import Header from "@/components/layout/Header";
 import Footer from "@/components/layout/Footer";
 import ProductCard from "@/components/shared/ProductCard";
+import {
+  EmptyState,
+  ErrorState,
+  ProductGridSkeleton,
+} from "@/components/shared/states";
 import FilterSidebar from "@/components/shop/FilterSidebar";
 import { useProductListing } from "@/hooks/useProductListing";
 import { storeApi } from "@/lib/api";
@@ -174,29 +179,19 @@ export default function AccessoriesPage() {
 
           <div className="flex-1">
             {loading && products.length === 0 ? (
-              <div className="flex h-64 items-center justify-center">
-                <Loader2 className="h-8 w-8 animate-spin text-amber-600" />
-              </div>
+              <ProductGridSkeleton
+                count={6}
+                gridClassName="grid grid-cols-2 gap-x-6 gap-y-10 lg:grid-cols-3"
+              />
             ) : error && products.length === 0 ? (
-              <div
-                role="alert"
-                className="space-y-4 rounded-xl border border-rose-200 bg-rose-50 p-8 text-center"
-              >
-                <p className="text-sm font-medium text-rose-700">{error}</p>
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={retry}
-                  className="gap-2 border-rose-200 bg-white text-rose-700 hover:bg-rose-100"
-                >
-                  <RefreshCw className="h-4 w-4" />
-                  Tekrar Dene
-                </Button>
-              </div>
+              <ErrorState message={error} onRetry={retry} />
             ) : products.length === 0 ? (
-              <div className="py-16 text-center">
-                <p className="text-stone-500">Ürün bulunamadı.</p>
-              </div>
+              <EmptyState
+                variant="card"
+                icon={<ShoppingBag className="h-7 w-7 text-stone-400" />}
+                title="Ürün bulunamadı"
+                description="Seçtiğiniz filtrelere uygun aksesuar bulunamadı. Farklı filtreler deneyebilirsiniz."
+              />
             ) : (
               <>
                 <div className="grid grid-cols-2 gap-x-6 gap-y-10 lg:grid-cols-3">

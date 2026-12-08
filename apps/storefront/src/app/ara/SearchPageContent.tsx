@@ -2,10 +2,15 @@
 
 import { useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Loader2, RefreshCw, Search, X } from "lucide-react";
+import { Loader2, Search, X } from "lucide-react";
 import Header from "@/components/layout/Header";
 import Footer from "@/components/layout/Footer";
 import ProductCard from "@/components/shared/ProductCard";
+import {
+  EmptyState,
+  ErrorState,
+  ProductGridSkeleton,
+} from "@/components/shared/states";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useProductListing } from "@/hooks/useProductListing";
@@ -124,28 +129,18 @@ export default function SearchPageContent() {
         </div>
 
         {loading && products.length === 0 && (
-          <div className="flex items-center justify-center py-20">
-            <Loader2 className="h-8 w-8 animate-spin text-amber-600" />
-          </div>
+          <ProductGridSkeleton
+            count={8}
+            gridClassName="grid grid-cols-2 gap-4 md:grid-cols-3 md:gap-6 lg:grid-cols-4"
+          />
         )}
 
         {hasSearched && !loading && error && products.length === 0 && (
-          <div
-            role="alert"
-            className="mx-auto max-w-md space-y-4 rounded-xl border border-rose-200 bg-rose-50 p-6 text-center"
-          >
-            <p className="text-sm font-medium text-rose-700">{error}</p>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={retry}
-              className="gap-2 border-rose-200 bg-white text-rose-700 hover:bg-rose-100"
-            >
-              <RefreshCw className="h-4 w-4" />
-              Tekrar Dene
-            </Button>
-          </div>
+          <ErrorState
+            message={error}
+            onRetry={retry}
+            className="mx-auto max-w-md"
+          />
         )}
 
         {hasSearched && !loading && (!error || products.length > 0) && (
@@ -221,18 +216,22 @@ export default function SearchPageContent() {
                 )}
               </>
             ) : (
-              <div className="py-20 text-center">
-                <div className="mx-auto mb-4 flex h-20 w-20 items-center justify-center rounded-full bg-stone-100">
-                  <Search className="h-10 w-10 text-stone-300" />
-                </div>
-                <h3 className="mb-2 font-serif text-xl font-bold text-stone-900">
-                  Sonuç bulunamadı
-                </h3>
-                <p className="mx-auto max-w-md text-stone-500">
-                  &quot;{urlQuery}&quot; araması için sonuç bulunamadı. Farklı
-                  anahtar kelimelerle tekrar deneyin.
-                </p>
-              </div>
+              <EmptyState
+                variant="card"
+                icon={<Search className="h-8 w-8 text-stone-300" />}
+                title="Sonuç bulunamadı"
+                description={`"${urlQuery}" araması için sonuç bulunamadı. Farklı anahtar kelimelerle tekrar deneyin.`}
+                action={
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={clearSearch}
+                    className="min-h-[44px] border-stone-300 text-stone-800 hover:bg-stone-100"
+                  >
+                    Aramayı Temizle
+                  </Button>
+                }
+              />
             )}
           </>
         )}

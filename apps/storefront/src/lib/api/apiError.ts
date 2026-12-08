@@ -28,6 +28,19 @@ export function isApiError(error: unknown): error is ApiError {
   return error instanceof ApiError;
 }
 
+export function getErrorMessage(
+  error: unknown,
+  fallback = "İşlem sırasında bir hata oluştu. Lütfen tekrar deneyin.",
+): string {
+  if (isApiError(error) && error.message) {
+    return error.message;
+  }
+  if (error instanceof Error && error.message) {
+    return error.message;
+  }
+  return fallback;
+}
+
 export function extractApiErrorMessage(
   payload: unknown,
   fallback: string,

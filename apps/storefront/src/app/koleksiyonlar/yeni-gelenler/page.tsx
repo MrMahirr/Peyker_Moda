@@ -4,10 +4,11 @@ import React, { useState, useEffect } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
 import { motion, useReducedMotion, type Variants } from 'framer-motion';
-import { ArrowDown, Sparkles, Loader2 } from 'lucide-react';
+import { ArrowDown, Sparkles } from 'lucide-react';
 import Header from "@/components/layout/Header";
 import Footer from "@/components/layout/Footer";
 import ProductCard from "@/components/shared/ProductCard";
+import { ProductGridSkeleton } from "@/components/shared/states";
 import { ProductSectionEmpty } from "@/components/home/products/ProductSectionEmpty";
 import { storeApi, type ProductVariant } from "@/lib/api";
 import { resolveProductImages } from "@/lib/utils";
@@ -171,9 +172,10 @@ export default function NewArrivalsPage() {
 
       <main className="container mx-auto px-4 md:px-8 py-20">
         {loading ? (
-          <div className="flex items-center justify-center py-24">
-            <Loader2 className="w-8 h-8 animate-spin text-stone-400" />
-          </div>
+          <ProductGridSkeleton
+            count={8}
+            gridClassName="grid grid-cols-2 gap-x-6 gap-y-12 lg:grid-cols-4"
+          />
         ) : products.length === 0 ? (
           <ProductSectionEmpty />
         ) : (

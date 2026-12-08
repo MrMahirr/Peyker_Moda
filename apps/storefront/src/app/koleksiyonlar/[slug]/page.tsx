@@ -5,9 +5,10 @@ import Image from 'next/image';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { motion } from 'framer-motion';
-import { ArrowDown, ArrowRight, Loader2, Sparkles } from 'lucide-react';
+import { ArrowDown, ArrowRight, Sparkles } from 'lucide-react';
 import Header from "@/components/layout/Header";
 import Footer from "@/components/layout/Footer";
+import { EmptyState, ProductGridSkeleton } from "@/components/shared/states";
 import { Button } from "@/components/ui/button";
 import { storeApi, CollectionData } from "@/lib/api";
 import { slideInUp, formatPrice, resolveProductImages } from "@/lib/utils";
@@ -41,8 +42,19 @@ export default function DynamicCollectionPage() {
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-stone-50 flex items-center justify-center">
-        <Loader2 className="w-10 h-10 animate-spin text-amber-600" />
+      <div className="min-h-screen bg-stone-50 font-sans text-stone-900">
+        <Header />
+        <main className="container mx-auto px-4 pb-20 pt-32 md:px-8">
+          <div
+            aria-hidden="true"
+            className="mb-12 h-48 rounded-2xl bg-stone-200/70 motion-safe:animate-pulse md:h-64"
+          />
+          <ProductGridSkeleton
+            count={4}
+            gridClassName="grid grid-cols-2 gap-x-6 gap-y-10 lg:grid-cols-4"
+          />
+        </main>
+        <Footer />
       </div>
     );
   }
@@ -117,9 +129,22 @@ export default function DynamicCollectionPage() {
         {/* --- PRODUCT LOOKBOOK --- */}
         <section className="container mx-auto px-4 md:px-8 pb-32">
           {products.length === 0 ? (
-            <div className="text-center py-16">
-              <p className="text-stone-500">Bu koleksiyonda henüz ürün bulunmuyor.</p>
-            </div>
+            <EmptyState
+              variant="card"
+              icon={<Sparkles className="h-7 w-7 text-stone-400" />}
+              title="Bu koleksiyonda henüz ürün bulunmuyor"
+              description="Yeni parçalar eklendiğinde burada listelenecektir."
+              action={
+                <Button
+                  asChild
+                  className="min-h-[44px] bg-stone-900 text-white hover:bg-amber-600"
+                >
+                  <Link href="/koleksiyonlar/yeni-gelenler">
+                    Yeni Gelenleri Keşfet
+                  </Link>
+                </Button>
+              }
+            />
           ) : (
             products.map((product, index) => (
               <div

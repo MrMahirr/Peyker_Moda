@@ -1,39 +1,97 @@
 "use client";
 
+import { useRef } from "react";
 import { motion } from "framer-motion";
+import { ErrorState } from "@/components/shared/states";
 import { EmptyFavoritesState } from "./favorites/EmptyFavoritesState";
 import { FavoritesGrid } from "./favorites/FavoritesGrid";
 import { FavoritesHeader } from "./favorites/FavoritesHeader";
 import { FavoritesLoadingState } from "./favorites/FavoritesLoadingState";
 import { useFavoriteActions } from "./favorites/hooks/useFavoriteActions";
 import { useFavoriteItems } from "./favorites/hooks/useFavoriteItems";
+import type { FavoriteItem } from "./favorites/types";
 
 export default function FavoritesContent() {
-  const { items, loading, error, removeLocalFavorite } = useFavoriteItems();
-  const { addToCart, removeFavorite } = useFavoriteActions({
+  const favoritesHeadingRef = useRef<HTMLHeadingElement | null>(null);
+  const emptyHeadingRef = useRef<HTMLHeadingElement | null>(null);
+  const removeButtonRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
+
+  const { items, loading, error, refetch, removeLocalFavorite } =
+    useFavoriteItems();
+  const { addToCart, removeFavorite, confirmDialog } = useFavoriteActions({
     onRemoved: removeLocalFavorite,
   });
+
+  const getRemoveButtonRef =
+    (id: string) => (element: HTMLButtonElement | null) => {
+      if (element) {
+        removeButtonRefs.current.set(id, element);
+      } else {
+        removeButtonRefs.current.delete(id);
+      }
+    };
+
+  const handleRemoveFavorite = (item: FavoriteItem) => {
+    const currentIndex = items.findIndex((entry) => entry.id === item.id);
+    const nextFocusItemId =
+      items[currentIndex + 1]?.id ?? items[currentIndex - 1]?.id ?? null;
+
+    void removeFavorite(item, {
+      onAfterRemoveClose: () => {
+        const nextButton = nextFocusItemId
+          ? removeButtonRefs.current.get(nextFocusItemId)
+          : null;
+        if (nextButton) {
+          nextButton.focus();
+          return;
+        }
+        if (favoritesHeadingRef.current) {
+          favoritesHeadingRef.current.focus();
+          return;
+        }
+        emptyHeadingRef.current?.focus();
+      },
+    });
+  };
 
   if (loading) return <FavoritesLoadingState />;
 
   if (error) {
     return (
-      <div className="rounded-xl border border-rose-100 bg-rose-50 p-6 text-center text-sm font-medium text-rose-700">
-        Favoriler yüklenirken bir hata oluştu.
-      </div>
+      <ErrorState
+        message="Favoriler yüklenirken bir hata oluştu."
+        onRetry={() => void refetch()}
+      />
     );
   }
 
-  if (items.length === 0) return <EmptyFavoritesState />;
+  if (items.length === 0) {
+    return (
+      <>
+        <EmptyFavoritesState headingRef={emptyHeadingRef} />
+        {confirmDialog}
+      </>
+    );
+  }
 
   return (
-    <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }}>
-      <FavoritesHeader count={items.length} />
-      <FavoritesGrid
-        items={items}
-        onAddToCart={addToCart}
-        onRemove={removeFavorite}
-      />
-    </motion.div>
+    <>
+      <motion.div
+        initial={{ opacity: 0, y: 20 }}
+        animate={{ opacity: 1, y: 0 }}
+      >
+        <FavoritesHeader
+          count={items.length}
+          headingRef={favoritesHeadingRef}
+        />
+        <FavoritesGrid
+          items={items}
+          onAddToCart={addToCart}
+          onRemove={handleRemoveFavorite}
+          getRemoveButtonRef={getRemoveButtonRef}
+        />
+      </motion.div>
+      {confirmDialog}
+    </>
   );
 }

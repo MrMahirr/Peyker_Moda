@@ -1,11 +1,17 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import { motion, AnimatePresence } from "framer-motion";
-import { Percent, Loader2, RefreshCw, Tag } from "lucide-react";
+import { Percent, Loader2, Tag } from "lucide-react";
 import Header from "@/components/layout/Header";
 import Footer from "@/components/layout/Footer";
 import ProductCard from "@/components/shared/ProductCard";
+import {
+  EmptyState,
+  ErrorState,
+  ProductGridSkeleton,
+} from "@/components/shared/states";
 import { useProductListing } from "@/hooks/useProductListing";
 import { storeApi } from "@/lib/api";
 import { resolveProductImages, calculateDiscount } from "@/lib/utils";
@@ -133,29 +139,29 @@ export default function SalePage() {
 
         {/* --- PRODUCT GRID --- */}
         {loading && products.length === 0 ? (
-          <div className="flex h-64 items-center justify-center">
-            <Loader2 className="h-8 w-8 animate-spin text-rose-600" />
-          </div>
+          <ProductGridSkeleton
+            count={8}
+            gridClassName="grid grid-cols-2 gap-x-6 gap-y-10 md:grid-cols-3 lg:grid-cols-4"
+          />
         ) : error && products.length === 0 ? (
-          <div
-            role="alert"
-            className="space-y-4 rounded-xl border border-rose-200 bg-rose-50 p-8 text-center"
-          >
-            <p className="text-sm font-medium text-rose-700">{error}</p>
-            <Button
-              type="button"
-              variant="outline"
-              onClick={retry}
-              className="gap-2 border-rose-200 bg-white text-rose-700 hover:bg-rose-100"
-            >
-              <RefreshCw className="h-4 w-4" />
-              Tekrar Dene
-            </Button>
-          </div>
+          <ErrorState message={error} onRetry={retry} />
         ) : products.length === 0 ? (
-          <div className="py-16 text-center">
-            <p className="text-stone-500">Şu anda indirimli ürün bulunmuyor.</p>
-          </div>
+          <EmptyState
+            variant="card"
+            icon={<Tag className="h-7 w-7 text-stone-400" />}
+            title="Şu anda indirimli ürün bulunmuyor"
+            description="Yeni sezon koleksiyonlarımıza göz atarak en yeni parçaları keşfedebilirsiniz."
+            action={
+              <Button
+                asChild
+                className="min-h-[44px] bg-stone-900 text-white hover:bg-amber-600"
+              >
+                <Link href="/koleksiyonlar/yeni-gelenler">
+                  Yeni Gelenleri Keşfet
+                </Link>
+              </Button>
+            }
+          />
         ) : (
           <>
             <div className="grid grid-cols-2 gap-x-6 gap-y-10 md:grid-cols-3 lg:grid-cols-4">

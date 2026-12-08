@@ -1,5 +1,6 @@
 "use client";
 
+import type * as React from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { motion } from "framer-motion";
@@ -12,12 +13,14 @@ interface FavoriteCardProps {
   item: FavoriteItem;
   onAddToCart: (item: FavoriteItem) => void;
   onRemove: (item: FavoriteItem) => void;
+  removeButtonRef?: React.Ref<HTMLButtonElement>;
 }
 
 export function FavoriteCard({
   item,
   onAddToCart,
   onRemove,
+  removeButtonRef,
 }: FavoriteCardProps) {
   const hasDiscount =
     item.compareAtPrice !== undefined && item.compareAtPrice > item.price;
@@ -83,6 +86,8 @@ export function FavoriteCard({
             Sepete Ekle
           </Button>
           <Button
+            ref={removeButtonRef}
+            type="button"
             variant="outline"
             size="icon"
             className="border-stone-200 text-rose-500 hover:bg-rose-50 hover:border-rose-200"

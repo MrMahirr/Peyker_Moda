@@ -4,10 +4,11 @@ import React, { useState, useEffect } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { motion } from "framer-motion";
-import { Trophy, TrendingUp, Loader2 } from "lucide-react";
+import { Trophy, TrendingUp } from "lucide-react";
 import Header from "@/components/layout/Header";
 import Footer from "@/components/layout/Footer";
 import ProductCard from "@/components/shared/ProductCard";
+import { ProductGridSkeleton } from "@/components/shared/states";
 import { ProductSectionEmpty } from "@/components/home/products/ProductSectionEmpty";
 import { storeApi, type ProductVariant } from "@/lib/api";
 import { Button } from "@/components/ui/button";
@@ -78,9 +79,12 @@ export default function BestSellersPage() {
     return (
       <div className="min-h-screen bg-stone-50 font-sans text-stone-900">
         <Header />
-        <div className="flex items-center justify-center h-[60vh]">
-          <Loader2 className="w-8 h-8 animate-spin text-stone-400" />
-        </div>
+        <main className="container mx-auto px-4 pb-16 pt-32 md:px-8">
+          <ProductGridSkeleton
+            count={8}
+            gridClassName="grid grid-cols-2 gap-x-6 gap-y-10 lg:grid-cols-4"
+          />
+        </main>
         <Footer />
       </div>
     );

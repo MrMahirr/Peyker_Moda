@@ -24,13 +24,14 @@ import Header from "@/components/layout/Header";
 import Footer from "@/components/layout/Footer";
 import { useCompanyInfo } from "@/components/providers/CompanyInfoProvider";
 import { Button } from "@/components/ui/button";
+import { useConfirm } from "@/components/ui/confirm-dialog";
 import { Input } from "@/components/ui/input";
 import { formatPrice } from "@/lib/utils";
 import { useCart } from "@/lib/CartContext";
 import { MAX_CART_LINE_QUANTITY } from "@/lib/cart/availability";
 import { useCartCalculation } from "@/lib/cart/useCartCalculation";
+import { getErrorMessage } from "@/lib/api";
 import { STORE_LEGAL_INFO_INCOMPLETE_MESSAGE } from "@/lib/api/companyService";
-import Swal from "sweetalert2";
 import { toast } from "sonner";
 
 function CartPageSkeleton() {
@@ -112,27 +113,67 @@ export default function CartPage() {
     refreshCartCalculation,
   } = useCartCalculation();
 
-  const handleRemoveItem = (id: string, name: string) => {
-    Swal.fire({
-      title: "Emin misiniz?",
-      text: `${name} sepetten silinecek!`,
-      icon: "warning",
-      showCancelButton: true,
-      confirmButtonColor: "#d33",
-      cancelButtonColor: "#3085d6",
-      confirmButtonText: "Evet, sil!",
-      cancelButtonText: "İptal",
-    }).then((result) => {
-      if (result.isConfirmed) {
-        removeItem(id);
-        toast.info(`${name} sepetten çıkarıldı.`);
+  const headingRef = useRef<HTMLHeadingElement | null>(null);
+  const removeButtonRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
+
+  const { confirm, confirmDialog } = useConfirm({
+    onError: (error) => {
+      toast.error(getErrorMessage(error));
+    },
+  });
+
+  const setRemoveButtonRef =
+    (id: string) => (element: HTMLButtonElement | null) => {
+      if (element) {
+        removeButtonRefs.current.set(id, element);
+      } else {
+        removeButtonRefs.current.delete(id);
       }
+    };
+
+  const focusAfterRemoval = (nextFocusItemId: string | null) => {
+    const nextButton = nextFocusItemId
+      ? removeButtonRefs.current.get(nextFocusItemId)
+      : null;
+    if (nextButton) {
+      nextButton.focus();
+      return;
+    }
+    headingRef.current?.focus();
+  };
+
+  const handleRemoveItem = async (id: string, name: string) => {
+    const currentIndex = items.findIndex((item) => item.id === id);
+    const nextFocusItemId =
+      items[currentIndex + 1]?.id ?? items[currentIndex - 1]?.id ?? null;
+    let removed = false;
+
+    await confirm({
+      title: "Ürünü sepetten çıkar",
+      description: `${name} sepetinizden kaldırılacak. Devam etmek istiyor musunuz?`,
+      confirmLabel: "Evet, Çıkar",
+      cancelLabel: "Vazgeç",
+      tone: "danger",
+      onConfirm: () => {
+        removeItem(id);
+        removed = true;
+        toast.info(`${name} sepetten çıkarıldı.`);
+      },
+      onCloseAutoFocus: (event) => {
+        if (!removed) return;
+        event.preventDefault();
+        focusAfterRemoval(nextFocusItemId);
+      },
     });
   };
 
   const handleDirectRemoveUnavailable = (id: string, name: string) => {
+    const currentIndex = items.findIndex((item) => item.id === id);
+    const nextFocusItemId =
+      items[currentIndex + 1]?.id ?? items[currentIndex - 1]?.id ?? null;
     removeItem(id);
     toast.info(`${name} sepetten çıkarıldı.`);
+    focusAfterRemoval(nextFocusItemId);
   };
 
   const handleApplyCoupon = async () => {
@@ -178,7 +219,11 @@ export default function CartPage() {
       <Header />
 
       <main className="container mx-auto px-4 py-24 md:px-8 md:py-32">
-        <h1 className="mb-8 font-serif text-3xl font-bold md:text-4xl">
+        <h1
+          ref={headingRef}
+          tabIndex={-1}
+          className="mb-8 font-serif text-3xl font-bold focus:outline-none md:text-4xl"
+        >
           Alışveriş Sepetim{hydrated ? ` (${itemCount})` : ""}
         </h1>
 
@@ -307,12 +352,13 @@ export default function CartPage() {
 
                         {/* Silme Butonu */}
                         <button
+                          ref={setRemoveButtonRef(item.id)}
                           type="button"
-                          onClick={() => handleRemoveItem(item.id, item.name)}
+                          onClick={() => void handleRemoveItem(item.id, item.name)}
                           aria-label={`${item.name} ürününü sepetten sil`}
-                          className="absolute right-4 top-4 rounded-full p-2 text-stone-400 transition-colors hover:bg-rose-50 hover:text-rose-600"
+                          className="absolute right-3 top-3 flex h-11 w-11 items-center justify-center rounded-full text-stone-400 transition-colors hover:bg-rose-50 hover:text-rose-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500"
                         >
-                          <Trash2 className="h-5 w-5" />
+                          <Trash2 className="h-5 w-5" aria-hidden="true" />
                         </button>
                       </div>
 
@@ -593,6 +639,8 @@ export default function CartPage() {
           </motion.div>
         )}
       </main>
+
+      {confirmDialog}
 
       <Footer />
     </div>

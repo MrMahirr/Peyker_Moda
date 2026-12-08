@@ -16,6 +16,7 @@ import { InvoiceButton, OrderActions } from "./OrderActions";
 import { OrderDetailModal } from "./OrderDetailModal";
 import { OrderItemsList } from "./OrderItemsList";
 import { OrderPaymentSummary } from "./OrderPaymentSummary";
+import { OrderReturnDialog } from "./OrderReturnDialog";
 import { OrderStatusStepper } from "./OrderStatusStepper";
 import { OrderTrackingModal } from "./OrderTrackingModal";
 import { useOrderInvoice } from "./hooks/useOrderInvoice";
@@ -43,7 +44,14 @@ export function OrderCard({ order, onOrderUpdated }: OrderCardProps) {
     order.id,
     order.orderNumber,
   );
-  const { requestReturn } = useOrderReturn(order, onOrderUpdated);
+  const {
+    returnDialogOpen,
+    isSubmittingReturn,
+    returnableItems,
+    requestReturn,
+    handleReturnDialogOpenChange,
+    submitReturn,
+  } = useOrderReturn(order, onOrderUpdated);
   const { retryPayment, retryingOrderId, isRedirecting } = useRetryPayment({
     source: "profile",
   });
@@ -66,6 +74,14 @@ export function OrderCard({ order, onOrderUpdated }: OrderCardProps) {
         order={order}
         isOpen={trackingOpen}
         onClose={() => setTrackingOpen(false)}
+      />
+      <OrderReturnDialog
+        open={returnDialogOpen}
+        orderNumber={order.orderNumber}
+        items={returnableItems}
+        isSubmitting={isSubmittingReturn}
+        onOpenChange={handleReturnDialogOpenChange}
+        onSubmit={submitReturn}
       />
       <motion.div
         variants={orderCardVariants}

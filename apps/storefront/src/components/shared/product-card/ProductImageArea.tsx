@@ -1,29 +1,15 @@
 import Image from "next/image";
-import { ShoppingBag } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
 
 import { ProductCardProduct } from "./types";
-import { FavoriteButton } from "./FavoriteButton";
 
 type ProductImageAreaProps = {
   product: ProductCardProduct;
   isSale: boolean;
-  favorited: boolean;
-  hasAnyStock: boolean;
-  onFavoriteToggle: () => void;
-  onAddToCart: () => void;
 };
 
-export function ProductImageArea({
-  product,
-  isSale,
-  favorited,
-  hasAnyStock,
-  onFavoriteToggle,
-  onAddToCart,
-}: ProductImageAreaProps) {
+export function ProductImageArea({ product, isSale }: ProductImageAreaProps) {
   return (
     <div className="relative mb-4 aspect-[3/4] overflow-hidden rounded-md bg-stone-100">
       {product.tag && (
@@ -38,8 +24,6 @@ export function ProductImageArea({
         </Badge>
       )}
 
-      <FavoriteButton favorited={favorited} onToggle={onFavoriteToggle} />
-
       {product.image ? (
         <Image
           src={product.image}
@@ -52,24 +36,6 @@ export function ProductImageArea({
           Görsel Yok
         </div>
       )}
-
-      <div className="absolute inset-x-0 bottom-0 z-20 translate-y-full bg-gradient-to-t from-black/50 to-transparent p-4 transition-transform duration-300 group-hover:translate-y-0">
-        <Button
-          type="button"
-          disabled={!hasAnyStock}
-          className="w-full bg-white font-medium text-stone-900 shadow-md hover:bg-stone-100 disabled:cursor-not-allowed disabled:bg-stone-200 disabled:text-stone-500"
-          onClick={(event) => {
-            event.preventDefault();
-            event.stopPropagation();
-            if (hasAnyStock) {
-              onAddToCart();
-            }
-          }}
-        >
-          <ShoppingBag className="mr-2 h-4 w-4" />
-          {hasAnyStock ? "Sepete Ekle" : "Stokta Yok"}
-        </Button>
-      </div>
     </div>
   );
 }

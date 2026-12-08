@@ -213,7 +213,11 @@ export default function OrderContractPage() {
     <ProtectedRoute>
       <div className="min-h-screen bg-stone-50 font-sans text-stone-900 selection:bg-amber-200/70">
         <Header />
-        <main className="container mx-auto px-4 pt-28 pb-16 md:px-8 md:pt-32">
+        <main
+          id="main-content"
+          tabIndex={-1}
+          className="container mx-auto px-4 pt-28 pb-16 outline-none md:px-8 md:pt-32"
+        >
           {orderId ? (
             <OrderContractContent orderId={orderId} />
           ) : (

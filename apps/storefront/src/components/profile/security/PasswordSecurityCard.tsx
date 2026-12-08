@@ -21,6 +21,10 @@ export function PasswordSecurityCard({ customer }: PasswordSecurityCardProps) {
   const [confirmPassword, setConfirmPassword] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<{
+    newPassword?: string;
+    confirmPassword?: string;
+  }>({});
   const [showFallbackCreateLink, setShowFallbackCreateLink] = useState(false);
   const [success, setSuccess] = useState<string | null>(null);
 
@@ -53,21 +57,28 @@ export function PasswordSecurityCard({ customer }: PasswordSecurityCardProps) {
   const handleChangePassword = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    setFieldErrors({});
     setShowFallbackCreateLink(false);
     setSuccess(null);
 
     if (newPassword.length < 8) {
-      setError("Yeni şifreniz en az 8 karakter olmalıdır.");
+      const msg = "Yeni şifreniz en az 8 karakter olmalıdır.";
+      setFieldErrors({ newPassword: msg });
+      document.getElementById("security-new-password")?.focus();
       return;
     }
 
     if (newPassword !== confirmPassword) {
-      setError("Yeni şifreler eşleşmiyor.");
+      const msg = "Yeni şifreler eşleşmiyor.";
+      setFieldErrors({ confirmPassword: msg });
+      document.getElementById("security-confirm-password")?.focus();
       return;
     }
 
     if (currentPassword === newPassword) {
-      setError("Yeni şifreniz mevcut şifrenizden farklı olmalıdır.");
+      const msg = "Yeni şifreniz mevcut şifrenizden farklı olmalıdır.";
+      setFieldErrors({ newPassword: msg });
+      document.getElementById("security-new-password")?.focus();
       return;
     }
 
@@ -190,7 +201,7 @@ export function PasswordSecurityCard({ customer }: PasswordSecurityCardProps) {
       </div>
 
       {error && (
-        <AuthAlert variant="error" className="mb-5">
+        <AuthAlert id="password-change-error" variant="error" className="mb-5">
           <p>{error}</p>
           {showFallbackCreateLink && (
             <div className="mt-3">
@@ -225,6 +236,16 @@ export function PasswordSecurityCard({ customer }: PasswordSecurityCardProps) {
           onChange={(e) => setCurrentPassword(e.target.value)}
           autoComplete="current-password"
           disabled={submitting}
+          ariaInvalid={
+            Boolean(error) &&
+            !fieldErrors.newPassword &&
+            !fieldErrors.confirmPassword
+          }
+          ariaDescribedBy={
+            error && !fieldErrors.newPassword && !fieldErrors.confirmPassword
+              ? "password-change-error"
+              : undefined
+          }
           inputClassName="bg-white"
           compact
         />
@@ -237,10 +258,19 @@ export function PasswordSecurityCard({ customer }: PasswordSecurityCardProps) {
               label="Yeni Şifre"
               placeholder="En az 8 karakter"
               value={newPassword}
-              onChange={(e) => setNewPassword(e.target.value)}
+              onChange={(e) => {
+                setNewPassword(e.target.value);
+                if (fieldErrors.newPassword) {
+                  setFieldErrors((prev) => ({
+                    ...prev,
+                    newPassword: undefined,
+                  }));
+                }
+              }}
               minLength={8}
               autoComplete="new-password"
               disabled={submitting}
+              error={fieldErrors.newPassword}
               inputClassName="bg-white"
               compact
             />
@@ -253,10 +283,19 @@ export function PasswordSecurityCard({ customer }: PasswordSecurityCardProps) {
             label="Yeni Şifre Tekrar"
             placeholder="Yeni şifrenizi tekrar girin"
             value={confirmPassword}
-            onChange={(e) => setConfirmPassword(e.target.value)}
+            onChange={(e) => {
+              setConfirmPassword(e.target.value);
+              if (fieldErrors.confirmPassword) {
+                setFieldErrors((prev) => ({
+                  ...prev,
+                  confirmPassword: undefined,
+                }));
+              }
+            }}
             minLength={8}
             autoComplete="new-password"
             disabled={submitting}
+            error={fieldErrors.confirmPassword}
             inputClassName="bg-white"
             compact
           />

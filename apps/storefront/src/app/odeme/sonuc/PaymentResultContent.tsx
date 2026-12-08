@@ -47,7 +47,11 @@ export default function PaymentResultContent() {
   return (
     <div className="min-h-screen bg-stone-50 font-sans text-stone-900">
       <Header />
-      <main className="container mx-auto flex min-h-[65vh] items-center justify-center px-4 py-28 sm:py-32">
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="container mx-auto flex min-h-[65vh] items-center justify-center px-4 py-28 outline-none sm:py-32"
+      >
         <PaymentResultCard
           viewState={viewState}
           statusHint={statusHint}

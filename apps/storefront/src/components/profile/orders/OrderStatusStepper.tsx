@@ -40,7 +40,7 @@ export function OrderStatusStepper({
     <div className="space-y-3">
       {status === "returned" && (
         <div className="inline-flex items-center gap-2 rounded-lg border border-stone-200 bg-stone-100 px-3 py-1.5 text-xs font-medium text-stone-700">
-          <RotateCcw className="h-3.5 w-3.5" />
+          <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
           <span>Sipariş İade Edildi</span>
         </div>
       )}
@@ -70,12 +70,15 @@ export function OrderStatusStepper({
                   }`}
                 >
                   {isCompleted && (
-                    <CheckCircle className="h-full w-full p-[1px] text-white" />
+                    <CheckCircle
+                      className="h-full w-full p-[1px] text-white"
+                      aria-hidden="true"
+                    />
                   )}
                 </div>
                 <span
                   className={`text-xs font-medium ${
-                    isCurrent ? "text-stone-900" : "text-stone-400"
+                    isCurrent ? "text-stone-900" : "text-stone-500"
                   }`}
                 >
                   {step.label}

@@ -83,6 +83,8 @@ export function OrderTrackingRequestForm({
               value={orderNumber}
               onChange={(e) => onOrderNumberChange(e.target.value)}
               disabled={isSubmitting}
+              required
+              aria-required="true"
               aria-invalid={Boolean(fieldErrors.orderNumber)}
               aria-describedby={
                 fieldErrors.orderNumber
@@ -137,6 +139,8 @@ export function OrderTrackingRequestForm({
               value={email}
               onChange={(e) => onEmailChange(e.target.value)}
               disabled={isSubmitting}
+              required
+              aria-required="true"
               aria-invalid={Boolean(fieldErrors.email)}
               aria-describedby={
                 fieldErrors.email

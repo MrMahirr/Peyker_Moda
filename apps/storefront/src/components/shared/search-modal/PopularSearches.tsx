@@ -1,7 +1,7 @@
 const POPULAR_SEARCHES = [
   "elbise",
   "kaban",
-  "canta",
+  "çanta",
   "triko",
   "pantolon",
   "aksesuar",
@@ -19,7 +19,7 @@ export function PopularSearches({ searched, onSelect }: PopularSearchesProps) {
 
   return (
     <div className="p-4">
-      <p className="mb-3 text-sm text-stone-500">Populer aramalar</p>
+      <p className="mb-3 text-sm text-stone-500">Popüler aramalar</p>
       <div className="flex flex-wrap gap-2">
         {POPULAR_SEARCHES.map((term) => (
           <button

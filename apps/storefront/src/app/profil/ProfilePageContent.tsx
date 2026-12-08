@@ -151,7 +151,11 @@ function ProfileContentBody() {
     <div className="min-h-screen bg-stone-50 font-sans text-stone-900 selection:bg-amber-200">
       <Header />
 
-      <main className="container mx-auto px-4 py-24 md:px-8 md:py-32">
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="container mx-auto px-4 py-24 outline-none md:px-8 md:py-32"
+      >
         <div className="flex flex-col gap-8 lg:flex-row lg:gap-12">
           <aside className="flex-shrink-0 lg:w-72">
             <div className="sticky top-32 overflow-hidden rounded-xl border border-stone-100 bg-white shadow-sm">
@@ -241,6 +245,7 @@ function ProfileContentBody() {
                       <Label htmlFor="firstName">Ad</Label>
                       <Input
                         id="firstName"
+                        autoComplete="given-name"
                         value={formData.firstName}
                         onChange={(e) =>
                           setFormData({
@@ -255,6 +260,7 @@ function ProfileContentBody() {
                       <Label htmlFor="lastName">Soyad</Label>
                       <Input
                         id="lastName"
+                        autoComplete="family-name"
                         value={formData.lastName}
                         onChange={(e) =>
                           setFormData({ ...formData, lastName: e.target.value })
@@ -267,6 +273,7 @@ function ProfileContentBody() {
                       <Input
                         id="email"
                         type="email"
+                        autoComplete="email"
                         value={customer?.email || ""}
                         readOnly
                         className="cursor-not-allowed border-stone-200 bg-stone-50"
@@ -278,6 +285,7 @@ function ProfileContentBody() {
                       <Input
                         id="phone"
                         type="tel"
+                        autoComplete="tel"
                         value={formData.phone}
                         onChange={(e) =>
                           setFormData({ ...formData, phone: e.target.value })
@@ -340,7 +348,10 @@ function ProfileContentBody() {
                       className="min-w-[120px] bg-stone-900 text-white hover:bg-amber-600"
                     >
                       {isSaving ? (
-                        <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                        <Loader2
+                          className="mr-2 h-4 w-4 animate-spin"
+                          aria-hidden="true"
+                        />
                       ) : null}
                       {isSaving ? "Kaydediliyor" : "Değişiklikleri Kaydet"}
                     </Button>

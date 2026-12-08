@@ -3,6 +3,7 @@ import { Geist, Geist_Mono } from "next/font/google";
 import { Toaster } from "sonner";
 import { CookieConsentBanner, ConsentProvider } from "@/components/consent";
 import { CompanyInfoProvider } from "@/components/providers/CompanyInfoProvider";
+import { MotionProvider } from "@/components/providers/MotionProvider";
 import { getCompanyInfo } from "@/lib/api/companyService";
 import type { CompanyInfoResponse } from "@/lib/api/types";
 import { AuthProvider } from "@/lib/auth/AuthProvider";
@@ -18,12 +19,12 @@ import "./globals.css";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
-  subsets: ["latin"],
+  subsets: ["latin", "latin-ext"],
 });
 
 const geistMono = Geist_Mono({
   variable: "--font-geist-mono",
-  subsets: ["latin"],
+  subsets: ["latin", "latin-ext"],
 });
 
 export const metadata: Metadata = {
@@ -154,23 +155,31 @@ export default async function RootLayout({
       <body
         className={`${geistSans.variable} ${geistMono.variable} antialiased`}
       >
+        <a
+          href="#main-content"
+          className="sr-only focus:not-sr-only focus:fixed focus:top-4 focus:left-4 focus:z-[200] focus:rounded-lg focus:bg-stone-900 focus:px-4 focus:py-3 focus:text-sm focus:font-semibold focus:text-white focus:shadow-lg focus:outline-none focus:ring-2 focus:ring-amber-500 focus:ring-offset-2"
+        >
+          Ana içeriğe geç
+        </a>
         <script
           type="application/ld+json"
           dangerouslySetInnerHTML={{ __html: serializeJsonLd(jsonLd) }}
         />
-        <CompanyInfoProvider initialCompany={companyInfo}>
-          <ConsentProvider legalVersion={companyInfo.legalVersion}>
-            <AuthProvider>
-              <CartProvider>
-                <FavoritesProvider>
-                  {children}
-                  <CookieConsentBanner />
-                  <Toaster position="top-right" richColors />
-                </FavoritesProvider>
-              </CartProvider>
-            </AuthProvider>
-          </ConsentProvider>
-        </CompanyInfoProvider>
+        <MotionProvider>
+          <CompanyInfoProvider initialCompany={companyInfo}>
+            <ConsentProvider legalVersion={companyInfo.legalVersion}>
+              <AuthProvider>
+                <CartProvider>
+                  <FavoritesProvider>
+                    {children}
+                    <CookieConsentBanner />
+                    <Toaster position="top-right" richColors />
+                  </FavoritesProvider>
+                </CartProvider>
+              </AuthProvider>
+            </ConsentProvider>
+          </CompanyInfoProvider>
+        </MotionProvider>
       </body>
     </html>
   );

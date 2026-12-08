@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
 
+import { normalizePriceBounds } from "@/components/catalog/filterParams";
 import { storeApi, type ProductPriceRange } from "@/lib/api";
 
-import { DEFAULT_PRICE_RANGE, FilterAttributes } from "../types";
+import { DEFAULT_PRICE_RANGE, type FilterAttributes } from "../types";
 
 type UseFilterAttributesParams = {
   categorySlug?: string;
@@ -13,28 +14,6 @@ interface FetchedAttributesState {
   sizes: string[];
   colors: Array<{ name: string; value: string }>;
 }
-
-const normalizePriceRange = (
-  priceRange?: ProductPriceRange | null,
-): [number, number] => {
-  if (!priceRange) {
-    return DEFAULT_PRICE_RANGE;
-  }
-
-  const rawMin = Number(priceRange.min);
-  const rawMax = Number(priceRange.max);
-  if (!Number.isFinite(rawMin) || !Number.isFinite(rawMax)) {
-    return DEFAULT_PRICE_RANGE;
-  }
-
-  const min = Math.max(0, Math.floor(rawMin));
-  const max = Math.max(min, Math.ceil(rawMax));
-  if (max === 0) {
-    return DEFAULT_PRICE_RANGE;
-  }
-
-  return [min, max];
-};
 
 export const useFilterAttributes = ({
   categorySlug,
@@ -75,7 +54,7 @@ export const useFilterAttributes = ({
   }, [categorySlug]);
 
   const normalizedPriceRange = useMemo<[number, number]>(
-    () => normalizePriceRange(priceRange),
+    () => normalizePriceBounds(priceRange, DEFAULT_PRICE_RANGE),
     [priceRange],
   );
 

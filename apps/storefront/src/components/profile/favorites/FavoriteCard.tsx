@@ -1,5 +1,6 @@
 "use client";
 
+import type * as React from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { motion } from "framer-motion";
@@ -12,12 +13,14 @@ interface FavoriteCardProps {
   item: FavoriteItem;
   onAddToCart: (item: FavoriteItem) => void;
   onRemove: (item: FavoriteItem) => void;
+  removeButtonRef?: React.Ref<HTMLButtonElement>;
 }
 
 export function FavoriteCard({
   item,
   onAddToCart,
   onRemove,
+  removeButtonRef,
 }: FavoriteCardProps) {
   const hasDiscount =
     item.compareAtPrice !== undefined && item.compareAtPrice > item.price;
@@ -40,13 +43,13 @@ export function FavoriteCard({
           />
           {hasDiscount && (
             <span className="absolute top-3 left-3 bg-rose-500 text-white text-xs px-2 py-1 rounded">
-              %{calculateDiscount(item.price, item.compareAtPrice!)} Indirim
+              %{calculateDiscount(item.price, item.compareAtPrice!)} İndirim
             </span>
           )}
           {!item.inStock && (
             <div className="absolute inset-0 bg-black/50 flex items-center justify-center">
               <span className="bg-white text-stone-900 px-4 py-2 rounded-lg font-medium">
-                Tukendi
+                Tükendi
               </span>
             </div>
           )}
@@ -67,7 +70,7 @@ export function FavoriteCard({
             {formatPrice(item.price)}
           </span>
           {hasDiscount && (
-            <span className="text-sm text-stone-400 line-through">
+            <span className="text-sm text-stone-500 line-through">
               {formatPrice(item.compareAtPrice!)}
             </span>
           )}
@@ -75,21 +78,23 @@ export function FavoriteCard({
 
         <div className="flex gap-2">
           <Button
-            className="flex-1 bg-stone-900 hover:bg-amber-600 text-white"
+            className="min-h-11 flex-1 bg-stone-900 hover:bg-amber-600 text-white"
             onClick={() => onAddToCart(item)}
             disabled={!item.inStock}
           >
-            <ShoppingBag className="w-4 h-4 mr-2" />
+            <ShoppingBag className="w-4 h-4 mr-2" aria-hidden="true" />
             Sepete Ekle
           </Button>
           <Button
+            ref={removeButtonRef}
+            type="button"
             variant="outline"
             size="icon"
-            className="border-stone-200 text-rose-500 hover:bg-rose-50 hover:border-rose-200"
+            className="h-11 w-11 border-stone-200 text-rose-600 hover:bg-rose-50 hover:border-rose-200"
             onClick={() => onRemove(item)}
-            aria-label={`${item.name} favorilerden kaldir`}
+            aria-label={`${item.name} favorilerden kaldır`}
           >
-            <Trash2 className="w-4 h-4" />
+            <Trash2 className="w-4 h-4" aria-hidden="true" />
           </Button>
         </div>
       </div>

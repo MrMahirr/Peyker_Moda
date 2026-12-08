@@ -88,17 +88,24 @@ export default function OrdersContent() {
       <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 mb-8">
         <div>
           <h2 className="text-2xl font-serif font-bold text-stone-900">
-            Siparislerim
+            Siparişlerim
           </h2>
           <p className="text-stone-500 text-sm mt-1">
-            Tum siparislerinizi detayli olarak inceleyebilirsiniz.
+            Tüm siparişlerinizi detaylı olarak inceleyebilirsiniz.
           </p>
         </div>
 
         <div className="relative w-full md:w-64">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-stone-400" />
+          <label htmlFor="orders-search-input" className="sr-only">
+            Sipariş numarası veya ürün ara
+          </label>
+          <Search
+            className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-stone-400"
+            aria-hidden="true"
+          />
           <Input
-            placeholder="Siparis no veya urun ara..."
+            id="orders-search-input"
+            placeholder="Sipariş no veya ürün ara..."
             className="pl-9 bg-stone-50 border-stone-200 focus-visible:ring-stone-900"
             value={searchTerm}
             onChange={(event) => setSearchTerm(event.target.value)}
@@ -112,7 +119,7 @@ export default function OrdersContent() {
             value="all"
             className="data-[state=active]:bg-white data-[state=active]:shadow-sm"
           >
-            Tumu
+            Tümü
           </TabsTrigger>
           <TabsTrigger
             value="active"

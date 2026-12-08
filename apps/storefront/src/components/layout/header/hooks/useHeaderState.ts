@@ -43,7 +43,6 @@ export function useHeaderState() {
         event.preventDefault();
         openSearch();
       }
-      if (event.key === "Escape") closeSearch();
     };
     window.addEventListener("keydown", handleKeyDown);
 
@@ -52,7 +51,7 @@ export function useHeaderState() {
       window.removeEventListener("scroll", handleScroll);
       window.removeEventListener("keydown", handleKeyDown);
     };
-  }, [closeSearch, openSearch]);
+  }, [openSearch]);
 
   useEffect(() => {
     let active = true;

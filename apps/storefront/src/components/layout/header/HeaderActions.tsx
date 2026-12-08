@@ -26,17 +26,17 @@ export function HeaderActions({
 }: HeaderActionsProps) {
   return (
     <div
-      className={`flex items-center gap-3 md:gap-5 ${
+      className={`-mr-2 flex items-center gap-0 sm:gap-1 md:gap-2 ${
         shouldApplyScrolledStyle ? "text-stone-900" : "text-white"
       }`}
     >
       <button
         type="button"
         onClick={onSearchClick}
-        className="hover:text-amber-500 transition-colors hidden sm:block"
-        aria-label="Arama ac"
+        className="hidden h-11 w-11 cursor-pointer items-center justify-center rounded-md transition-colors hover:text-amber-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 sm:inline-flex"
+        aria-label="Arama aç"
       >
-        <Search className="w-5 h-5" />
+        <Search className="h-5 w-5" aria-hidden="true" />
       </button>
 
       <UserAccountMenu
@@ -48,7 +48,7 @@ export function HeaderActions({
 
       <HeaderIconLink
         href="/favoriler"
-        icon={<Heart className="w-5 h-5" />}
+        icon={<Heart className="w-5 h-5" aria-hidden="true" />}
         count={favoriteCount}
         countClassName="bg-rose-500"
         mounted={mounted}
@@ -57,7 +57,7 @@ export function HeaderActions({
 
       <HeaderIconLink
         href="/sepet"
-        icon={<ShoppingBag className="w-5 h-5" />}
+        icon={<ShoppingBag className="w-5 h-5" aria-hidden="true" />}
         count={itemCount}
         countClassName="bg-amber-500"
         mounted={mounted}

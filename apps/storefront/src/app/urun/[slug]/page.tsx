@@ -242,9 +242,17 @@ export default function ProductDetailPage() {
     return (
       <div className="min-h-screen bg-stone-50">
         <Header />
-        <div className="flex h-[60vh] items-center justify-center">
-          <Loader2 className="h-10 w-10 animate-spin text-amber-600" />
-        </div>
+        <main
+          id="main-content"
+          tabIndex={-1}
+          className="flex h-[60vh] items-center justify-center outline-none"
+        >
+          <Loader2
+            className="h-10 w-10 animate-spin text-amber-600"
+            aria-hidden="true"
+          />
+          <span className="sr-only">Ürün yükleniyor</span>
+        </main>
         <Footer />
       </div>
     );
@@ -254,14 +262,18 @@ export default function ProductDetailPage() {
     return (
       <div className="min-h-screen bg-stone-50">
         <Header />
-        <div className="container mx-auto px-4 py-32 text-center">
+        <main
+          id="main-content"
+          tabIndex={-1}
+          className="container mx-auto px-4 py-32 text-center outline-none"
+        >
           <h1 className="mb-4 font-serif text-2xl font-bold">
             {fetchError || "Ürün bulunamadı"}
           </h1>
           <Link href="/">
             <Button>Ana Sayfaya Dön</Button>
           </Link>
-        </div>
+        </main>
         <Footer />
       </div>
     );
@@ -287,13 +299,17 @@ export default function ProductDetailPage() {
     <div className="min-h-screen bg-stone-50 font-sans text-stone-900">
       <Header />
 
-      <main className="container mx-auto px-4 py-8 md:px-8 md:py-16">
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="container mx-auto px-4 py-8 outline-none md:px-8 md:py-16"
+      >
         {/* Breadcrumb */}
         <Link
           href="/"
-          className="mb-8 inline-flex items-center gap-2 text-stone-500 hover:text-stone-900"
+          className="mb-8 inline-flex min-h-11 items-center gap-2 text-stone-500 hover:text-stone-900"
         >
-          <ChevronLeft className="h-4 w-4" />
+          <ChevronLeft className="h-4 w-4" aria-hidden="true" />
           Geri Dön
         </Link>
 
@@ -315,7 +331,7 @@ export default function ProductDetailPage() {
                   priority
                 />
               ) : (
-                <div className="flex h-full w-full items-center justify-center text-stone-400">
+                <div className="flex h-full w-full items-center justify-center text-stone-500">
                   Görsel Yok
                 </div>
               )}
@@ -334,6 +350,7 @@ export default function ProductDetailPage() {
                     key={idx}
                     type="button"
                     aria-label={`${product.name} görsel ${idx + 1}`}
+                    aria-pressed={selectedImage === idx}
                     onClick={() => setSelectedImage(idx)}
                     className={`relative h-20 w-20 overflow-hidden rounded-lg border-2 transition-all ${
                       selectedImage === idx
@@ -387,6 +404,7 @@ export default function ProductDetailPage() {
                       <button
                         key={size}
                         type="button"
+                        aria-pressed={selectedSize === size}
                         onClick={() => handleSizeSelect(size)}
                         className={`h-12 min-w-[48px] rounded-md border px-4 text-sm font-medium transition-all ${
                           selectedSize === size
@@ -416,6 +434,7 @@ export default function ProductDetailPage() {
                       <button
                         key={color}
                         type="button"
+                        aria-pressed={selectedColor === color}
                         onClick={() => handleColorSelect(color)}
                         className={`h-12 rounded-md border px-5 text-sm font-medium transition-all ${
                           selectedColor === color
@@ -440,11 +459,11 @@ export default function ProductDetailPage() {
                 <button
                   type="button"
                   onClick={() => setQuantity((q) => Math.max(1, q - 1))}
-                  className="p-3 transition-colors hover:bg-stone-50 disabled:cursor-not-allowed disabled:opacity-40"
+                  className="flex h-11 w-11 items-center justify-center transition-colors hover:bg-stone-50 disabled:cursor-not-allowed disabled:opacity-40"
                   disabled={!canAddToCart || clampedQuantity <= 1}
                   aria-label="Adedi azalt"
                 >
-                  <Minus className="h-4 w-4" />
+                  <Minus className="h-4 w-4" aria-hidden="true" />
                 </button>
                 <span className="w-12 text-center font-medium">
                   {clampedQuantity}
@@ -456,7 +475,7 @@ export default function ProductDetailPage() {
                       Math.min(Math.max(1, maxOrderableQuantity), q + 1),
                     )
                   }
-                  className="p-3 transition-colors hover:bg-stone-50 disabled:cursor-not-allowed disabled:opacity-40"
+                  className="flex h-11 w-11 items-center justify-center transition-colors hover:bg-stone-50 disabled:cursor-not-allowed disabled:opacity-40"
                   disabled={isAtMaxQuantity}
                   aria-label={
                     isAtMaxQuantity
@@ -464,7 +483,7 @@ export default function ProductDetailPage() {
                       : "Adedi artır"
                   }
                 >
-                  <Plus className="h-4 w-4" />
+                  <Plus className="h-4 w-4" aria-hidden="true" />
                 </button>
               </div>
             </div>
@@ -493,7 +512,7 @@ export default function ProductDetailPage() {
                 onClick={handleAddToCart}
                 disabled={!canAddToCart}
               >
-                <ShoppingBag className="mr-2 h-5 w-5" />
+                <ShoppingBag className="mr-2 h-5 w-5" aria-hidden="true" />
                 {added
                   ? "Sepete Eklendi!"
                   : canAddToCart
@@ -504,8 +523,9 @@ export default function ProductDetailPage() {
                 type="button"
                 variant="outline"
                 size="lg"
-                className="h-14 border-stone-300 px-4"
+                className="h-14 min-w-14 border-stone-300 px-4"
                 onClick={handleToggleFavorite}
+                aria-pressed={isFavorite(product.id)}
                 aria-label={
                   isFavorite(product.id)
                     ? "Favorilerden çıkar"
@@ -513,6 +533,7 @@ export default function ProductDetailPage() {
                 }
               >
                 <Heart
+                  aria-hidden="true"
                   className={`h-5 w-5 ${
                     isFavorite(product.id)
                       ? "fill-rose-500 text-rose-500"
@@ -528,19 +549,25 @@ export default function ProductDetailPage() {
                 freeShippingThreshold={shippingInfo?.freeShippingThreshold}
               />
               <div className="text-center">
-                <RotateCcw className="mx-auto mb-2 h-6 w-6 text-amber-600" />
+                <RotateCcw
+                  className="mx-auto mb-2 h-6 w-6 text-amber-600"
+                  aria-hidden="true"
+                />
                 <p className="text-xs text-stone-600">Kolay İade</p>
-                <p className="text-xs text-stone-400">14 gün içinde</p>
+                <p className="text-xs text-stone-500">14 gün içinde</p>
               </div>
               <div className="text-center">
-                <Shield className="mx-auto mb-2 h-6 w-6 text-amber-600" />
+                <Shield
+                  className="mx-auto mb-2 h-6 w-6 text-amber-600"
+                  aria-hidden="true"
+                />
                 <p className="text-xs text-stone-600">Güvenli Ödeme</p>
-                <p className="text-xs text-stone-400">256-bit SSL</p>
+                <p className="text-xs text-stone-500">256-bit SSL</p>
               </div>
             </div>
 
             {/* SKU */}
-            <p className="text-xs text-stone-400">SKU: {product.sku}</p>
+            <p className="text-xs text-stone-500">SKU: {product.sku}</p>
           </div>
         </div>
       </main>

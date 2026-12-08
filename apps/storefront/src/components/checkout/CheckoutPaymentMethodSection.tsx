@@ -50,7 +50,11 @@ export function CheckoutPaymentMethodSection({
           <CreditCard className="h-5 w-5 text-amber-600" aria-hidden="true" />
           <span>Ödeme Yöntemi</span>
         </h2>
-        <div className="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <div
+          role="radiogroup"
+          aria-labelledby="checkout-payment-method-heading"
+          className="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-2"
+        >
           {paymentMethods.map((method) => (
             <label
               key={method.value}
@@ -100,7 +104,11 @@ export function CheckoutPaymentMethodSection({
           name="notes"
           rows={3}
           maxLength={ORDER_NOTE_MAX_LENGTH}
-          aria-describedby="checkout-order-notes-counter"
+          aria-describedby={
+            notesError
+              ? "checkout-order-notes-error checkout-order-notes-counter"
+              : "checkout-order-notes-counter"
+          }
           aria-invalid={Boolean(notesError)}
           placeholder="Teslimat ile ilgili özel taleplerinizi yazabilirsiniz..."
           className={`w-full resize-none rounded-lg border p-3 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500 ${notesError ? "border-rose-500" : "border-stone-200"}`}
@@ -109,7 +117,8 @@ export function CheckoutPaymentMethodSection({
         />
         <div className="mt-1 flex items-start justify-between gap-3">
           <span
-            className="text-xs text-rose-500"
+            id={notesError ? "checkout-order-notes-error" : undefined}
+            className="text-xs text-rose-600"
             role={notesError ? "alert" : undefined}
           >
             {notesError}

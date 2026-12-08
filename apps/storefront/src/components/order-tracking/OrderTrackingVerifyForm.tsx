@@ -109,7 +109,12 @@ export function OrderTrackingVerifyForm({
               className="h-4 w-4 text-amber-600"
               aria-hidden="true"
             />
-            <span>6 Haneli Doğrulama Kodu</span>
+            <span>
+              6 Haneli Doğrulama Kodu{" "}
+              <span className="text-rose-600" aria-hidden="true">
+                *
+              </span>
+            </span>
           </Label>
 
           <OtpCodeInput

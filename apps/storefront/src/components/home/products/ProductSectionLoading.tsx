@@ -1,9 +1,10 @@
-import { Loader2 } from "lucide-react";
+import { ProductGridSkeleton } from "@/components/shared/states";
 
 export function ProductSectionLoading() {
   return (
-    <div className="flex h-64 items-center justify-center">
-      <Loader2 className="h-8 w-8 animate-spin text-amber-600" />
-    </div>
+    <ProductGridSkeleton
+      count={4}
+      gridClassName="grid grid-cols-2 gap-x-6 gap-y-10 lg:grid-cols-4"
+    />
   );
 }

@@ -25,7 +25,11 @@ export function AuthPageShell({
     <div className="min-h-screen bg-stone-50 font-sans text-stone-900">
       <Header />
 
-      <main className="container mx-auto px-4 py-24 md:py-32">
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="container mx-auto px-4 py-24 outline-none md:py-32"
+      >
         <motion.div
           initial={{ opacity: 0, y: 20 }}
           animate={{ opacity: 1, y: 0 }}

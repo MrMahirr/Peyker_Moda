@@ -38,12 +38,24 @@ function RegisterPageContent() {
   });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [fieldErrors, setFieldErrors] = useState<{
+    password?: string;
+    confirmPassword?: string;
+    kvkk?: string;
+  }>({});
   const [kvkkAcknowledged, setKvkkAcknowledged] = useState(false);
   const [marketingConsent, setMarketingConsent] = useState(false);
   const [registeredEmail, setRegisteredEmail] = useState<string | null>(null);
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    setFormData({ ...formData, [e.target.name]: e.target.value });
+    const { name, value } = e.target;
+    setFormData({ ...formData, [name]: value });
+    if (name === "password" || name === "confirmPassword") {
+      setFieldErrors((prev) => ({
+        ...prev,
+        [name]: undefined,
+      }));
+    }
   };
 
   const handleGoogleCredential = async (credential: string) => {
@@ -68,21 +80,27 @@ function RegisterPageContent() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
+    setFieldErrors({});
 
     if (formData.password.length < 8) {
-      setError("Şifreniz en az 8 karakter olmalıdır.");
+      const msg = "Şifreniz en az 8 karakter olmalıdır.";
+      setFieldErrors({ password: msg });
+      document.getElementById("password")?.focus();
       return;
     }
 
     if (formData.password !== formData.confirmPassword) {
-      setError("Şifreler eşleşmiyor.");
+      const msg = "Şifreler eşleşmiyor.";
+      setFieldErrors({ confirmPassword: msg });
+      document.getElementById("confirmPassword")?.focus();
       return;
     }
 
     if (!kvkkAcknowledged) {
-      setError(
-        "Kişisel verilerin işlenmesine ilişkin KVKK Aydınlatma Metni'ni okuduğunuzu onaylamalısınız.",
-      );
+      const msg =
+        "Kişisel verilerin işlenmesine ilişkin KVKK Aydınlatma Metni'ni okuduğunuzu onaylamalısınız.";
+      setFieldErrors({ kvkk: msg });
+      document.getElementById("register-kvkk")?.focus();
       return;
     }
 
@@ -148,12 +166,21 @@ function RegisterPageContent() {
       subtitle="Peyker Moda ailesine katılın"
       maxWidth="lg"
     >
-      {error && <AuthAlert variant="error">{error}</AuthAlert>}
+      {error && (
+        <AuthAlert id="register-error" variant="error">
+          {error}
+        </AuthAlert>
+      )}
 
       <form onSubmit={handleSubmit} className="space-y-5">
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <div className="space-y-2">
-            <Label htmlFor="firstName">Ad</Label>
+            <Label htmlFor="firstName">
+              Ad{" "}
+              <span className="text-rose-600" aria-hidden="true">
+                *
+              </span>
+            </Label>
             <div className="relative">
               <User
                 className="pointer-events-none absolute top-1/2 left-3 h-5 w-5 -translate-y-1/2 text-stone-400"
@@ -167,13 +194,19 @@ function RegisterPageContent() {
                 onChange={handleChange}
                 autoComplete="given-name"
                 disabled={loading}
+                aria-required="true"
                 className="h-12 border-stone-200 bg-stone-50 pl-10"
                 required
               />
             </div>
           </div>
           <div className="space-y-2">
-            <Label htmlFor="lastName">Soyad</Label>
+            <Label htmlFor="lastName">
+              Soyad{" "}
+              <span className="text-rose-600" aria-hidden="true">
+                *
+              </span>
+            </Label>
             <Input
               id="lastName"
               name="lastName"
@@ -182,6 +215,7 @@ function RegisterPageContent() {
               onChange={handleChange}
               autoComplete="family-name"
               disabled={loading}
+              aria-required="true"
               className="h-12 border-stone-200 bg-stone-50"
               required
             />
@@ -197,7 +231,7 @@ function RegisterPageContent() {
         <div className="space-y-2">
           <Label htmlFor="phone">
             Telefon Numarası{" "}
-            <span className="text-xs font-normal text-stone-400">
+            <span className="text-xs font-normal text-stone-500">
               (İsteğe bağlı)
             </span>
           </Label>
@@ -231,6 +265,7 @@ function RegisterPageContent() {
             minLength={8}
             autoComplete="new-password"
             disabled={loading}
+            error={fieldErrors.password}
           />
           <PasswordStrengthIndicator password={formData.password} />
         </div>
@@ -245,6 +280,7 @@ function RegisterPageContent() {
           minLength={8}
           autoComplete="new-password"
           disabled={loading}
+          error={fieldErrors.confirmPassword}
         />
 
         {/* Separate Legal & Marketing Consents (Neither pre-checked) */}
@@ -254,9 +290,17 @@ function RegisterPageContent() {
               <Checkbox
                 id="register-kvkk"
                 checked={kvkkAcknowledged}
-                onCheckedChange={(checked) =>
-                  setKvkkAcknowledged(checked === true)
+                aria-required="true"
+                aria-invalid={Boolean(fieldErrors.kvkk) || undefined}
+                aria-describedby={
+                  fieldErrors.kvkk ? "register-kvkk-error" : undefined
                 }
+                onCheckedChange={(checked) => {
+                  setKvkkAcknowledged(checked === true);
+                  if (checked === true && fieldErrors.kvkk) {
+                    setFieldErrors((prev) => ({ ...prev, kvkk: undefined }));
+                  }
+                }}
                 className="h-5 w-5 border-stone-400 data-[state=checked]:border-stone-900 data-[state=checked]:bg-stone-900 focus-visible:ring-amber-500"
               />
             </div>
@@ -278,6 +322,14 @@ function RegisterPageContent() {
               </span>
             </label>
           </div>
+          {fieldErrors.kvkk && (
+            <p
+              id="register-kvkk-error"
+              className="text-xs text-rose-600"
+            >
+              {fieldErrors.kvkk}
+            </p>
+          )}
 
           <div className="border-t border-stone-200/80 pt-3">
             <div className="flex items-start gap-3">
@@ -297,7 +349,7 @@ function RegisterPageContent() {
               >
                 Kampanya ve yeniliklerden e-posta/SMS ile haberdar olmak için
                 ticari elektronik ileti almayı kabul ediyorum.{" "}
-                <span className="text-xs text-stone-400">(İsteğe bağlı)</span>
+                <span className="text-xs text-stone-500">(İsteğe bağlı)</span>
               </label>
             </div>
           </div>

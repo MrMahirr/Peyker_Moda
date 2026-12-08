@@ -1,3 +1,4 @@
+import { useId } from "react";
 import {
   AccordionContent,
   AccordionItem,
@@ -36,6 +37,7 @@ export function PriceFilterSection({
   onChange,
   onCommit,
 }: PriceFilterSectionProps) {
+  const rangeLabelId = useId();
   const span = Math.max(0, max - min);
   const step = span > 1000 ? 50 : span > 200 ? 25 : 10;
   const isDisabled = max <= min;
@@ -54,7 +56,14 @@ export function PriceFilterSection({
         Fiyat Aralığı
       </AccordionTrigger>
       <AccordionContent>
-        <div className="px-2 pt-4">
+        <div
+          className="px-2 pt-4"
+          role="group"
+          aria-labelledby={rangeLabelId}
+        >
+          <span id={rangeLabelId} className="sr-only">
+            Fiyat aralığı seçimi
+          </span>
           <Slider
             defaultValue={[min, max]}
             min={min}
@@ -62,6 +71,7 @@ export function PriceFilterSection({
             step={step}
             value={value}
             disabled={isDisabled}
+            thumbLabels={["En düşük fiyat", "En yüksek fiyat"]}
             onValueChange={handleValueChange}
             onValueCommit={handleValueCommit}
             className="mb-4"

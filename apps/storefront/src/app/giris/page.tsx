@@ -13,6 +13,7 @@ import {
   GoogleSignInSection,
   PasswordInputField,
 } from "@/components/auth";
+import { isApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth/AuthProvider";
 import { getSafeRedirectPath } from "@/lib/utils/safeRedirect";
 
@@ -43,9 +44,11 @@ function LoginPageContent() {
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [isCredentialError, setIsCredentialError] = useState(false);
 
   const handleGoogleCredential = async (credential: string) => {
     setError("");
+    setIsCredentialError(false);
     setLoading(true);
     try {
       await loginWithGoogle(credential);
@@ -66,6 +69,7 @@ function LoginPageContent() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
+    setIsCredentialError(false);
     setLoading(true);
 
     try {
@@ -73,6 +77,10 @@ function LoginPageContent() {
       toast.success("Başarıyla giriş yapıldı!");
       router.replace(resolvePostLoginPath());
     } catch (err: unknown) {
+      const credentialError =
+        isApiError(err) &&
+        (err.status === 400 || err.status === 401 || err.status === 422);
+      setIsCredentialError(credentialError);
       setError(getErrorMessage(err, "E-posta veya şifre hatalı."));
     } finally {
       setLoading(false);
@@ -94,22 +102,36 @@ function LoginPageContent() {
         </AuthAlert>
       )}
 
-      {error && <AuthAlert variant="error">{error}</AuthAlert>}
+      {error && (
+        <AuthAlert id="login-error" variant="error">
+          {error}
+        </AuthAlert>
+      )}
 
       <form onSubmit={handleSubmit} className="space-y-5">
         <EmailInputField
           value={email}
-          onChange={(e) => setEmail(e.target.value)}
+          onChange={(e) => {
+            setEmail(e.target.value);
+            if (isCredentialError) setIsCredentialError(false);
+          }}
           disabled={loading}
+          ariaInvalid={isCredentialError}
+          ariaDescribedBy={isCredentialError && error ? "login-error" : undefined}
         />
 
         <PasswordInputField
           id="password"
           label="Şifre"
           value={password}
-          onChange={(e) => setPassword(e.target.value)}
+          onChange={(e) => {
+            setPassword(e.target.value);
+            if (isCredentialError) setIsCredentialError(false);
+          }}
           autoComplete="current-password"
           disabled={loading}
+          ariaInvalid={isCredentialError}
+          ariaDescribedBy={isCredentialError && error ? "login-error" : undefined}
           rightHeaderSlot={
             <Link
               href="/sifremi-unuttum"

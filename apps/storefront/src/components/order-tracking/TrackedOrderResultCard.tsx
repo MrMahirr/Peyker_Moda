@@ -267,7 +267,7 @@ export function TrackedOrderResultCard({
                     className={`mt-2 text-center text-xs ${
                       isActive
                         ? "font-medium text-stone-900"
-                        : "text-stone-400"
+                        : "text-stone-500"
                     }`}
                   >
                     {progressStep.label}

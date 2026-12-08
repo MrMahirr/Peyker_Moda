@@ -29,6 +29,10 @@ export function ResetPasswordContent() {
   const [confirmPassword, setConfirmPassword] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [fieldErrors, setFieldErrors] = useState<{
+    password?: string;
+    confirmPassword?: string;
+  }>({});
   const [isTokenError, setIsTokenError] = useState(false);
 
   if (!token) {
@@ -64,15 +68,20 @@ export function ResetPasswordContent() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
+    setFieldErrors({});
     setIsTokenError(false);
 
     if (password.length < 8) {
-      setError("Şifreniz en az 8 karakter olmalıdır.");
+      const msg = "Şifreniz en az 8 karakter olmalıdır.";
+      setFieldErrors({ password: msg });
+      document.getElementById("new-password")?.focus();
       return;
     }
 
     if (password !== confirmPassword) {
-      setError("Şifreler eşleşmiyor.");
+      const msg = "Şifreler eşleşmiyor.";
+      setFieldErrors({ confirmPassword: msg });
+      document.getElementById("confirm-new-password")?.focus();
       return;
     }
 
@@ -111,7 +120,7 @@ export function ResetPasswordContent() {
       icon={<ShieldCheck className="h-6 w-6" aria-hidden="true" />}
     >
       {error && (
-        <AuthAlert variant="error">
+        <AuthAlert id="reset-password-error" variant="error">
           <p>{error}</p>
           {isTokenError && (
             <p className="mt-2">
@@ -134,10 +143,16 @@ export function ResetPasswordContent() {
             label="Yeni Şifre"
             placeholder="En az 8 karakter"
             value={password}
-            onChange={(e) => setPassword(e.target.value)}
+            onChange={(e) => {
+              setPassword(e.target.value);
+              if (fieldErrors.password) {
+                setFieldErrors((prev) => ({ ...prev, password: undefined }));
+              }
+            }}
             minLength={8}
             autoComplete="new-password"
             disabled={loading}
+            error={fieldErrors.password}
           />
           <PasswordStrengthIndicator password={password} />
         </div>
@@ -148,10 +163,19 @@ export function ResetPasswordContent() {
           label="Yeni Şifre Tekrar"
           placeholder="Şifrenizi tekrar girin"
           value={confirmPassword}
-          onChange={(e) => setConfirmPassword(e.target.value)}
+          onChange={(e) => {
+            setConfirmPassword(e.target.value);
+            if (fieldErrors.confirmPassword) {
+              setFieldErrors((prev) => ({
+                ...prev,
+                confirmPassword: undefined,
+              }));
+            }
+          }}
           minLength={8}
           autoComplete="new-password"
           disabled={loading}
+          error={fieldErrors.confirmPassword}
         />
 
         <AuthSubmitButton

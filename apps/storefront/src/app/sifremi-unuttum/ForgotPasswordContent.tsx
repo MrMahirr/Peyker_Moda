@@ -92,13 +92,19 @@ export function ForgotPasswordContent() {
       subtitle="E-posta adresinizi girin, şifre sıfırlama bağlantısı gönderelim."
       icon={<KeyRound className="h-6 w-6" aria-hidden="true" />}
     >
-      {error && <AuthAlert variant="error">{error}</AuthAlert>}
+      {error && (
+        <AuthAlert id="forgot-password-error" variant="error">
+          {error}
+        </AuthAlert>
+      )}
 
       <form onSubmit={handleSubmit} className="space-y-5">
         <EmailInputField
           value={email}
           onChange={(e) => setEmail(e.target.value)}
           disabled={loading}
+          ariaInvalid={Boolean(error)}
+          ariaDescribedBy={error ? "forgot-password-error" : undefined}
         />
 
         <AuthSubmitButton

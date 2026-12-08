@@ -17,7 +17,7 @@ export function ProductSectionHeader({
       <div>
         {isSale && (
           <span className="mb-2 block text-sm font-bold uppercase tracking-wider text-rose-600">
-            Sinirli Sure
+            Sınırlı Süre
           </span>
         )}
         <h2 className="mb-2 font-serif text-3xl font-bold text-stone-900 md:text-4xl">
@@ -34,7 +34,7 @@ export function ProductSectionHeader({
             : "text-stone-900 hover:text-amber-600"
         }`}
       >
-        {isSale ? "Indirimdeki Her Sey" : "Tumunu Gor"}
+        {isSale ? "İndirimdeki Her Şey" : "Tümünü Gör"}
         <ArrowRight className="h-5 w-5 transition-transform group-hover:translate-x-1" />
       </Link>
     </div>

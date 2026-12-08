@@ -139,7 +139,7 @@ export function CheckoutOrderSummary({
           <div className="flex justify-between text-stone-600">
             <span>Kargo</span>
             {isCalculatingCart ? (
-              <span className="text-sm text-stone-400">Hesaplanıyor...</span>
+              <span className="text-sm text-stone-500">Hesaplanıyor...</span>
             ) : calculationError || displayShipping === null ? (
               <span className="text-sm text-rose-600">Hesaplanamadı</span>
             ) : displayShipping === 0 ? (

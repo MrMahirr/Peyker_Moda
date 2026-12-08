@@ -1,7 +1,7 @@
 import { useRouter } from "next/navigation";
-import Swal from "sweetalert2";
 import { toast } from "sonner";
-import { storeApi } from "@/lib/api";
+import { useConfirm } from "@/components/ui/confirm-dialog";
+import { getErrorMessage, storeApi } from "@/lib/api";
 import {
   buildVariantDescription,
   getNormalizedVariantStock,
@@ -18,12 +18,21 @@ interface UseFavoriteActionsOptions {
   onRemoved?: (id: string) => void;
 }
 
+export interface RemoveFavoriteOptions {
+  onAfterRemoveClose?: () => void;
+}
+
 export function useFavoriteActions({
   onRemoved,
 }: UseFavoriteActionsOptions = {}) {
   const router = useRouter();
   const { addItem } = useCart();
   const { toggleFavorite } = useFavorites();
+  const { confirm, confirmDialog } = useConfirm({
+    onError: (error) => {
+      toast.error(getErrorMessage(error));
+    },
+  });
 
   const addToCart = async (item: FavoriteItem) => {
     try {
@@ -69,26 +78,35 @@ export function useFavoriteActions({
     }
   };
 
-  const removeFavorite = async (item: FavoriteItem) => {
-    const result = await Swal.fire({
-      title: "Emin misiniz?",
-      text: `${item.name} favorilerden silinecek!`,
-      icon: "warning",
-      showCancelButton: true,
-      confirmButtonColor: "#d33",
-      cancelButtonColor: "#3085d6",
-      confirmButtonText: "Evet, sil!",
-      cancelButtonText: "İptal",
+  const removeFavorite = async (
+    item: FavoriteItem,
+    options?: RemoveFavoriteOptions,
+  ) => {
+    let removed = false;
+
+    await confirm({
+      title: "Favorilerden kaldır",
+      description: `${item.name} favori listenizden kaldırılacak.`,
+      confirmLabel: "Evet, Kaldır",
+      cancelLabel: "Vazgeç",
+      loadingLabel: "Kaldırılıyor...",
+      tone: "danger",
+      onConfirm: async () => {
+        await toggleFavorite(item.id, item.name);
+        onRemoved?.(item.id);
+        removed = true;
+      },
+      onCloseAutoFocus: (event) => {
+        if (!removed || !options?.onAfterRemoveClose) return;
+        event.preventDefault();
+        options.onAfterRemoveClose();
+      },
     });
-
-    if (!result.isConfirmed) return;
-
-    await toggleFavorite(item.id, item.name);
-    onRemoved?.(item.id);
   };
 
   return {
     addToCart,
     removeFavorite,
+    confirmDialog,
   };
 }

@@ -38,13 +38,16 @@ export function SearchResultItem({ product, onClick }: SearchResultItemProps) {
             {formatPrice(product.price)}
           </span>
           {product.compareAtPrice && product.compareAtPrice > product.price && (
-            <span className="text-sm text-stone-400 line-through">
+            <span className="text-sm text-stone-500 line-through">
               {formatPrice(product.compareAtPrice)}
             </span>
           )}
         </div>
       </div>
-      <ArrowRight className="h-5 w-5 text-stone-300 transition-colors group-hover:text-amber-600" />
+      <ArrowRight
+        className="h-5 w-5 text-stone-400 transition-colors group-hover:text-amber-600"
+        aria-hidden="true"
+      />
     </Link>
   );
 }

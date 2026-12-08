@@ -26,11 +26,18 @@ export function InvoiceButton({
       type="button"
       variant="outline"
       size="sm"
-      className="h-8 border-stone-200 text-stone-600"
+      className="min-h-11 border-stone-200 text-stone-600"
       onClick={onClick}
       disabled={loading}
     >
-      {loading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : "Fatura"}
+      {loading ? (
+        <>
+          <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+          <span className="sr-only">Fatura indiriliyor</span>
+        </>
+      ) : (
+        "Fatura"
+      )}
     </Button>
   );
 }

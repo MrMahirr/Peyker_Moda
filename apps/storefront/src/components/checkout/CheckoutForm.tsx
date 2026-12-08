@@ -152,6 +152,7 @@ export function CheckoutForm({
             : null
         }
         hasError={Boolean(validationErrors.legalConsent)}
+        errorMessage={validationErrors.legalConsent}
       />
 
       {isGuest && (

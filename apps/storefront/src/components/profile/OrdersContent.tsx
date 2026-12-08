@@ -2,16 +2,18 @@
 
 import { useMemo, useState } from "react";
 import { AnimatePresence } from "framer-motion";
-import { Loader2, Search } from "lucide-react";
+import { Loader2, RefreshCw, Search } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import {
+  isOrderActiveStatus,
+  isOrderCompletedStatus,
+} from "@/lib/orders/orderStatus";
 import { EmptyOrdersState } from "./orders/EmptyOrdersState";
 import { OrderCard } from "./orders/OrderCard";
 import { useOrders } from "./orders/hooks/useOrders";
 import { Order } from "./orders/types";
-
-const ACTIVE_ORDER_STATUSES = ["processing", "shipped", "pending"];
-const COMPLETED_ORDER_STATUSES = ["delivered", "returned", "cancelled"];
 
 const filterOrdersBySearch = (orders: Order[], searchTerm: string) => {
   const normalizedSearch = searchTerm.trim().toLowerCase();
@@ -28,7 +30,7 @@ const filterOrdersBySearch = (orders: Order[], searchTerm: string) => {
 };
 
 export default function OrdersContent() {
-  const { orders, loading, error } = useOrders();
+  const { orders, loading, error, refetch } = useOrders();
   const [searchTerm, setSearchTerm] = useState("");
 
   const filteredOrders = useMemo(
@@ -38,16 +40,14 @@ export default function OrdersContent() {
 
   const activeOrders = useMemo(
     () =>
-      filteredOrders.filter((order) =>
-        ACTIVE_ORDER_STATUSES.includes(order.statusCode),
-      ),
+      filteredOrders.filter((order) => isOrderActiveStatus(order.statusCode)),
     [filteredOrders],
   );
 
   const completedOrders = useMemo(
     () =>
       filteredOrders.filter((order) =>
-        COMPLETED_ORDER_STATUSES.includes(order.statusCode),
+        isOrderCompletedStatus(order.statusCode),
       ),
     [filteredOrders],
   );
@@ -62,8 +62,23 @@ export default function OrdersContent() {
 
   if (error) {
     return (
-      <div className="rounded-xl border border-rose-100 bg-rose-50 p-6 text-center text-sm font-medium text-rose-700">
-        Siparisler yuklenirken bir hata olustu.
+      <div
+        role="alert"
+        className="space-y-3 rounded-xl border border-rose-200 bg-rose-50 p-6 text-center"
+      >
+        <p className="text-sm font-medium text-rose-700">
+          {error.message || "Siparişler yüklenirken bir hata oluştu."}
+        </p>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={() => void refetch()}
+          className="gap-2 border-rose-200 bg-white text-rose-700 hover:bg-rose-100"
+        >
+          <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+          Tekrar Dene
+        </Button>
       </div>
     );
   }
@@ -73,17 +88,24 @@ export default function OrdersContent() {
       <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 mb-8">
         <div>
           <h2 className="text-2xl font-serif font-bold text-stone-900">
-            Siparislerim
+            Siparişlerim
           </h2>
           <p className="text-stone-500 text-sm mt-1">
-            Tum siparislerinizi detayli olarak inceleyebilirsiniz.
+            Tüm siparişlerinizi detaylı olarak inceleyebilirsiniz.
           </p>
         </div>
 
         <div className="relative w-full md:w-64">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-stone-400" />
+          <label htmlFor="orders-search-input" className="sr-only">
+            Sipariş numarası veya ürün ara
+          </label>
+          <Search
+            className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-stone-400"
+            aria-hidden="true"
+          />
           <Input
-            placeholder="Siparis no veya urun ara..."
+            id="orders-search-input"
+            placeholder="Sipariş no veya ürün ara..."
             className="pl-9 bg-stone-50 border-stone-200 focus-visible:ring-stone-900"
             value={searchTerm}
             onChange={(event) => setSearchTerm(event.target.value)}
@@ -97,7 +119,7 @@ export default function OrdersContent() {
             value="all"
             className="data-[state=active]:bg-white data-[state=active]:shadow-sm"
           >
-            Tumu
+            Tümü
           </TabsTrigger>
           <TabsTrigger
             value="active"
@@ -114,9 +136,21 @@ export default function OrdersContent() {
         </TabsList>
 
         <AnimatePresence mode="wait">
-          <OrderTabContent value="all" orders={filteredOrders} />
-          <OrderTabContent value="active" orders={activeOrders} />
-          <OrderTabContent value="completed" orders={completedOrders} />
+          <OrderTabContent
+            value="all"
+            orders={filteredOrders}
+            onOrderUpdated={refetch}
+          />
+          <OrderTabContent
+            value="active"
+            orders={activeOrders}
+            onOrderUpdated={refetch}
+          />
+          <OrderTabContent
+            value="completed"
+            orders={completedOrders}
+            onOrderUpdated={refetch}
+          />
         </AnimatePresence>
       </Tabs>
     </div>
@@ -126,14 +160,22 @@ export default function OrdersContent() {
 function OrderTabContent({
   value,
   orders,
+  onOrderUpdated,
 }: {
   value: string;
   orders: Order[];
+  onOrderUpdated: () => void | Promise<void>;
 }) {
   return (
     <TabsContent value={value} className="mt-0">
       {orders.length > 0 ? (
-        orders.map((order) => <OrderCard key={order.id} order={order} />)
+        orders.map((order) => (
+          <OrderCard
+            key={order.id}
+            order={order}
+            onOrderUpdated={onOrderUpdated}
+          />
+        ))
       ) : (
         <EmptyOrdersState />
       )}

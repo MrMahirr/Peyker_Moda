@@ -183,6 +183,13 @@ export interface DateRangeFilter {
   lte?: Date;
 }
 
+export interface BusinessDateRange {
+  gte: Date;
+  lte: Date;
+}
+
+export type BusinessDateGroupBy = 'day' | 'week' | 'month';
+
 /**
  * Returns the calendar date parts (`year`, `month` 1-12, `day` 1-31) of `date`
  * in `timeZone`.
@@ -333,4 +340,153 @@ export function toBusinessDayRange(
     range.lte = endOfBusinessDay(endDate, timeZone);
   }
   return range;
+}
+
+/**
+ * Returns the full business calendar year range
+ * (`YYYY-01-01 00:00:00.000` .. `YYYY-12-31 23:59:59.999`) in `timeZone`.
+ */
+export function getBusinessYearDateRange(
+  year: number,
+  timeZone: string = DEFAULT_BUSINESS_TIMEZONE,
+): BusinessDateRange {
+  assertValidCalendarDate(year, 1, 1, String(year));
+  return {
+    gte: zonedDateTimeToUtc(year, 1, 1, 0, 0, 0, 0, timeZone),
+    lte: zonedDateTimeToUtc(year, 12, 31, 23, 59, 59, 999, timeZone),
+  };
+}
+
+/**
+ * Returns the full business calendar month range
+ * (`YYYY-MM-01 00:00:00.000` .. `YYYY-MM-lastDay 23:59:59.999`) in `timeZone`,
+ * where `month` is 1-12.
+ */
+export function getBusinessMonthDateRange(
+  year: number,
+  month: number,
+  timeZone: string = DEFAULT_BUSINESS_TIMEZONE,
+): BusinessDateRange {
+  assertValidCalendarDate(year, month, 1, `${year}-${pad2(month)}`);
+  const lastDay = daysInCalendarMonth(year, month);
+  return {
+    gte: zonedDateTimeToUtc(year, month, 1, 0, 0, 0, 0, timeZone),
+    lte: zonedDateTimeToUtc(year, month, lastDay, 23, 59, 59, 999, timeZone),
+  };
+}
+
+/**
+ * Formats a grouping key for `date` in `timeZone`:
+ * - `'day'` (default): `'YYYY-MM-DD'`
+ * - `'week'`: `'YYYY-MM-DD'` of the ISO week's Monday in `timeZone`
+ * - `'month'`: `'YYYY-MM'`
+ */
+export function formatBusinessDateKey(
+  date: Date,
+  groupBy: BusinessDateGroupBy | string = 'day',
+  timeZone: string = DEFAULT_BUSINESS_TIMEZONE,
+): string {
+  switch (groupBy) {
+    case 'week':
+      return formatBusinessDate(startOfBusinessWeek(date, timeZone), timeZone);
+    case 'month': {
+      const { year, month } = getBusinessDateParts(date, timeZone);
+      return `${String(year).padStart(4, '0')}-${pad2(month)}`;
+    }
+    default:
+      return formatBusinessDate(date, timeZone);
+  }
+}
+
+/**
+ * Returns the start of the business calendar day (`00:00:00.000` in `timeZone`)
+ * shifted by `deltaDays` calendar days from `referenceDate`.
+ */
+export function addBusinessCalendarDays(
+  referenceDate: Date = new Date(),
+  deltaDays: number = 0,
+  timeZone: string = DEFAULT_BUSINESS_TIMEZONE,
+): Date {
+  const { year, month, day } = getBusinessDateParts(referenceDate, timeZone);
+  const shifted = new Date(Date.UTC(year, month - 1, day + deltaDays));
+  return zonedDateTimeToUtc(
+    shifted.getUTCFullYear(),
+    shifted.getUTCMonth() + 1,
+    shifted.getUTCDate(),
+    0,
+    0,
+    0,
+    0,
+    timeZone,
+  );
+}
+
+/**
+ * Lists all business calendar date strings (`YYYY-MM-DD`) in `timeZone` from
+ * `startDate` through `endDate` (inclusive).
+ */
+export function listBusinessDates(
+  startDate: Date,
+  endDate: Date,
+  timeZone: string = DEFAULT_BUSINESS_TIMEZONE,
+): string[] {
+  if (startDate.getTime() > endDate.getTime()) {
+    return [];
+  }
+  const startParts = getBusinessDateParts(startDate, timeZone);
+  const endParts = getBusinessDateParts(endDate, timeZone);
+  const startUtcMs = Date.UTC(
+    startParts.year,
+    startParts.month - 1,
+    startParts.day,
+  );
+  const endUtcMs = Date.UTC(endParts.year, endParts.month - 1, endParts.day);
+  const dayMs = 24 * 60 * 60 * 1000;
+  const dates: string[] = [];
+
+  for (let cursorMs = startUtcMs; cursorMs <= endUtcMs; cursorMs += dayMs) {
+    const d = new Date(cursorMs);
+    dates.push(
+      `${String(d.getUTCFullYear()).padStart(4, '0')}-${pad2(d.getUTCMonth() + 1)}-${pad2(d.getUTCDate())}`,
+    );
+  }
+
+  return dates;
+}
+
+/**
+ * Returns the whole calendar day difference (`laterDate - earlierDate`)
+ * evaluated in `timeZone`. Plain `YYYY-MM-DD` strings are interpreted as
+ * calendar dates in `timeZone`; full ISO timestamps and `Date` instances are
+ * converted to their calendar date in `timeZone`.
+ */
+export function diffBusinessCalendarDays(
+  laterDate: Date | string,
+  earlierDate: Date | string,
+  timeZone: string = DEFAULT_BUSINESS_TIMEZONE,
+): number {
+  const laterInstant =
+    typeof laterDate === 'string'
+      ? startOfBusinessDay(laterDate, timeZone)
+      : laterDate;
+  const earlierInstant =
+    typeof earlierDate === 'string'
+      ? startOfBusinessDay(earlierDate, timeZone)
+      : earlierDate;
+
+  const laterParts = getBusinessDateParts(laterInstant, timeZone);
+  const earlierParts = getBusinessDateParts(earlierInstant, timeZone);
+
+  const laterUtcMs = Date.UTC(
+    laterParts.year,
+    laterParts.month - 1,
+    laterParts.day,
+  );
+  const earlierUtcMs = Date.UTC(
+    earlierParts.year,
+    earlierParts.month - 1,
+    earlierParts.day,
+  );
+
+  return Math.round((laterUtcMs - earlierUtcMs) / (24 * 60 * 60 * 1000));
 }

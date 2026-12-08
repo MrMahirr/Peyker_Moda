@@ -1,4 +1,8 @@
 import { Injectable, Logger } from '@nestjs/common';
+import {
+  DEFAULT_BUSINESS_TIMEZONE,
+  toBusinessDayRange,
+} from '../../common/utils';
 import { PrismaService } from '../../prisma/prisma.service';
 
 @Injectable()
@@ -59,15 +63,11 @@ export class AuditLogsService {
     if (query.action) where.action = query.action;
 
     if (query.startDate || query.endDate) {
-      where.createdAt = {};
-      if (query.startDate)
-        (where.createdAt as Record<string, unknown>).gte = new Date(
-          query.startDate,
-        );
-      if (query.endDate)
-        (where.createdAt as Record<string, unknown>).lte = new Date(
-          query.endDate,
-        );
+      where.createdAt = toBusinessDayRange(
+        query.startDate,
+        query.endDate,
+        DEFAULT_BUSINESS_TIMEZONE,
+      );
     }
 
     const [data, total] = await Promise.all([

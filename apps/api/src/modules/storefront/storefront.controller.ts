@@ -7,26 +7,31 @@ import {
   Patch,
   Param,
   Query,
+  Header,
+  Headers,
+  HttpCode,
+  HttpStatus,
   UseGuards,
   Req,
+  Res,
   Delete,
 } from '@nestjs/common';
+import type { Response } from 'express';
 import {
   ApiTags,
   ApiOperation,
   ApiResponse,
   ApiBearerAuth,
 } from '@nestjs/swagger';
-import { SkipThrottle, Throttle } from '@nestjs/throttler';
+import { Throttle } from '@nestjs/throttler';
 import { StorefrontService } from './storefront.service';
+import { OrderTrackingOtpService } from './order-tracking-otp.service';
 import {
   StoreProductQueryDto,
   UpdateCartDto,
   CheckoutDto,
-  CustomerLoginDto,
-  CustomerRegisterDto,
-  GoogleLoginDto,
-  TrackOrderDto,
+  TrackOrderRequestCodeDto,
+  TrackOrderVerifyDto,
   CreateCustomerAddressDto,
   UpdateCustomerAddressDto,
 } from './dto';
@@ -35,6 +40,15 @@ import {
   CustomerJwtAuthGuard,
   OptionalCustomerJwtAuthGuard,
 } from '../../common/guards';
+import {
+  TURNSTILE_ACTION_CHECKOUT,
+  TURNSTILE_ACTION_TRACK,
+  TurnstileGuard,
+  TurnstileOptions,
+} from '../../common/turnstile';
+import { isPaymentSessionActor } from '../payment/payment-session-token.service';
+import { CustomerOrPaymentSessionGuard } from './guards/customer-or-payment-session.guard';
+import { streamPdfFile } from '../../common/utils';
 
 const PublicStoreReadThrottle = Throttle({
   default: { limit: 500, ttl: 60000 },
@@ -43,49 +57,20 @@ const PublicStoreReadThrottle = Throttle({
 @ApiTags('Storefront')
 @Controller('store')
 export class StorefrontController {
-  constructor(private readonly storefrontService: StorefrontService) {}
-
-  // ========== AUTHENTICATION ==========
-
-  @Post('auth/google')
-  @ApiOperation({ summary: 'Google ile Giriş Yap / Kayıt Ol' })
-  @ApiResponse({ status: 200, description: 'Başarılı Google girişi' })
-  async loginGoogle(@Body() googleLoginDto: GoogleLoginDto) {
-    return this.storefrontService.loginGoogle(googleLoginDto);
-  }
-
-  @Post('auth/login')
-  @ApiOperation({ summary: 'Müşteri Girişi' })
-  @ApiResponse({ status: 200, description: 'Başarılı giriş' })
-  async login(@Body() loginDto: CustomerLoginDto) {
-    return this.storefrontService.loginCustomer(loginDto);
-  }
-
-  @Post('auth/register')
-  @ApiOperation({ summary: 'Müşteri Kaydı' })
-  @ApiResponse({ status: 201, description: 'Başarılı kayıt' })
-  async register(@Body() registerDto: CustomerRegisterDto) {
-    return this.storefrontService.registerCustomer(registerDto);
-  }
-
-  @Get('auth/me')
-  @UseGuards(CustomerJwtAuthGuard)
-  @ApiBearerAuth('JWT-customer')
-  @ApiOperation({ summary: 'Giriş Yapan Müşteri Bilgileri' })
-  @ApiResponse({ status: 200, description: 'Müşteri bilgileri' })
-  async getProfile(@Req() req: any) {
-    return req.user;
-  }
-
-  @Put('auth/profile')
-  @UseGuards(CustomerJwtAuthGuard)
-  @ApiBearerAuth('JWT-customer')
-  @ApiOperation({ summary: 'Müşteri Profil Bilgilerini Güncelle' })
-  async updateProfile(@Req() req: any, @Body() body: any) {
-    return this.storefrontService.updateCustomerProfile(req.user.id, body);
-  }
+  constructor(
+    private readonly storefrontService: StorefrontService,
+    private readonly orderTrackingOtpService: OrderTrackingOtpService,
+  ) {}
 
   // ========== HOME / SETTINGS ==========
+
+  @Get('company-info')
+  @PublicStoreReadThrottle
+  @Header('Cache-Control', 'public, max-age=300')
+  @ApiOperation({ summary: 'Şirket künyesi ve güncel yasal metin sürümü' })
+  async getCompanyInfo() {
+    return this.storefrontService.getCompanyInfo();
+  }
 
   @Get('banners')
   @PublicStoreReadThrottle
@@ -163,6 +148,16 @@ export class StorefrontController {
       slug,
       req.user?.groupId ?? null,
     );
+  }
+
+  @Post('products/:slug/view')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @Throttle({ default: { limit: 30, ttl: 60000 } })
+  @ApiOperation({ summary: 'Ürün görüntülenme sayacını artır' })
+  @ApiResponse({ status: 204, description: 'Görüntülenme kaydedildi' })
+  @ApiResponse({ status: 404, description: 'Ürün bulunamadı' })
+  async recordProductView(@Param('slug') slug: string): Promise<void> {
+    await this.storefrontService.recordProductView(slug);
   }
 
   // ========== FAVORITES ==========
@@ -245,7 +240,7 @@ export class StorefrontController {
   @Get('shipping-info')
   @PublicStoreReadThrottle
   @ApiOperation({ summary: 'Kargo ücreti ve ücretsiz kargo eşik bilgisi' })
-  getShippingInfo() {
+  async getShippingInfo() {
     return this.storefrontService.getShippingInfo();
   }
 
@@ -268,14 +263,25 @@ export class StorefrontController {
   // ========== CHECKOUT ==========
 
   @Post('checkout')
-  @UseGuards(OptionalCustomerJwtAuthGuard)
+  @UseGuards(OptionalCustomerJwtAuthGuard, TurnstileGuard)
+  @TurnstileOptions({
+    skipAuthenticated: true,
+    action: TURNSTILE_ACTION_CHECKOUT,
+  })
+  @Throttle({ default: { limit: 5, ttl: 60000 } })
   @ApiOperation({ summary: 'Sipariş oluştur' })
   @ApiResponse({ status: 201, description: 'Sipariş oluşturuldu' })
-  async checkout(@Req() req: any, @Body() checkoutDto: CheckoutDto) {
+  async checkout(
+    @Req() req: any,
+    @Body() checkoutDto: CheckoutDto,
+    @Headers('idempotency-key') idempotencyKey?: string,
+  ) {
     return this.storefrontService.checkout(
       checkoutDto,
       req.user?.id,
       req.user?.groupId ?? null,
+      idempotencyKey,
+      req.ip || req.socket?.remoteAddress,
     );
   }
 
@@ -289,15 +295,60 @@ export class StorefrontController {
     return this.storefrontService.getCustomerOrders(req.user.id);
   }
 
-  @Post('orders/track')
-  @SkipThrottle({ auth: true })
+  @Get('orders/:id/payment-status')
+  @UseGuards(CustomerOrPaymentSessionGuard)
+  @ApiBearerAuth('JWT-customer')
+  @ApiOperation({ summary: 'Sipariş Ödeme Durumu' })
+  async getOrderPaymentStatus(@Req() req: any, @Param('id') orderId: string) {
+    const actor = isPaymentSessionActor(req.user) ? req.user : req.user.id;
+    return this.storefrontService.getOrderPaymentStatus(actor, orderId);
+  }
+
+  @Get('orders/:id/contract')
+  @UseGuards(CustomerJwtAuthGuard)
+  @ApiBearerAuth('JWT-customer')
+  @ApiOperation({ summary: 'Sipariş Mesafeli Satış Sözleşmesi Kaydı' })
+  async getOrderContract(@Req() req: any, @Param('id') orderId: string) {
+    return this.storefrontService.getOrderContract(req.user.id, orderId);
+  }
+
+  @Post('orders/track/request-code')
+  @HttpCode(HttpStatus.OK)
+  @UseGuards(TurnstileGuard)
+  @TurnstileOptions({ action: TURNSTILE_ACTION_TRACK })
+  @Throttle({ default: { limit: 5, ttl: 60000 } })
+  @ApiOperation({ summary: 'Sipariş takibi için e-posta doğrulama kodu iste' })
+  @ApiResponse({ status: 200, description: '{ ok: true }' })
+  async requestOrderTrackCode(@Body() dto: TrackOrderRequestCodeDto) {
+    return this.orderTrackingOtpService.requestCode(dto.orderNumber, dto.email);
+  }
+
+  @Post('orders/track/verify')
+  @HttpCode(HttpStatus.OK)
   @Throttle({ default: { limit: 10, ttl: 60000 } })
-  @ApiOperation({ summary: 'Sipariş takibi' })
-  async trackOrder(@Body() trackOrderDto: TrackOrderDto) {
-    return this.storefrontService.trackOrder(
-      trackOrderDto.orderNumber,
-      trackOrderDto.phone,
+  @ApiOperation({ summary: 'Sipariş takibi e-posta doğrulama kodunu doğrula' })
+  @ApiResponse({ status: 200, description: 'Doğrulanmış sipariş özeti' })
+  async verifyOrderTrackCode(@Body() dto: TrackOrderVerifyDto) {
+    return this.orderTrackingOtpService.verifyCode(
+      dto.orderNumber,
+      dto.email,
+      dto.code,
     );
+  }
+
+  @Post('orders/:id/cancel-pending')
+  @HttpCode(HttpStatus.OK)
+  @UseGuards(CustomerJwtAuthGuard)
+  @Throttle({ default: { limit: 10, ttl: 60000 } })
+  @ApiBearerAuth('JWT-customer')
+  @ApiOperation({ summary: 'Ödenmemiş Bekleyen Siparişi İptal Et' })
+  @ApiResponse({ status: 200, description: '{ id, status: "CANCELLED" }' })
+  @ApiResponse({
+    status: 409,
+    description: 'Siparişin ödemesi işleniyor veya tamamlandı',
+  })
+  async cancelPendingOrder(@Req() req: any, @Param('id') orderId: string) {
+    return this.storefrontService.cancelPendingOrder(req.user.id, orderId);
   }
 
   @Post('orders/:id/return')
@@ -315,8 +366,23 @@ export class StorefrontController {
   @Get('orders/:id/invoice')
   @UseGuards(CustomerJwtAuthGuard)
   @ApiBearerAuth('JWT-customer')
-  @ApiOperation({ summary: 'Sipariş Faturası Al' })
+  @ApiOperation({ summary: 'Sipariş Faturası Bilgisi Al' })
   async getOrderInvoice(@Req() req: any, @Param('id') orderId: string) {
     return this.storefrontService.getOrderInvoice(req.user.id, orderId);
+  }
+
+  @Get('orders/:id/invoice/pdf')
+  @UseGuards(CustomerJwtAuthGuard)
+  @ApiBearerAuth('JWT-customer')
+  @ApiOperation({ summary: 'Sipariş Faturası PDF İndir' })
+  @ApiResponse({ status: 200, description: 'Fatura PDF dosyası' })
+  async downloadOrderInvoicePdf(
+    @Req() req: any,
+    @Param('id') orderId: string,
+    @Res() res: Response,
+  ) {
+    const { filePath, filename } =
+      await this.storefrontService.getOrderInvoicePdf(req.user.id, orderId);
+    streamPdfFile(res, filePath, filename);
   }
 }

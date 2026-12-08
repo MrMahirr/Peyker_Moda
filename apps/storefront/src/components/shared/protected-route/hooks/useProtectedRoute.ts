@@ -1,31 +1,57 @@
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 import { useRouter } from "next/navigation";
 
-import { storeApi } from "@/lib/api";
+import { useAuth } from "@/lib/auth/AuthProvider";
+import { getSafeRedirectPath } from "@/lib/utils/safeRedirect";
 
 import { AuthStatus } from "../types";
 
 export const useProtectedRoute = (redirectTo: string) => {
   const router = useRouter();
-  const [authStatus, setAuthStatus] = useState<AuthStatus>("checking");
+  const { status, connectionError, isRetryingSession, retrySessionCheck } =
+    useAuth();
 
   useEffect(() => {
-    const authCheckTimeout = window.setTimeout(() => {
-      const isLoggedIn = storeApi.isLoggedIn();
+    if (status !== "anonymous") {
+      return;
+    }
 
-      if (!isLoggedIn) {
-        const currentPath = window.location.pathname + window.location.search;
-        sessionStorage.setItem("redirectAfterLogin", currentPath);
-        router.push(redirectTo);
-        setAuthStatus("unauthenticated");
-        return;
-      }
+    const currentPath = getSafeRedirectPath(
+      window.location.pathname + window.location.search,
+      "/profil",
+    );
+    try {
+      sessionStorage.setItem("redirectAfterLogin", currentPath);
+    } catch {
+      // Ignore storage errors in restricted environments
+    }
 
-      setAuthStatus("authenticated");
-    }, 0);
+    const safeTarget = getSafeRedirectPath(redirectTo, "/giris");
+    if (
+      safeTarget === "/giris" &&
+      currentPath &&
+      currentPath !== "/giris" &&
+      !currentPath.startsWith("/giris?")
+    ) {
+      router.replace(`/giris?returnUrl=${encodeURIComponent(currentPath)}`);
+      return;
+    }
 
-    return () => window.clearTimeout(authCheckTimeout);
-  }, [redirectTo, router]);
+    router.replace(safeTarget);
+  }, [redirectTo, router, status]);
 
-  return { authStatus };
+  const authStatus: AuthStatus =
+    status === "authenticated"
+      ? "authenticated"
+      : status === "anonymous"
+        ? "unauthenticated"
+        : connectionError
+          ? "connection-error"
+          : "checking";
+
+  return {
+    authStatus,
+    isRetrying: isRetryingSession,
+    onRetry: retrySessionCheck,
+  };
 };

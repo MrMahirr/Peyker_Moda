@@ -8,12 +8,12 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { StoreUser } from "@/lib/api";
+import { StoreCustomer } from "@/lib/api";
 
 interface UserAccountMenuProps {
   mounted: boolean;
   isLoggedIn: boolean;
-  user: StoreUser | null;
+  user: StoreCustomer | null;
   onLogout: () => void;
 }
 
@@ -23,21 +23,28 @@ export function UserAccountMenu({
   user,
   onLogout,
 }: UserAccountMenuProps) {
+  const firstName = user?.firstName?.trim();
+  const isAuthenticated = mounted && isLoggedIn;
+  const triggerAriaLabel = isAuthenticated
+    ? firstName
+      ? `Hesabım: ${firstName}`
+      : "Hesabım"
+    : "Giriş yap / Hesap";
+
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger className="hover:text-amber-500 transition-colors focus:outline-none flex items-center gap-2">
-        <User className="w-5 h-5" />
-        <span className="hidden lg:inline text-sm font-medium">
-          {mounted
-            ? isLoggedIn
-              ? user?.firstName || "Hesabim"
-              : "Giris"
-            : "Giris"}
+      <DropdownMenuTrigger
+        className="inline-flex min-h-11 min-w-11 cursor-pointer items-center justify-center gap-2 rounded-md px-2 transition-colors hover:text-amber-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500"
+        aria-label={triggerAriaLabel}
+      >
+        <User className="h-5 w-5" aria-hidden="true" />
+        <span className="hidden text-sm font-medium lg:inline">
+          {isAuthenticated ? firstName || "Hesabım" : "Giriş"}
         </span>
       </DropdownMenuTrigger>
       <DropdownMenuContent
         align="end"
-        className="w-56 bg-white/95 backdrop-blur-md border-stone-850"
+        className="w-56 border-stone-200 bg-white/95 backdrop-blur-md"
       >
         {mounted && isLoggedIn ? (
           <LoggedInMenu user={user} onLogout={onLogout} />
@@ -53,31 +60,39 @@ function LoggedInMenu({
   user,
   onLogout,
 }: {
-  user: StoreUser | null;
+  user: StoreCustomer | null;
   onLogout: () => void;
 }) {
   return (
     <>
       <DropdownMenuLabel>
-        Merhaba, {user?.firstName || "Kullanici"}
+        Merhaba, {user?.firstName || "Kullanıcı"}
       </DropdownMenuLabel>
       <DropdownMenuSeparator />
       <DropdownMenuItem asChild>
-        <Link href="/profil" className="cursor-pointer w-full font-semibold">
+        <Link href="/profil" className="w-full cursor-pointer font-semibold">
           Profilim
         </Link>
       </DropdownMenuItem>
       <DropdownMenuItem asChild>
         <Link
           href="/profil?tab=orders"
-          className="cursor-pointer w-full font-semibold"
+          className="w-full cursor-pointer font-semibold"
         >
-          Siparislerim
+          Siparişlerim
         </Link>
       </DropdownMenuItem>
       <DropdownMenuItem asChild>
-        <Link href="/favoriler" className="cursor-pointer w-full font-semibold">
+        <Link href="/favoriler" className="w-full cursor-pointer font-semibold">
           Favorilerim
+        </Link>
+      </DropdownMenuItem>
+      <DropdownMenuItem asChild>
+        <Link
+          href="/profil?tab=security"
+          className="w-full cursor-pointer font-semibold"
+        >
+          Güvenlik
         </Link>
       </DropdownMenuItem>
       <DropdownMenuSeparator />
@@ -85,8 +100,8 @@ function LoggedInMenu({
         onClick={onLogout}
         className="cursor-pointer text-rose-600 focus:text-rose-600"
       >
-        <LogOut className="w-4 h-4 mr-2" />
-        Cikis Yap
+        <LogOut className="mr-2 h-4 w-4" aria-hidden="true" />
+        Çıkış Yap
       </DropdownMenuItem>
     </>
   );
@@ -98,22 +113,22 @@ function GuestMenu() {
       <DropdownMenuLabel>Hesap</DropdownMenuLabel>
       <DropdownMenuSeparator />
       <DropdownMenuItem asChild>
-        <Link href="/giris" className="cursor-pointer w-full font-semibold">
-          Giris Yap
+        <Link href="/giris" className="w-full cursor-pointer font-semibold">
+          Giriş Yap
         </Link>
       </DropdownMenuItem>
       <DropdownMenuItem asChild>
-        <Link href="/kayit" className="cursor-pointer w-full">
-          Kayit Ol
+        <Link href="/kayit" className="w-full cursor-pointer">
+          Kayıt Ol
         </Link>
       </DropdownMenuItem>
       <DropdownMenuSeparator />
       <DropdownMenuItem asChild>
         <Link
           href="/siparis-takip"
-          className="cursor-pointer w-full text-stone-500"
+          className="w-full cursor-pointer text-stone-500"
         >
-          Siparis Takip
+          Sipariş Takip
         </Link>
       </DropdownMenuItem>
     </>

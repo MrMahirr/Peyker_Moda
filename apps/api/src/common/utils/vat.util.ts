@@ -17,11 +17,11 @@ export interface AllocatedOrderLineVat {
 }
 
 export interface OrderVatAllocation {
-  /** Sipariş için kaydedilen KDV oranı (0..100) */
+  /** Sipariş satırları için kaydedilen KDV oranı (0..100) */
   taxRate: number;
-  /** Sipariş geneli KDV tutarı (kuruş); tüm satır KDV toplamına eşittir. Kargo hariçtir. */
+  /** Ürün satırları KDV toplamı (kuruş); tüm satır KDV toplamına eşittir. Kargo KDV'si ayrı hesaplanır. */
   orderTaxCents: number;
-  /** Sipariş geneli KDV tutarı (TL); tüm satır KDV toplamına eşittir. Kargo hariçtir. */
+  /** Ürün satırları KDV toplamı (TL); tüm satır KDV toplamına eşittir. Kargo KDV'si ayrı hesaplanır. */
   orderTaxAmount: number;
   /** Satır bazlı KDV kırılımı */
   lines: AllocatedOrderLineVat[];
@@ -42,6 +42,14 @@ export function extractIncludedVat(grossCents: number, rate: number): number {
   }
 
   return Math.round(Number(((grossCents * rate) / (100 + rate)).toFixed(6)));
+}
+
+/**
+ * KDV dahil brüt tutardan (kuruş) KDV tutarını (kuruş) hesaplar.
+ * `extractIncludedVat` ile aynı formülü kullanır (alias).
+ */
+export function computeInclusiveVat(amountCents: number, rate: number): number {
+  return extractIncludedVat(amountCents, rate);
 }
 
 /**
@@ -96,14 +104,15 @@ export function allocateProportionally(
 }
 
 /**
- * Sipariş ve satırları için KDV anlık görüntüsünü (snapshot) hesaplar.
+ * Sipariş satırları (mal bedeli) için KDV anlık görüntüsünü (snapshot) hesaplar.
  *
  * Kurallar:
  * - Fiyatlar KDV dahil kabul edilir.
- * - Kargo tutarı KDV hesabına DAHİL EDİLMEZ (yalnızca mal bedeli üzerinden hesaplanır).
+ * - Bu fonksiyon yalnızca ürün satırlarını dağıtır (`sum(line.taxAmount) === orderTaxAmount`).
+ * - Kargo KDV'si `computeInclusiveVat(shippingCostCents, shippingTaxRate)` ile ayrı hesaplanır
+ *   ve sipariş toplam KDV'sine eklenir: `sum(line.taxAmount) + shippingTaxAmount === order.taxAmount`.
  * - Sipariş seviyesi indirim / kupon, satır toplamlarına (satır indirimi sonrası) orantılı
- *   dağıtılır ve satır KDV'leri en büyük kalan yöntemiyle yuvarlanarak
- *   `sum(line.taxAmount) === order.taxAmount` eşitliği garanti altına alınır.
+ *   dağıtılır ve satır KDV'leri en büyük kalan yöntemiyle yuvarlanır.
  */
 export function allocateOrderVat(
   lines: readonly OrderVatLineInput[],

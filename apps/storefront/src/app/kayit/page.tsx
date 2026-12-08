@@ -1,264 +1,397 @@
 "use client";
 
-import { useState } from "react";
+import { Suspense, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { motion } from "framer-motion";
-import { Mail, Lock, Eye, EyeOff, User, Phone, Loader2, Check } from "lucide-react";
-import Header from "@/components/layout/Header";
-import Footer from "@/components/layout/Footer";
+import { Loader2, MailCheck, Phone, User } from "lucide-react";
+import { toast } from "sonner";
+import {
+  AuthAlert,
+  AuthPageShell,
+  AuthSubmitButton,
+  EmailInputField,
+  GoogleSignInSection,
+  PasswordInputField,
+  PasswordStrengthIndicator,
+} from "@/components/auth";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { storeApi } from "@/lib/api";
-import { toast } from "sonner";
+import { useAuth } from "@/lib/auth/AuthProvider";
+import { LEGAL_LINKS } from "@/lib/site/siteConfig";
 
 const getErrorMessage = (error: unknown, fallback: string) => {
-    return error instanceof Error ? error.message : fallback;
+  return error instanceof Error && error.message ? error.message : fallback;
 };
 
-import { Suspense } from "react";
-
 function RegisterPageContent() {
-    const router = useRouter();
-    const [formData, setFormData] = useState({
-        firstName: "",
-        lastName: "",
-        email: "",
-        phone: "",
-        password: "",
-        confirmPassword: "",
-    });
-    const [showPassword, setShowPassword] = useState(false);
-    const [loading, setLoading] = useState(false);
-    const [error, setError] = useState("");
-    const [agreed, setAgreed] = useState(false);
+  const router = useRouter();
+  const { register, loginWithGoogle } = useAuth();
+  const [formData, setFormData] = useState({
+    firstName: "",
+    lastName: "",
+    email: "",
+    phone: "",
+    password: "",
+    confirmPassword: "",
+  });
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  const [fieldErrors, setFieldErrors] = useState<{
+    password?: string;
+    confirmPassword?: string;
+    kvkk?: string;
+  }>({});
+  const [kvkkAcknowledged, setKvkkAcknowledged] = useState(false);
+  const [marketingConsent, setMarketingConsent] = useState(false);
+  const [registeredEmail, setRegisteredEmail] = useState<string | null>(null);
 
-    const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-        setFormData({ ...formData, [e.target.name]: e.target.value });
-    };
+  const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const { name, value } = e.target;
+    setFormData({ ...formData, [name]: value });
+    if (name === "password" || name === "confirmPassword") {
+      setFieldErrors((prev) => ({
+        ...prev,
+        [name]: undefined,
+      }));
+    }
+  };
 
-    const handleSubmit = async (e: React.FormEvent) => {
-        e.preventDefault();
-        setError("");
+  const handleGoogleCredential = async (credential: string) => {
+    setError("");
+    setLoading(true);
+    try {
+      await loginWithGoogle(credential);
+      toast.success("Google hesabınızla giriş yapıldı!");
+      router.replace("/profil");
+    } catch (err: unknown) {
+      setError(
+        getErrorMessage(
+          err,
+          "Google ile devam edilemedi. Lütfen tekrar deneyin.",
+        ),
+      );
+    } finally {
+      setLoading(false);
+    }
+  };
 
-        if (formData.password !== formData.confirmPassword) {
-            setError("Şifreler eşleşmiyor.");
-            return;
-        }
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError("");
+    setFieldErrors({});
 
-        if (!agreed) {
-            setError("Kullanım koşullarını kabul etmelisiniz.");
-            return;
-        }
+    if (formData.password.length < 8) {
+      const msg = "Şifreniz en az 8 karakter olmalıdır.";
+      setFieldErrors({ password: msg });
+      document.getElementById("password")?.focus();
+      return;
+    }
 
-        setLoading(true);
+    if (formData.password !== formData.confirmPassword) {
+      const msg = "Şifreler eşleşmiyor.";
+      setFieldErrors({ confirmPassword: msg });
+      document.getElementById("confirmPassword")?.focus();
+      return;
+    }
 
-        try {
-            const result = await storeApi.register({
-                firstName: formData.firstName,
-                lastName: formData.lastName,
-                email: formData.email,
-                phone: formData.phone,
-                password: formData.password,
-            });
+    if (!kvkkAcknowledged) {
+      const msg =
+        "Kişisel verilerin işlenmesine ilişkin KVKK Aydınlatma Metni'ni okuduğunuzu onaylamalısınız.";
+      setFieldErrors({ kvkk: msg });
+      document.getElementById("register-kvkk")?.focus();
+      return;
+    }
 
-            if (result.success) {
-                toast.success("Kayıt başarılı! Giriş yapabilirsiniz.");
-                router.push("/giris?registered=true");
-            }
-        } catch (err: unknown) {
-            setError(getErrorMessage(err, "Kayıt başarısız. Lütfen tekrar deneyin."));
-        } finally {
-            setLoading(false);
-        }
-    };
+    setLoading(true);
 
+    try {
+      const customer = await register({
+        firstName: formData.firstName,
+        lastName: formData.lastName,
+        email: formData.email,
+        phone: formData.phone.trim() || undefined,
+        password: formData.password,
+        kvkkAcknowledged: true,
+        marketingConsent,
+      });
+
+      toast.success("Hesabınız oluşturuldu. Doğrulama e-postası gönderdik.");
+      setRegisteredEmail(customer.email || formData.email.trim());
+    } catch (err: unknown) {
+      setError(getErrorMessage(err, "Kayıt başarısız. Lütfen tekrar deneyin."));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  if (registeredEmail) {
     return (
-        <div className="min-h-screen bg-stone-50 font-sans text-stone-900">
-            <Header />
+      <AuthPageShell
+        title="Hesabınız Oluşturuldu"
+        subtitle="Peyker Moda ailesine hoş geldiniz"
+        icon={<MailCheck className="h-6 w-6" aria-hidden="true" />}
+        maxWidth="md"
+      >
+        <AuthAlert variant="success">
+          Doğrulama e-postası gönderdik.{" "}
+          <span className="font-semibold">{registeredEmail}</span> adresindeki
+          gelen kutunuzu (ve gerekirse spam klasörünü) kontrol ederek e-posta
+          adresinizi doğrulayabilirsiniz.
+        </AuthAlert>
 
-            <main className="container mx-auto px-4 py-24 md:py-32">
-                <motion.div
-                    initial={{ opacity: 0, y: 20 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    className="max-w-lg mx-auto"
-                >
-                    <div className="bg-white rounded-2xl shadow-lg border border-stone-100 p-8">
-                        <div className="text-center mb-8">
-                            <h1 className="text-3xl font-serif font-bold text-stone-900 mb-2">
-                                Hesap Oluştur
-                            </h1>
-                            <p className="text-stone-500">
-                                Peyker Moda ailesine katılın
-                            </p>
-                        </div>
-
-                        {error && (
-                            <div className="bg-red-50 border border-red-200 text-red-600 px-4 py-3 rounded-lg mb-6 text-sm">
-                                {error}
-                            </div>
-                        )}
-
-                        <form onSubmit={handleSubmit} className="space-y-5">
-                            <div className="grid grid-cols-2 gap-4">
-                                <div className="space-y-2">
-                                    <Label htmlFor="firstName">Ad</Label>
-                                    <div className="relative">
-                                        <User className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-stone-400" />
-                                        <Input
-                                            id="firstName"
-                                            name="firstName"
-                                            placeholder="Adınız"
-                                            value={formData.firstName}
-                                            onChange={handleChange}
-                                            className="pl-10 h-12 bg-stone-50 border-stone-200"
-                                            required
-                                        />
-                                    </div>
-                                </div>
-                                <div className="space-y-2">
-                                    <Label htmlFor="lastName">Soyad</Label>
-                                    <Input
-                                        id="lastName"
-                                        name="lastName"
-                                        placeholder="Soyadınız"
-                                        value={formData.lastName}
-                                        onChange={handleChange}
-                                        className="h-12 bg-stone-50 border-stone-200"
-                                        required
-                                    />
-                                </div>
-                            </div>
-
-                            <div className="space-y-2">
-                                <Label htmlFor="email">E-posta Adresi</Label>
-                                <div className="relative">
-                                    <Mail className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-stone-400" />
-                                    <Input
-                                        id="email"
-                                        name="email"
-                                        type="email"
-                                        placeholder="ornek@email.com"
-                                        value={formData.email}
-                                        onChange={handleChange}
-                                        className="pl-10 h-12 bg-stone-50 border-stone-200"
-                                        required
-                                    />
-                                </div>
-                            </div>
-
-                            <div className="space-y-2">
-                                <Label htmlFor="phone">Telefon Numarası</Label>
-                                <div className="relative">
-                                    <Phone className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-stone-400" />
-                                    <Input
-                                        id="phone"
-                                        name="phone"
-                                        type="tel"
-                                        placeholder="+90 555 123 4567"
-                                        value={formData.phone}
-                                        onChange={handleChange}
-                                        className="pl-10 h-12 bg-stone-50 border-stone-200"
-                                    />
-                                </div>
-                            </div>
-
-                            <div className="space-y-2">
-                                <Label htmlFor="password">Şifre</Label>
-                                <div className="relative">
-                                    <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-stone-400" />
-                                    <Input
-                                        id="password"
-                                        name="password"
-                                        type={showPassword ? "text" : "password"}
-                                        placeholder="En az 8 karakter"
-                                        value={formData.password}
-                                        onChange={handleChange}
-                                        className="pl-10 pr-10 h-12 bg-stone-50 border-stone-200"
-                                        minLength={8}
-                                        required
-                                    />
-                                    <button
-                                        type="button"
-                                        onClick={() => setShowPassword(!showPassword)}
-                                        className="absolute right-3 top-1/2 -translate-y-1/2 text-stone-400 hover:text-stone-600"
-                                    >
-                                        {showPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
-                                    </button>
-                                </div>
-                            </div>
-
-                            <div className="space-y-2">
-                                <Label htmlFor="confirmPassword">Şifre Tekrar</Label>
-                                <div className="relative">
-                                    <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-stone-400" />
-                                    <Input
-                                        id="confirmPassword"
-                                        name="confirmPassword"
-                                        type="password"
-                                        placeholder="Şifrenizi tekrar girin"
-                                        value={formData.confirmPassword}
-                                        onChange={handleChange}
-                                        className="pl-10 h-12 bg-stone-50 border-stone-200"
-                                        required
-                                    />
-                                </div>
-                            </div>
-
-                            <div className="flex items-start gap-3">
-                                <button
-                                    type="button"
-                                    onClick={() => setAgreed(!agreed)}
-                                    className={`w-5 h-5 rounded border-2 flex items-center justify-center flex-shrink-0 mt-0.5 transition-colors ${agreed ? "bg-amber-600 border-amber-600" : "border-stone-300"
-                                        }`}
-                                >
-                                    {agreed && <Check className="w-3 h-3 text-white" />}
-                                </button>
-                                <p className="text-sm text-stone-600">
-                                    <Link href="/kullanim-kosullari" className="text-amber-600 hover:underline">Kullanım Koşulları</Link> ve{" "}
-                                    <Link href="/gizlilik-politikasi" className="text-amber-600 hover:underline">Gizlilik Politikası</Link>&apos;nı
-                                    okudum ve kabul ediyorum.
-                                </p>
-                            </div>
-
-                            <Button
-                                type="submit"
-                                className="w-full h-12 bg-stone-900 hover:bg-amber-600 text-white font-medium text-lg"
-                                disabled={loading}
-                            >
-                                {loading ? (
-                                    <>
-                                        <Loader2 className="w-5 h-5 mr-2 animate-spin" />
-                                        Kayıt yapılıyor...
-                                    </>
-                                ) : (
-                                    "Kayıt Ol"
-                                )}
-                            </Button>
-                        </form>
-
-                        <div className="mt-8 text-center">
-                            <p className="text-stone-500">
-                                Zaten hesabınız var mı?{" "}
-                                <Link href="/giris" className="text-amber-600 hover:text-amber-700 font-medium">
-                                    Giriş Yap
-                                </Link>
-                            </p>
-                        </div>
-                    </div>
-                </motion.div>
-            </main>
-
-            <Footer />
+        <div className="flex flex-col gap-3">
+          <Button
+            asChild
+            className="h-12 w-full bg-stone-900 text-base font-medium text-white hover:bg-amber-600"
+          >
+            <Link href="/profil">Hesabıma Git</Link>
+          </Button>
+          <Button
+            asChild
+            variant="outline"
+            className="h-12 w-full border-stone-300 bg-white text-base font-medium text-stone-800 hover:bg-stone-100"
+          >
+            <Link href="/">Alışverişe Başla</Link>
+          </Button>
         </div>
+      </AuthPageShell>
     );
+  }
+
+  return (
+    <AuthPageShell
+      title="Hesap Oluştur"
+      subtitle="Peyker Moda ailesine katılın"
+      maxWidth="lg"
+    >
+      {error && (
+        <AuthAlert id="register-error" variant="error">
+          {error}
+        </AuthAlert>
+      )}
+
+      <form onSubmit={handleSubmit} className="space-y-5">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <div className="space-y-2">
+            <Label htmlFor="firstName">
+              Ad{" "}
+              <span className="text-rose-600" aria-hidden="true">
+                *
+              </span>
+            </Label>
+            <div className="relative">
+              <User
+                className="pointer-events-none absolute top-1/2 left-3 h-5 w-5 -translate-y-1/2 text-stone-400"
+                aria-hidden="true"
+              />
+              <Input
+                id="firstName"
+                name="firstName"
+                placeholder="Adınız"
+                value={formData.firstName}
+                onChange={handleChange}
+                autoComplete="given-name"
+                disabled={loading}
+                aria-required="true"
+                className="h-12 border-stone-200 bg-stone-50 pl-10"
+                required
+              />
+            </div>
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="lastName">
+              Soyad{" "}
+              <span className="text-rose-600" aria-hidden="true">
+                *
+              </span>
+            </Label>
+            <Input
+              id="lastName"
+              name="lastName"
+              placeholder="Soyadınız"
+              value={formData.lastName}
+              onChange={handleChange}
+              autoComplete="family-name"
+              disabled={loading}
+              aria-required="true"
+              className="h-12 border-stone-200 bg-stone-50"
+              required
+            />
+          </div>
+        </div>
+
+        <EmailInputField
+          value={formData.email}
+          onChange={handleChange}
+          disabled={loading}
+        />
+
+        <div className="space-y-2">
+          <Label htmlFor="phone">
+            Telefon Numarası{" "}
+            <span className="text-xs font-normal text-stone-500">
+              (İsteğe bağlı)
+            </span>
+          </Label>
+          <div className="relative">
+            <Phone
+              className="pointer-events-none absolute top-1/2 left-3 h-5 w-5 -translate-y-1/2 text-stone-400"
+              aria-hidden="true"
+            />
+            <Input
+              id="phone"
+              name="phone"
+              type="tel"
+              placeholder="+90 555 123 4567"
+              value={formData.phone}
+              onChange={handleChange}
+              autoComplete="tel"
+              disabled={loading}
+              className="h-12 border-stone-200 bg-stone-50 pl-10"
+            />
+          </div>
+        </div>
+
+        <div>
+          <PasswordInputField
+            id="password"
+            name="password"
+            label="Şifre"
+            placeholder="En az 8 karakter"
+            value={formData.password}
+            onChange={handleChange}
+            minLength={8}
+            autoComplete="new-password"
+            disabled={loading}
+            error={fieldErrors.password}
+          />
+          <PasswordStrengthIndicator password={formData.password} />
+        </div>
+
+        <PasswordInputField
+          id="confirmPassword"
+          name="confirmPassword"
+          label="Şifre Tekrar"
+          placeholder="Şifrenizi tekrar girin"
+          value={formData.confirmPassword}
+          onChange={handleChange}
+          minLength={8}
+          autoComplete="new-password"
+          disabled={loading}
+          error={fieldErrors.confirmPassword}
+        />
+
+        {/* Separate Legal & Marketing Consents (Neither pre-checked) */}
+        <div className="space-y-3 rounded-xl border border-stone-200/80 bg-stone-50/70 p-4">
+          <div className="flex items-start gap-3">
+            <div className="-m-2.5 flex min-h-[44px] min-w-[44px] items-center justify-center">
+              <Checkbox
+                id="register-kvkk"
+                checked={kvkkAcknowledged}
+                aria-required="true"
+                aria-invalid={Boolean(fieldErrors.kvkk) || undefined}
+                aria-describedby={
+                  fieldErrors.kvkk ? "register-kvkk-error" : undefined
+                }
+                onCheckedChange={(checked) => {
+                  setKvkkAcknowledged(checked === true);
+                  if (checked === true && fieldErrors.kvkk) {
+                    setFieldErrors((prev) => ({ ...prev, kvkk: undefined }));
+                  }
+                }}
+                className="h-5 w-5 border-stone-400 data-[state=checked]:border-stone-900 data-[state=checked]:bg-stone-900 focus-visible:ring-amber-500"
+              />
+            </div>
+            <label
+              htmlFor="register-kvkk"
+              className="cursor-pointer text-sm leading-relaxed text-stone-700"
+            >
+              <Link
+                href={LEGAL_LINKS.KVKK}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="rounded-sm font-semibold text-amber-800 underline decoration-amber-500/70 underline-offset-4 hover:text-amber-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500"
+              >
+                KVKK Aydınlatma Metni&apos;ni
+              </Link>{" "}
+              okudum.{" "}
+              <span className="text-xs font-medium text-stone-500">
+                (Zorunlu)
+              </span>
+            </label>
+          </div>
+          {fieldErrors.kvkk && (
+            <p
+              id="register-kvkk-error"
+              className="text-xs text-rose-600"
+            >
+              {fieldErrors.kvkk}
+            </p>
+          )}
+
+          <div className="border-t border-stone-200/80 pt-3">
+            <div className="flex items-start gap-3">
+              <div className="-m-2.5 flex min-h-[44px] min-w-[44px] items-center justify-center">
+                <Checkbox
+                  id="register-marketing"
+                  checked={marketingConsent}
+                  onCheckedChange={(checked) =>
+                    setMarketingConsent(checked === true)
+                  }
+                  className="h-5 w-5 border-stone-400 data-[state=checked]:border-stone-900 data-[state=checked]:bg-stone-900 focus-visible:ring-amber-500"
+                />
+              </div>
+              <label
+                htmlFor="register-marketing"
+                className="cursor-pointer text-sm leading-relaxed text-stone-600"
+              >
+                Kampanya ve yeniliklerden e-posta/SMS ile haberdar olmak için
+                ticari elektronik ileti almayı kabul ediyorum.{" "}
+                <span className="text-xs text-stone-500">(İsteğe bağlı)</span>
+              </label>
+            </div>
+          </div>
+        </div>
+
+        <AuthSubmitButton
+          loading={loading}
+          loadingLabel="Kayıt yapılıyor..."
+          label="Kayıt Ol"
+        />
+      </form>
+
+      <GoogleSignInSection
+        buttonText="signup_with"
+        onCredential={handleGoogleCredential}
+      />
+
+      <div className="mt-8 text-center">
+        <p className="text-stone-500">
+          Zaten hesabınız var mı?{" "}
+          <Link
+            href="/giris"
+            className="font-medium text-amber-600 hover:text-amber-700"
+          >
+            Giriş Yap
+          </Link>
+        </p>
+      </div>
+    </AuthPageShell>
+  );
 }
 
 export default function RegisterPage() {
-    return (
-        <Suspense fallback={<div className="min-h-screen bg-stone-50 flex items-center justify-center"><Loader2 className="w-8 h-8 animate-spin text-amber-600" /></div>}>
-            <RegisterPageContent />
-        </Suspense>
-    );
+  return (
+    <Suspense
+      fallback={
+        <div className="flex min-h-screen items-center justify-center bg-stone-50">
+          <Loader2 className="h-8 w-8 animate-spin text-amber-600" />
+        </div>
+      }
+    >
+      <RegisterPageContent />
+    </Suspense>
+  );
 }

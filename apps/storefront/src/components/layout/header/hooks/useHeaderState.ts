@@ -2,17 +2,21 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
-import { storeApi, StoreUser } from "@/lib/api";
+import { storeApi } from "@/lib/api";
+import { useAuth } from "@/lib/auth/AuthProvider";
+import {
+  getCategoryHref,
+  getCollectionHref,
+} from "@/lib/site/categoryRoutes";
 import { CollectionLink } from "../types";
 import { useSaleProducts } from "@/hooks/useSaleProducts";
 
 export function useHeaderState() {
   const router = useRouter();
   const pathname = usePathname();
+  const { status, customer, logout: authLogout } = useAuth();
   const [isScrolled, setIsScrolled] = useState(false);
   const [mounted, setMounted] = useState(false);
-  const [isLoggedIn, setIsLoggedIn] = useState(false);
-  const [user, setUser] = useState<StoreUser | null>(null);
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [collections, setCollections] = useState<CollectionLink[]>([]);
   const { hasSaleProducts } = useSaleProducts();
@@ -20,18 +24,14 @@ export function useHeaderState() {
   const closeSearch = useCallback(() => setIsSearchOpen(false), []);
   const openSearch = useCallback(() => setIsSearchOpen(true), []);
 
-  const logout = useCallback(() => {
-    storeApi.logout();
-    setIsLoggedIn(false);
-    setUser(null);
+  const logout = useCallback(async () => {
+    await authLogout();
     router.push("/");
-  }, [router]);
+  }, [authLogout, router]);
 
   useEffect(() => {
     const initialSyncId = window.setTimeout(() => {
       setMounted(true);
-      setIsLoggedIn(storeApi.isLoggedIn());
-      setUser(storeApi.getUser());
       setIsScrolled(window.scrollY > 20);
     }, 0);
 
@@ -43,7 +43,6 @@ export function useHeaderState() {
         event.preventDefault();
         openSearch();
       }
-      if (event.key === "Escape") closeSearch();
     };
     window.addEventListener("keydown", handleKeyDown);
 
@@ -52,27 +51,35 @@ export function useHeaderState() {
       window.removeEventListener("scroll", handleScroll);
       window.removeEventListener("keydown", handleKeyDown);
     };
-  }, [closeSearch, openSearch]);
+  }, [openSearch]);
 
   useEffect(() => {
+    let active = true;
+
     const fetchCollections = async () => {
       try {
         const apiCollections = await storeApi.getCollections();
+        if (!active) return;
+
         if (apiCollections && apiCollections.length > 0) {
           setCollections(
             apiCollections.map((collection) => ({
               slug: collection.slug,
               title: collection.name,
+              href: getCollectionHref(collection.slug),
             })),
           );
           return;
         }
 
         const categories = await storeApi.getCategories();
+        if (!active) return;
+
         setCollections(
           categories.map((category) => ({
             slug: category.slug,
             title: category.name,
+            href: getCategoryHref(category.slug),
           })),
         );
       } catch (error) {
@@ -80,16 +87,22 @@ export function useHeaderState() {
       }
     };
 
-    fetchCollections();
+    void fetchCollections();
+
+    return () => {
+      active = false;
+    };
   }, []);
 
   const isHomePage = pathname === "/";
   const shouldApplyScrolledStyle = isScrolled || !isHomePage;
+  const isLoggedIn = status === "authenticated";
 
   return {
     mounted,
+    authStatus: status,
     isLoggedIn,
-    user,
+    user: customer,
     isSearchOpen,
     openSearch,
     closeSearch,

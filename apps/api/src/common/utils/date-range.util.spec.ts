@@ -9,6 +9,12 @@ import {
   startOfBusinessMonth,
   endOfBusinessMonth,
   startOfBusinessYear,
+  getBusinessYearDateRange,
+  getBusinessMonthDateRange,
+  formatBusinessDateKey,
+  addBusinessCalendarDays,
+  listBusinessDates,
+  diffBusinessCalendarDays,
 } from './date-range.util';
 
 describe('date-range.util', () => {
@@ -212,6 +218,94 @@ describe('date-range.util', () => {
       expect(startOfBusinessYear(instant, 'UTC').toISOString()).toBe(
         '2025-01-01T00:00:00.000Z',
       );
+    });
+
+    it('computes getBusinessMonthDateRange and getBusinessYearDateRange in Europe/Istanbul', () => {
+      const dec2026 = getBusinessMonthDateRange(2026, 12);
+      expect(dec2026.gte.toISOString()).toBe('2026-11-30T21:00:00.000Z');
+      expect(dec2026.lte.toISOString()).toBe('2026-12-31T20:59:59.999Z');
+
+      const leapFeb2024 = getBusinessMonthDateRange(2024, 2);
+      expect(leapFeb2024.gte.toISOString()).toBe('2024-01-31T21:00:00.000Z');
+      expect(leapFeb2024.lte.toISOString()).toBe('2024-02-29T20:59:59.999Z');
+
+      const year2026 = getBusinessYearDateRange(2026);
+      expect(year2026.gte.toISOString()).toBe('2025-12-31T21:00:00.000Z');
+      expect(year2026.lte.toISOString()).toBe('2026-12-31T20:59:59.999Z');
+
+      expect(() => getBusinessMonthDateRange(2026, 0)).toThrow(
+        BadRequestException,
+      );
+      expect(() => getBusinessMonthDateRange(2026, 13)).toThrow(
+        BadRequestException,
+      );
+    });
+
+    it('formats day, ISO-week (Monday), and month grouping keys in business timezone', () => {
+      // 2026-12-06T22:30:00Z -> TR 2026-12-07 01:30 (Monday)
+      const earlyMondayTr = new Date('2026-12-06T22:30:00.000Z');
+      expect(formatBusinessDateKey(earlyMondayTr, 'day')).toBe('2026-12-07');
+      expect(formatBusinessDateKey(earlyMondayTr, 'week')).toBe('2026-12-07');
+      expect(formatBusinessDateKey(earlyMondayTr, 'month')).toBe('2026-12');
+
+      // 2026-12-06T12:00:00Z -> TR 2026-12-06 15:00 (Sunday) -> ISO week Monday 2026-11-30
+      const sundayTr = new Date('2026-12-06T12:00:00.000Z');
+      expect(formatBusinessDateKey(sundayTr, 'day')).toBe('2026-12-06');
+      expect(formatBusinessDateKey(sundayTr, 'week')).toBe('2026-11-30');
+      expect(formatBusinessDateKey(sundayTr, 'month')).toBe('2026-12');
+
+      // 2026-11-30T21:30:00Z -> TR 2026-12-01 00:30 (December)
+      const earlyDecTr = new Date('2026-11-30T21:30:00.000Z');
+      expect(formatBusinessDateKey(earlyDecTr, 'day')).toBe('2026-12-01');
+      expect(formatBusinessDateKey(earlyDecTr, 'month')).toBe('2026-12');
+      expect(formatBusinessDateKey(earlyDecTr, 'month', 'UTC')).toBe('2026-11');
+    });
+
+    it('shifts business calendar day starts with addBusinessCalendarDays', () => {
+      // 2026-12-06T22:30:00Z -> TR 2026-12-07 01:30
+      const instant = new Date('2026-12-06T22:30:00.000Z');
+      expect(addBusinessCalendarDays(instant, 0).toISOString()).toBe(
+        '2026-12-06T21:00:00.000Z',
+      );
+      expect(addBusinessCalendarDays(instant, -1).toISOString()).toBe(
+        '2026-12-05T21:00:00.000Z',
+      );
+      expect(addBusinessCalendarDays(instant, -7).toISOString()).toBe(
+        '2026-11-29T21:00:00.000Z',
+      );
+    });
+
+    it('lists inclusive business dates between two instants', () => {
+      expect(
+        listBusinessDates(
+          new Date('2026-12-05T21:00:00.000Z'),
+          new Date('2026-12-06T20:59:59.999Z'),
+        ),
+      ).toEqual(['2026-12-06']);
+
+      expect(
+        listBusinessDates(
+          new Date('2026-11-29T21:00:00.000Z'),
+          new Date('2026-12-01T20:59:59.999Z'),
+        ),
+      ).toEqual(['2026-11-30', '2026-12-01']);
+
+      expect(
+        listBusinessDates(
+          new Date('2026-12-07T00:00:00.000Z'),
+          new Date('2026-12-06T00:00:00.000Z'),
+        ),
+      ).toEqual([]);
+    });
+
+    it('computes calendar day differences in business timezone across UTC midnight', () => {
+      // 2026-12-06T22:30:00Z -> TR 2026-12-07 01:30
+      const now = new Date('2026-12-06T22:30:00.000Z');
+      expect(diffBusinessCalendarDays(now, '2026-12-06')).toBe(1);
+      expect(diffBusinessCalendarDays(now, '2026-12-06T00:00:00.000Z')).toBe(1);
+      expect(diffBusinessCalendarDays(now, '2026-12-07')).toBe(0);
+      expect(diffBusinessCalendarDays(now, '2026-12-07T00:00:00.000Z')).toBe(0);
+      expect(diffBusinessCalendarDays(now, '2026-12-08')).toBe(-1);
     });
   });
 });

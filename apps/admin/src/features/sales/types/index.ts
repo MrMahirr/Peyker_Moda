@@ -1,5 +1,46 @@
 export type OrderStatus = 'PENDING' | 'CONFIRMED' | 'PROCESSING' | 'SHIPPED' | 'DELIVERED' | 'CANCELLED' | 'RETURNED';
 
+export type PaymentAttemptStatus =
+    | 'INITIALIZED'
+    | 'SUCCEEDED'
+    | 'FAILED'
+    | 'EXPIRED'
+    | 'REFUND_REQUIRED'
+    | 'REFUND_IN_PROGRESS'
+    | 'CANCELLED'
+    | 'REFUNDED';
+
+export interface PaymentAttempt {
+    id: string;
+    provider: string;
+    status: PaymentAttemptStatus;
+    price: number;
+    paidPrice: number | null;
+    installment: number | null;
+    providerPaymentId: string | null;
+    errorMessage: string | null;
+    createdAt: string;
+    updatedAt: string;
+}
+
+export interface PaymentAttemptOrderSummary {
+    id: string;
+    orderNumber: string;
+    totalAmount: number;
+    status: string;
+    paymentStatus: string;
+    customerName: string | null;
+}
+
+export interface PaymentAttemptListItem extends PaymentAttempt {
+    order: PaymentAttemptOrderSummary;
+}
+
+export interface CancelOrderPayload {
+    reason?: string;
+    providerRefundConfirmed?: boolean;
+}
+
 export interface Order {
     id: string;
     orderNumber: string;
@@ -10,8 +51,10 @@ export interface Order {
     subtotal: number;
     discountAmount: number;
     taxAmount: number;
+    shippingTaxAmount?: number;
     totalAmount: number;
     paymentMethod?: string;
+    paymentAttempts?: PaymentAttempt[];
     notes?: string;
     createdAt: string;
     updatedAt: string;

@@ -3,11 +3,18 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { DashboardQueryDto } from './dto';
 import { OrderStatus, PaymentKind } from '@prisma/client';
 import {
+  DEFAULT_BUSINESS_TIMEZONE,
   REVENUE_CHARGE_PAYMENT_WHERE,
   REVENUE_PAYMENT_WHERE,
   REVENUE_REFUND_PAYMENT_WHERE,
+  addBusinessCalendarDays,
+  endOfBusinessDay,
+  formatBusinessDateKey,
   isRevenuePayment,
   isRevenuePaymentMethod,
+  listBusinessDates,
+  startOfBusinessDay,
+  startOfBusinessWeek,
 } from '../../common/utils';
 import { NOT_DELETED } from '../products/products.constants';
 
@@ -21,20 +28,20 @@ export class DashboardService {
    * Genel özet istatistikleri ve trendler
    */
   async getSummary(query: DashboardQueryDto) {
+    const now = new Date();
     const dateFilter = this.getDateFilter(query);
-    const startOfToday = this.getStartOfDay();
-    const startOfYesterday = new Date(
-      startOfToday.getTime() - 24 * 60 * 60 * 1000,
+    const startOfToday = this.getStartOfDay(now);
+    const startOfYesterday = addBusinessCalendarDays(
+      now,
+      -1,
+      DEFAULT_BUSINESS_TIMEZONE,
     );
 
-    const startOfThisWeek = new Date(startOfToday);
-    startOfThisWeek.setDate(
-      startOfToday.getDate() -
-        startOfToday.getDay() +
-        (startOfToday.getDay() === 0 ? -6 : 1),
-    );
-    const startOfLastWeek = new Date(
-      startOfThisWeek.getTime() - 7 * 24 * 60 * 60 * 1000,
+    const startOfThisWeek = startOfBusinessWeek(now, DEFAULT_BUSINESS_TIMEZONE);
+    const startOfLastWeek = addBusinessCalendarDays(
+      startOfThisWeek,
+      -7,
+      DEFAULT_BUSINESS_TIMEZONE,
     );
 
     const [
@@ -247,11 +254,12 @@ export class DashboardService {
         ? new Date(dateFilter.gte)
         : new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
       const end = dateFilter.lte ? new Date(dateFilter.lte) : new Date();
-      const curr = new Date(start);
-      while (curr <= end) {
-        const key = this.getDateKey(curr, 'day');
+      for (const key of listBusinessDates(
+        start,
+        end,
+        DEFAULT_BUSINESS_TIMEZONE,
+      )) {
         salesByDate.set(key, { count: 0, amount: 0, expense: 0 });
-        curr.setDate(curr.getDate() + 1);
       }
     }
 
@@ -259,7 +267,11 @@ export class DashboardService {
       if (!isRevenuePayment(payment)) {
         continue;
       }
-      const dateKey = this.getDateKey(payment.createdAt, groupBy);
+      const dateKey = formatBusinessDateKey(
+        payment.createdAt,
+        groupBy,
+        DEFAULT_BUSINESS_TIMEZONE,
+      );
       const existing = salesByDate.get(dateKey) || {
         count: 0,
         amount: 0,
@@ -282,7 +294,11 @@ export class DashboardService {
     }
 
     for (const exp of expenses) {
-      const dateKey = this.getDateKey(exp.transactionDate, groupBy);
+      const dateKey = formatBusinessDateKey(
+        exp.transactionDate,
+        groupBy,
+        DEFAULT_BUSINESS_TIMEZONE,
+      );
       const existing = salesByDate.get(dateKey) || {
         count: 0,
         amount: 0,
@@ -566,39 +582,26 @@ export class DashboardService {
 
   // Yardımcı fonksiyonlar
   private getDateFilter(query: DashboardQueryDto) {
-    const filter: any = {};
+    const filter: { gte?: Date; lte?: Date } = {};
 
     if (query.startDate) {
-      filter.gte = new Date(query.startDate);
+      filter.gte = startOfBusinessDay(
+        query.startDate,
+        DEFAULT_BUSINESS_TIMEZONE,
+      );
     } else {
       // Varsayılan: son 30 gün
       filter.gte = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
     }
 
     if (query.endDate) {
-      filter.lte = new Date(query.endDate + 'T23:59:59.999Z');
+      filter.lte = endOfBusinessDay(query.endDate, DEFAULT_BUSINESS_TIMEZONE);
     }
 
     return filter;
   }
 
-  private getStartOfDay(): Date {
-    const now = new Date();
-    return new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  }
-
-  private getDateKey(date: Date, groupBy: string): string {
-    const d = new Date(date);
-
-    switch (groupBy) {
-      case 'week':
-        const weekStart = new Date(d);
-        weekStart.setDate(d.getDate() - d.getDay());
-        return weekStart.toISOString().split('T')[0];
-      case 'month':
-        return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
-      default: // day
-        return d.toISOString().split('T')[0];
-    }
+  private getStartOfDay(referenceDate: Date = new Date()): Date {
+    return addBusinessCalendarDays(referenceDate, 0, DEFAULT_BUSINESS_TIMEZONE);
   }
 }

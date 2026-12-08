@@ -1,176 +1,452 @@
 "use client";
 
-import React, { useState } from 'react';
-import Image from 'next/image';
-import Link from 'next/link';
-import { useRouter } from 'next/navigation';
-import { motion, AnimatePresence } from 'framer-motion';
-import { Trash2, Plus, Minus, ArrowRight, ArrowLeft, ShoppingBag, ShieldCheck, Loader2, CheckCircle, XCircle, Tag } from 'lucide-react';
+import { useEffect, useRef, useState } from "react";
+import Image from "next/image";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { motion, AnimatePresence } from "framer-motion";
+import {
+  Trash2,
+  Plus,
+  Minus,
+  ArrowRight,
+  ArrowLeft,
+  ShoppingBag,
+  ShieldCheck,
+  Loader2,
+  CheckCircle,
+  XCircle,
+  Tag,
+  AlertTriangle,
+  RefreshCw,
+} from "lucide-react";
 import Header from "@/components/layout/Header";
 import Footer from "@/components/layout/Footer";
+import { useCompanyInfo } from "@/components/providers/CompanyInfoProvider";
 import { Button } from "@/components/ui/button";
+import { useConfirm } from "@/components/ui/confirm-dialog";
 import { Input } from "@/components/ui/input";
 import { formatPrice } from "@/lib/utils";
 import { useCart } from "@/lib/CartContext";
+import { MAX_CART_LINE_QUANTITY } from "@/lib/cart/availability";
 import { useCartCalculation } from "@/lib/cart/useCartCalculation";
-import { storeApi } from "@/lib/api";
-import Swal from "sweetalert2";
+import { getErrorMessage } from "@/lib/api";
+import { STORE_LEGAL_INFO_INCOMPLETE_MESSAGE } from "@/lib/api/companyService";
 import { toast } from "sonner";
+
+function CartPageSkeleton() {
+  return (
+    <div
+      className="flex flex-col gap-12 lg:flex-row"
+      aria-busy="true"
+      aria-label="Sepet yükleniyor"
+    >
+      <div className="flex-1 space-y-6">
+        {[0, 1].map((index) => (
+          <div
+            key={index}
+            className="flex gap-5 rounded-xl border border-stone-100 bg-white p-5 shadow-sm"
+          >
+            <div className="h-32 w-24 flex-shrink-0 animate-pulse rounded-lg bg-stone-200 md:h-40 md:w-32" />
+            <div className="flex flex-1 flex-col justify-between py-1">
+              <div className="space-y-2">
+                <div className="h-5 w-2/3 animate-pulse rounded bg-stone-200" />
+                <div className="h-4 w-1/3 animate-pulse rounded bg-stone-100" />
+              </div>
+              <div className="flex items-center justify-between">
+                <div className="h-10 w-28 animate-pulse rounded-full bg-stone-100" />
+                <div className="h-6 w-24 animate-pulse rounded bg-stone-200" />
+              </div>
+            </div>
+          </div>
+        ))}
+      </div>
+      <div className="flex-shrink-0 lg:w-[400px]">
+        <div className="space-y-4 rounded-xl border border-stone-100 bg-white p-8 shadow-sm">
+          <div className="h-6 w-1/2 animate-pulse rounded bg-stone-200" />
+          <div className="h-4 w-full animate-pulse rounded bg-stone-100" />
+          <div className="h-4 w-full animate-pulse rounded bg-stone-100" />
+          <div className="h-12 w-full animate-pulse rounded-lg bg-stone-200" />
+        </div>
+      </div>
+    </div>
+  );
+}
 
 export default function CartPage() {
   const router = useRouter();
-  const { items, updateQuantity, removeItem, subtotal, itemCount, coupon, applyCoupon } = useCart();
+  const {
+    items,
+    hydrated,
+    updateQuantity,
+    removeItem,
+    subtotal,
+    itemCount,
+    coupon,
+    applyCoupon,
+  } = useCart();
+  const { company, refreshCompanyInfo } = useCompanyInfo();
+  const hasAttemptedCompanyRefreshRef = useRef(false);
+  const isStoreOrdersBlocked = !company.isComplete;
 
-  // Coupon state
-  const [couponCode, setCouponCode] = useState(coupon?.code || "");
-  const [couponLoading, setCouponLoading] = useState(false);
+  useEffect(() => {
+    if (!company.isComplete && !hasAttemptedCompanyRefreshRef.current) {
+      hasAttemptedCompanyRefreshRef.current = true;
+      void refreshCompanyInfo();
+    }
+  }, [company.isComplete, refreshCompanyInfo]);
+
+  const [couponCode, setCouponCode] = useState("");
   const [couponError, setCouponError] = useState<string | null>(null);
-  const { cartSummary, isCalculatingCart, getLinePricing } = useCartCalculation();
+  const {
+    cartSummary,
+    isCalculatingCart,
+    calculationError,
+    isApplyingCoupon,
+    hasInvalidCoupon,
+    invalidatedCouponNotice,
+    clearInvalidatedCouponNotice,
+    unavailableItemsByVariantId,
+    hasUnavailableItems,
+    applyCouponCode,
+    getLinePricing,
+    refreshCartCalculation,
+  } = useCartCalculation();
 
-  // Apply coupon
-  const handleRemoveItem = (id: string, name: string) => {
-    Swal.fire({
-      title: 'Emin misiniz?',
-      text: `${name} sepetten silinecek!`,
-      icon: 'warning',
-      showCancelButton: true,
-      confirmButtonColor: '#d33',
-      cancelButtonColor: '#3085d6',
-      confirmButtonText: 'Evet, sil!',
-      cancelButtonText: 'İptal'
-    }).then((result) => {
-      if (result.isConfirmed) {
-        removeItem(id);
-        toast.info(`${name} sepetten çıkarıldı.`);
+  const headingRef = useRef<HTMLHeadingElement | null>(null);
+  const removeButtonRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
+
+  const { confirm, confirmDialog } = useConfirm({
+    onError: (error) => {
+      toast.error(getErrorMessage(error));
+    },
+  });
+
+  const setRemoveButtonRef =
+    (id: string) => (element: HTMLButtonElement | null) => {
+      if (element) {
+        removeButtonRefs.current.set(id, element);
+      } else {
+        removeButtonRefs.current.delete(id);
       }
+    };
+
+  const focusAfterRemoval = (nextFocusItemId: string | null) => {
+    const nextButton = nextFocusItemId
+      ? removeButtonRefs.current.get(nextFocusItemId)
+      : null;
+    if (nextButton) {
+      nextButton.focus();
+      return;
+    }
+    headingRef.current?.focus();
+  };
+
+  const handleRemoveItem = async (id: string, name: string) => {
+    const currentIndex = items.findIndex((item) => item.id === id);
+    const nextFocusItemId =
+      items[currentIndex + 1]?.id ?? items[currentIndex - 1]?.id ?? null;
+    let removed = false;
+
+    await confirm({
+      title: "Ürünü sepetten çıkar",
+      description: `${name} sepetinizden kaldırılacak. Devam etmek istiyor musunuz?`,
+      confirmLabel: "Evet, Çıkar",
+      cancelLabel: "Vazgeç",
+      tone: "danger",
+      onConfirm: () => {
+        removeItem(id);
+        removed = true;
+        toast.info(`${name} sepetten çıkarıldı.`);
+      },
+      onCloseAutoFocus: (event) => {
+        if (!removed) return;
+        event.preventDefault();
+        focusAfterRemoval(nextFocusItemId);
+      },
     });
+  };
+
+  const handleDirectRemoveUnavailable = (id: string, name: string) => {
+    const currentIndex = items.findIndex((item) => item.id === id);
+    const nextFocusItemId =
+      items[currentIndex + 1]?.id ?? items[currentIndex - 1]?.id ?? null;
+    removeItem(id);
+    toast.info(`${name} sepetten çıkarıldı.`);
+    focusAfterRemoval(nextFocusItemId);
   };
 
   const handleApplyCoupon = async () => {
     if (!couponCode.trim()) return;
 
-    setCouponLoading(true);
     setCouponError(null);
-    try {
-      const result = await storeApi.validateCoupon(couponCode, subtotal);
-      if (result.valid) {
-        applyCoupon({
-          code: couponCode,
-          valid: true,
-          discount: result.discount,
-          discountType: result.discountType,
-          message: result.message
-        });
-        toast.success(result.message || 'Kupon uygulandı!');
-      } else {
-        setCouponError(result.message || 'Geçersiz kupon kodu');
-        toast.error(result.message || 'Geçersiz kupon kodu');
-      }
-    } catch (error) {
-      setCouponError('Kupon doğrulanamadı');
-      toast.error('Kupon doğrulanamadı');
-    } finally {
-      setCouponLoading(false);
+    const result = await applyCouponCode(couponCode);
+    if (result.success) {
+      toast.success(result.message);
+    } else {
+      setCouponError(result.message);
+      toast.error(result.message);
     }
   };
 
-  // Remove coupon
   const handleRemoveCoupon = () => {
     setCouponCode("");
     applyCoupon(null);
     setCouponError(null);
+    clearInvalidatedCouponNotice();
   };
 
   const displaySubtotal = cartSummary ? cartSummary.subtotal : subtotal;
   const displayDiscount = cartSummary ? cartSummary.discount : 0;
   const displayShipping = cartSummary ? cartSummary.shippingCost : null;
   const displayTotal = cartSummary ? cartSummary.total : null;
-  const displayedCouponError = couponError || cartSummary?.couponError || null;
+  const displayedCouponError =
+    couponError ||
+    (cartSummary?.couponError
+      ? `Kupon artık geçerli değil: ${cartSummary.couponError}`
+      : invalidatedCouponNotice) ||
+    null;
+  const isCheckoutDisabled =
+    isStoreOrdersBlocked ||
+    hasUnavailableItems ||
+    hasInvalidCoupon ||
+    isCalculatingCart ||
+    Boolean(calculationError) ||
+    displayTotal === null;
 
   return (
     <div className="min-h-screen bg-stone-50 font-sans text-stone-900 selection:bg-amber-200">
       <Header />
 
-      <main className="container mx-auto px-4 md:px-8 py-24 md:py-32">
-        <h1 className="text-3xl md:text-4xl font-serif font-bold mb-8">Alışveriş Sepetim ({itemCount})</h1>
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="container mx-auto px-4 py-24 outline-none md:px-8 md:py-32"
+      >
+        <h1
+          ref={headingRef}
+          tabIndex={-1}
+          className="mb-8 font-serif text-3xl font-bold focus:outline-none md:text-4xl"
+        >
+          Alışveriş Sepetim{hydrated ? ` (${itemCount})` : ""}
+        </h1>
 
-        {items.length > 0 ? (
-          <div className="flex flex-col lg:flex-row gap-12">
-
+        {!hydrated ? (
+          <CartPageSkeleton />
+        ) : items.length > 0 ? (
+          <div className="flex flex-col gap-12 lg:flex-row">
             {/* --- SEPET ÜRÜNLER (SOL) --- */}
             <div className="flex-1 space-y-6">
+              {hasUnavailableItems && (
+                <div
+                  role="alert"
+                  className="flex items-start gap-3 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950"
+                >
+                  <AlertTriangle
+                    className="mt-0.5 h-5 w-5 shrink-0 text-amber-600"
+                    aria-hidden="true"
+                  />
+                  <div>
+                    <p className="font-semibold">
+                      Sepetinizdeki bazı ürünlerde stok veya satış durumu
+                      değişikliği var.
+                    </p>
+                    <p className="mt-0.5 text-xs text-amber-900/90">
+                      Ödemeye geçmeden önce işaretli ürünleri sepetten çıkarın
+                      veya miktarlarını güncelleyin.
+                    </p>
+                  </div>
+                </div>
+              )}
+
               <AnimatePresence>
                 {items.map((item) => {
                   const { unitPrice, lineTotal } = getLinePricing(item);
+                  const unavailable = unavailableItemsByVariantId.get(
+                    item.variantId,
+                  );
+                  const maxAllowedQty = Math.min(
+                    item.maxStock ?? MAX_CART_LINE_QUANTITY,
+                    MAX_CART_LINE_QUANTITY,
+                  );
+                  const isAtMaxQty = item.quantity >= maxAllowedQty;
+
                   return (
-                  <motion.div
-                    key={item.id}
-                    layout
-                    initial={{ opacity: 0, x: -20 }}
-                    animate={{ opacity: 1, x: 0 }}
-                    exit={{ opacity: 0, x: 20, transition: { duration: 0.2 } }}
-                    className="bg-white rounded-xl p-5 shadow-sm border border-stone-100 flex gap-5 relative group"
-                  >
-                    {/* Ürün Resmi */}
-                    <div className="relative w-24 h-32 md:w-32 md:h-40 flex-shrink-0 rounded-lg overflow-hidden bg-stone-100">
-                      <Image src={item.image} alt={item.name} fill className="object-cover" />
-                    </div>
-
-                    {/* Ürün Bilgisi */}
-                    <div className="flex-1 flex flex-col justify-between">
-                      <div>
-                        <h3 className="font-serif font-bold text-lg mb-1 pr-8">{item.name}</h3>
-                        {item.variant && (
-                          <p className="text-sm text-stone-500">Varyant: {item.variant}</p>
-                        )}
-                      </div>
-
-                      {/* Miktar & Fiyat */}
-                      <div className="flex items-center justify-between mt-4">
-                        {/* Miktar Seçici */}
-                        <div className="flex items-center border border-stone-200 rounded-full overflow-hidden shadow-sm">
-                          <button
-                            onClick={() => updateQuantity(item.id, item.quantity - 1)}
-                            className="p-2 hover:bg-stone-50 text-stone-600"
-                          >
-                            <Minus className="w-4 h-4" />
-                          </button>
-                          <span className="w-10 text-center font-medium">{item.quantity}</span>
-                          <button
-                            onClick={() => updateQuantity(item.id, item.quantity + 1)}
-                            className="p-2 hover:bg-stone-50 text-stone-600"
-                          >
-                            <Plus className="w-4 h-4" />
-                          </button>
-                        </div>
-
-                        {/* Fiyat */}
-                        <div className="text-right">
-                          <p className="font-medium text-lg">{formatPrice(lineTotal)}</p>
-                          <p className="text-xs text-stone-500">Birim: {formatPrice(unitPrice)}</p>
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* Silme Butonu */}
-                    <button
-                      onClick={() => handleRemoveItem(item.id, item.name)}
-                      className="absolute top-4 right-4 p-2 text-stone-400 hover:text-rose-600 transition-colors rounded-full hover:bg-rose-50"
+                    <motion.div
+                      key={item.id}
+                      layout
+                      initial={{ opacity: 0, x: -20 }}
+                      animate={{ opacity: 1, x: 0 }}
+                      exit={{ opacity: 0, x: 20, transition: { duration: 0.2 } }}
+                      className={`group relative rounded-xl border bg-white p-5 shadow-sm transition-colors ${
+                        unavailable
+                          ? "border-rose-300 bg-rose-50/30"
+                          : "border-stone-100"
+                      }`}
                     >
-                      <Trash2 className="w-5 h-5" />
-                    </button>
-                  </motion.div>
+                      <div className="flex gap-5">
+                        {/* Ürün Resmi */}
+                        <div className="relative h-32 w-24 flex-shrink-0 overflow-hidden rounded-lg bg-stone-100 md:h-40 md:w-32">
+                          <Image
+                            src={item.image}
+                            alt={item.name}
+                            fill
+                            className="object-cover"
+                          />
+                        </div>
+
+                        {/* Ürün Bilgisi */}
+                        <div className="flex min-w-0 flex-1 flex-col justify-between">
+                          <div>
+                            <h3 className="mb-1 pr-8 font-serif text-lg font-bold">
+                              {item.name}
+                            </h3>
+                            {item.variant && (
+                              <p className="text-sm text-stone-500">
+                                Varyant: {item.variant}
+                              </p>
+                            )}
+                          </div>
+
+                          {/* Miktar & Fiyat */}
+                          <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+                            {/* Miktar Seçici */}
+                            <div className="flex items-center overflow-hidden rounded-full border border-stone-200 shadow-sm">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  updateQuantity(item.id, item.quantity - 1)
+                                }
+                                aria-label={`${item.name} miktarını azalt`}
+                                className="flex h-11 w-11 items-center justify-center text-stone-600 transition-colors hover:bg-stone-50"
+                              >
+                                <Minus className="h-4 w-4" aria-hidden="true" />
+                              </button>
+                              <span className="w-10 text-center font-medium">
+                                {item.quantity}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  updateQuantity(item.id, item.quantity + 1)
+                                }
+                                disabled={isAtMaxQty || Boolean(unavailable)}
+                                aria-label={
+                                  isAtMaxQty
+                                    ? `${item.name} için maksimum adet sınırına ulaşıldı`
+                                    : `${item.name} miktarını artır`
+                                }
+                                className="flex h-11 w-11 items-center justify-center text-stone-600 transition-colors hover:bg-stone-50 disabled:cursor-not-allowed disabled:opacity-40"
+                              >
+                                <Plus className="h-4 w-4" aria-hidden="true" />
+                              </button>
+                            </div>
+
+                            {/* Fiyat */}
+                            <div className="text-right">
+                              <p className="text-lg font-medium">
+                                {formatPrice(lineTotal)}
+                              </p>
+                              <p className="text-xs text-stone-500">
+                                Birim: {formatPrice(unitPrice)}
+                              </p>
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Silme Butonu */}
+                        <button
+                          ref={setRemoveButtonRef(item.id)}
+                          type="button"
+                          onClick={() => void handleRemoveItem(item.id, item.name)}
+                          aria-label={`${item.name} ürününü sepetten sil`}
+                          className="absolute right-3 top-3 flex h-11 w-11 items-center justify-center rounded-full text-stone-500 transition-colors hover:bg-rose-50 hover:text-rose-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500"
+                        >
+                          <Trash2 className="h-5 w-5" aria-hidden="true" />
+                        </button>
+                      </div>
+
+                      {unavailable && (
+                        <div
+                          role="alert"
+                          className="mt-4 flex flex-col gap-3 rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800 sm:flex-row sm:items-center sm:justify-between"
+                        >
+                          <div className="flex items-start gap-2">
+                            <AlertTriangle
+                              className="mt-0.5 h-4 w-4 shrink-0 text-rose-600"
+                              aria-hidden="true"
+                            />
+                            <span>{unavailable.message}</span>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-2 shrink-0">
+                            {unavailable.reason === "INSUFFICIENT_STOCK" &&
+                              unavailable.availableStock > 0 && (
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="outline"
+                                  className="border-amber-400 bg-white text-amber-900 hover:bg-amber-50"
+                                  onClick={() =>
+                                    updateQuantity(
+                                      item.id,
+                                      unavailable.availableStock,
+                                      unavailable.availableStock,
+                                    )
+                                  }
+                                >
+                                  Miktarı {unavailable.availableStock} yap
+                                </Button>
+                              )}
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              className="border-rose-300 bg-white text-rose-700 hover:bg-rose-100"
+                              onClick={() =>
+                                handleDirectRemoveUnavailable(
+                                  item.id,
+                                  item.name,
+                                )
+                              }
+                            >
+                              Sepetten çıkar
+                            </Button>
+                          </div>
+                        </div>
+                      )}
+                    </motion.div>
                   );
                 })}
               </AnimatePresence>
             </div>
 
             {/* --- SİPARİŞ ÖZETİ (SAĞ) --- */}
-            <div className="lg:w-[400px] flex-shrink-0">
-              <div className="bg-white p-8 rounded-xl shadow-sm border border-stone-100 sticky top-32">
-                <h2 className="text-xl font-serif font-bold mb-6">Sipariş Özeti</h2>
+            <div className="flex-shrink-0 lg:w-[400px]">
+              <div className="sticky top-32 rounded-xl border border-stone-100 bg-white p-8 shadow-sm">
+                <h2 className="mb-6 font-serif text-xl font-bold">
+                  Sipariş Özeti
+                </h2>
 
-                <div className="space-y-4 mb-6">
+                {calculationError && (
+                  <div
+                    role="alert"
+                    className="mb-6 space-y-3 rounded-lg border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800"
+                  >
+                    <p className="font-medium">{calculationError}</p>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={refreshCartCalculation}
+                      className="gap-2 border-rose-300 bg-white text-rose-700 hover:bg-rose-100"
+                    >
+                      <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                      Tekrar Dene
+                    </Button>
+                  </div>
+                )}
+
+                <div className="mb-6 space-y-4">
                   <div className="flex justify-between text-stone-600">
                     <span>Ara Toplam</span>
                     <span>{formatPrice(displaySubtotal)}</span>
@@ -180,8 +456,10 @@ export default function CartPage() {
                   {displayDiscount > 0 && (
                     <div className="flex justify-between text-green-600">
                       <span className="flex items-center gap-1">
-                        <Tag className="w-4 h-4" />
-                        İndirim ({coupon?.code || cartSummary?.coupon?.code || couponCode})
+                        <Tag className="h-4 w-4" aria-hidden="true" />
+                        İndirim (
+                        {coupon?.code || cartSummary?.coupon?.code || couponCode}
+                        )
                       </span>
                       <span>-{formatPrice(displayDiscount)}</span>
                     </div>
@@ -189,20 +467,35 @@ export default function CartPage() {
 
                   <div className="flex justify-between text-stone-600">
                     <span>Kargo</span>
-                    {isCalculatingCart || displayShipping === null ? (
-                      <span className="text-stone-400 text-sm">Hesaplanıyor...</span>
+                    {isCalculatingCart ? (
+                      <span className="text-sm text-stone-500">
+                        Hesaplanıyor...
+                      </span>
+                    ) : calculationError || displayShipping === null ? (
+                      <span className="text-sm text-rose-600">
+                        Hesaplanamadı
+                      </span>
                     ) : displayShipping === 0 ? (
-                      <span className="text-green-600 font-medium">Bedava</span>
+                      <span className="font-medium text-green-600">Bedava</span>
                     ) : (
                       <span>{formatPrice(displayShipping)}</span>
                     )}
                   </div>
-                  <div className="pt-4 border-t border-stone-100 flex justify-between items-center">
-                    <span className="font-bold text-lg text-stone-900">Toplam</span>
-                    <span className="font-bold text-2xl text-amber-600">
-                      {isCalculatingCart || displayTotal === null
-                        ? 'Hesaplanıyor...'
-                        : formatPrice(displayTotal)}
+                  <div className="flex items-baseline justify-between gap-2 border-t border-stone-100 pt-4">
+                    <div>
+                      <span className="text-lg font-bold text-stone-900">
+                        Toplam
+                      </span>
+                      <span className="ml-1.5 text-xs font-normal text-stone-500">
+                        (KDV dahil)
+                      </span>
+                    </div>
+                    <span className="text-2xl font-bold text-amber-600">
+                      {isCalculatingCart
+                        ? "Hesaplanıyor..."
+                        : calculationError || displayTotal === null
+                          ? "—"
+                          : formatPrice(displayTotal)}
                     </span>
                   </div>
                 </div>
@@ -211,28 +504,47 @@ export default function CartPage() {
                 <div className="mb-6">
                   {!coupon?.valid ? (
                     <div className="flex gap-2">
+                      <label htmlFor="cart-coupon-input" className="sr-only">
+                        İndirim kodu
+                      </label>
                       <Input
+                        id="cart-coupon-input"
                         placeholder="İndirim kodu"
                         value={couponCode}
-                        onChange={(e) => setCouponCode(e.target.value.toUpperCase())}
-                        className="bg-stone-50 border-stone-200 uppercase"
-                        disabled={couponLoading}
+                        onChange={(e) => {
+                          setCouponCode(e.target.value.toUpperCase());
+                          if (couponError) setCouponError(null);
+                        }}
+                        className="min-h-11 border-stone-200 bg-stone-50 uppercase"
+                        disabled={isApplyingCoupon}
+                        aria-invalid={Boolean(displayedCouponError)}
+                        aria-describedby={
+                          displayedCouponError ? "cart-coupon-error" : undefined
+                        }
                       />
                       <Button
+                        type="button"
                         variant="outline"
-                        className="border-stone-300 text-stone-600 min-w-[80px]"
+                        className="min-h-11 min-w-[80px] border-stone-300 text-stone-700"
                         onClick={handleApplyCoupon}
-                        disabled={couponLoading || !couponCode.trim()}
+                        disabled={isApplyingCoupon || !couponCode.trim()}
                       >
-                        {couponLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Uygula'}
+                        {isApplyingCoupon ? (
+                          <Loader2
+                            className="h-4 w-4 animate-spin"
+                            aria-hidden="true"
+                          />
+                        ) : (
+                          "Uygula"
+                        )}
                       </Button>
                     </div>
                   ) : (
                     <div
-                      className={`flex items-center justify-between rounded-lg px-4 py-3 border ${
+                      className={`flex items-center justify-between rounded-lg border px-4 py-2 ${
                         cartSummary?.couponError
-                          ? "bg-rose-50 border-rose-200"
-                          : "bg-green-50 border-green-200"
+                          ? "border-rose-200 bg-rose-50"
+                          : "border-green-200 bg-green-50"
                       }`}
                     >
                       <span
@@ -243,57 +555,80 @@ export default function CartPage() {
                         }`}
                       >
                         {cartSummary?.couponError ? (
-                          <XCircle className="w-4 h-4" />
+                          <XCircle className="h-4 w-4" aria-hidden="true" />
                         ) : (
-                          <CheckCircle className="w-4 h-4" />
+                          <CheckCircle className="h-4 w-4" aria-hidden="true" />
                         )}
                         {cartSummary?.couponError
                           ? `${coupon.code} geçersiz`
                           : `${coupon.code} uygulandı`}
                       </span>
                       <button
+                        type="button"
                         onClick={handleRemoveCoupon}
-                        className={
+                        aria-label="Kuponu kaldır"
+                        className={`-mr-2 inline-flex h-11 w-11 items-center justify-center rounded-full transition-colors ${
                           cartSummary?.couponError
-                            ? "text-rose-600 hover:text-rose-800"
-                            : "text-green-600 hover:text-green-800"
-                        }
+                            ? "text-rose-600 hover:bg-rose-100 hover:text-rose-800"
+                            : "text-green-700 hover:bg-green-100 hover:text-green-900"
+                        }`}
                       >
-                        <XCircle className="w-5 h-5" />
+                        <XCircle className="h-5 w-5" aria-hidden="true" />
                       </button>
                     </div>
                   )}
 
                   {displayedCouponError && (
-                    <p className="text-sm text-rose-500 mt-2 flex items-center gap-1">
-                      <XCircle className="w-4 h-4 shrink-0" />
+                    <p
+                      id="cart-coupon-error"
+                      role="alert"
+                      className="mt-2 flex items-center gap-1 text-sm text-rose-600"
+                    >
+                      <XCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
                       {displayedCouponError}
                     </p>
                   )}
                 </div>
 
-                <Button 
+                <Button
+                  type="button"
+                  disabled={isCheckoutDisabled}
                   onClick={() => {
-                    const token = localStorage.getItem('accessToken');
-                    if (!token) {
-                      toast.info("Ödeme adımına geçmek için lütfen giriş yapın.");
-                      router.push('/giris?returnUrl=/odeme');
-                    } else {
-                      router.push('/odeme');
-                    }
+                    if (isCheckoutDisabled || hasInvalidCoupon) return;
+                    router.push("/odeme");
                   }}
-                  className="w-full bg-stone-900 hover:bg-amber-600 text-white h-14 text-lg font-medium shadow-lg hover:shadow-xl transition-all mb-4"
+                  className="mb-4 h-14 w-full bg-stone-900 text-lg font-medium text-white shadow-lg transition-all hover:bg-amber-600 hover:shadow-xl disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  Ödemeye Geç <ArrowRight className="w-5 h-5 ml-2" />
+                  Ödemeye Geç{" "}
+                  <ArrowRight className="ml-2 h-5 w-5" aria-hidden="true" />
                 </Button>
 
-                <div className="flex items-center justify-center gap-2 text-stone-400 text-xs">
-                  <ShieldCheck className="w-4 h-4" />
+                {hasUnavailableItems && (
+                  <p className="mb-4 text-center text-xs text-rose-600">
+                    Devam etmek için stokta olmayan ürünleri güncelleyin veya
+                    çıkarın.
+                  </p>
+                )}
+
+                {isStoreOrdersBlocked && (
+                  <div
+                    role="alert"
+                    className="mb-4 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs leading-relaxed text-amber-900"
+                  >
+                    <AlertTriangle
+                      className="mt-0.5 h-4 w-4 shrink-0 text-amber-600"
+                      aria-hidden="true"
+                    />
+                    <span>{STORE_LEGAL_INFO_INCOMPLETE_MESSAGE}</span>
+                  </div>
+                )}
+
+                <div className="flex items-center justify-center gap-2 text-xs text-stone-500">
+                  <ShieldCheck className="h-4 w-4" aria-hidden="true" />
                   <span>Güvenli Ödeme & Şifreli Alışveriş</span>
                 </div>
               </div>
             </div>
-
           </div>
         ) : (
           // --- BOŞ SEPET DURUMU ---
@@ -302,21 +637,30 @@ export default function CartPage() {
             animate={{ opacity: 1, scale: 1 }}
             className="flex flex-col items-center justify-center py-20 text-center"
           >
-            <div className="w-24 h-24 bg-stone-100 rounded-full flex items-center justify-center mb-6 text-stone-300">
-              <ShoppingBag className="w-12 h-12" />
+            <div className="mb-6 flex h-24 w-24 items-center justify-center rounded-full bg-stone-100 text-stone-400">
+              <ShoppingBag className="h-12 w-12" aria-hidden="true" />
             </div>
-            <h2 className="text-2xl font-serif font-bold mb-2 text-stone-800">Sepetinizde ürün bulunmuyor.</h2>
-            <p className="text-stone-500 mb-8 max-w-md">
-              Yeni sezonun en şık parçalarını keşfetmek için koleksiyonlarımıza göz atabilirsiniz.
+            <h2 className="mb-2 font-serif text-2xl font-bold text-stone-800">
+              Sepetinizde ürün bulunmuyor.
+            </h2>
+            <p className="mb-8 max-w-md text-stone-500">
+              Yeni sezonun en şık parçalarını keşfetmek için koleksiyonlarımıza
+              göz atabilirsiniz.
             </p>
-            <Link href="/">
-              <Button className="bg-stone-900 hover:bg-amber-600 text-white px-8 py-6 h-auto text-lg gap-2">
-                <ArrowLeft className="w-5 h-5" /> Alışverişe Dön
-              </Button>
-            </Link>
+            <Button
+              asChild
+              className="h-auto gap-2 bg-stone-900 px-8 py-6 text-lg text-white hover:bg-amber-600"
+            >
+              <Link href="/">
+                <ArrowLeft className="h-5 w-5" aria-hidden="true" /> Alışverişe
+                Dön
+              </Link>
+            </Button>
           </motion.div>
         )}
       </main>
+
+      {confirmDialog}
 
       <Footer />
     </div>

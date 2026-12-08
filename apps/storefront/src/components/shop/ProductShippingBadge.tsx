@@ -18,9 +18,9 @@ export function ProductShippingBadge({
 
   return (
     <div className="text-center">
-      <Truck className="w-6 h-6 mx-auto mb-2 text-amber-600" />
+      <Truck className="w-6 h-6 mx-auto mb-2 text-amber-600" aria-hidden="true" />
       <p className="text-xs text-stone-600">Ücretsiz Kargo</p>
-      <p className="text-xs text-stone-400">{thresholdText}</p>
+      <p className="text-xs text-stone-500">{thresholdText}</p>
     </div>
   );
 }

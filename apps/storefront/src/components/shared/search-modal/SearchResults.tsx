@@ -32,7 +32,7 @@ export function SearchResults({
     return (
       <div className="py-12 text-center">
         <p className="text-stone-500">
-          &quot;{query}&quot; icin sonuc bulunamadi
+          &quot;{query}&quot; için sonuç bulunamadı
         </p>
       </div>
     );
@@ -59,7 +59,7 @@ export function SearchResults({
         onClick={onViewAll}
         className="mt-4 w-full rounded-xl py-3 text-center font-medium text-amber-600 transition-colors hover:bg-amber-50"
       >
-        Tum sonuclari gor ({results.length}+)
+        Tüm sonuçları gör ({results.length}+)
       </button>
     </div>
   );

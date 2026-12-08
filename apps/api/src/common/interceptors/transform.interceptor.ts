@@ -3,6 +3,7 @@ import {
   NestInterceptor,
   ExecutionContext,
   CallHandler,
+  HttpStatus,
 } from '@nestjs/common';
 import { Observable } from 'rxjs';
 import { map } from 'rxjs/operators';
@@ -25,6 +26,13 @@ export class TransformInterceptor<T>
   ): Observable<ApiResponse<T>> {
     return next.handle().pipe(
       map((res) => {
+        const httpResponse = context.switchToHttp().getResponse<{
+          statusCode?: number;
+        }>();
+        if (httpResponse?.statusCode === HttpStatus.NO_CONTENT) {
+          return res;
+        }
+
         // Eğer servis { data, meta } yapısı dönüyorsa, onları parçala
         if (
           res &&

@@ -8,12 +8,22 @@ import {
   TransactionType,
 } from '@prisma/client';
 import {
+  DEFAULT_BUSINESS_TIMEZONE,
   REVENUE_CHARGE_PAYMENT_WHERE,
   REVENUE_PAYMENT_WHERE,
   REVENUE_REFUND_PAYMENT_WHERE,
+  computeInclusiveVat,
+  endOfBusinessDay,
   extractIncludedVat,
+  formatBusinessDate,
   fromCents,
+  getBusinessDateParts,
+  getBusinessMonthDateRange,
+  getBusinessYearDateRange,
   isRevenuePayment,
+  startOfBusinessDay,
+  startOfBusinessMonth,
+  startOfBusinessWeek,
   toCents,
 } from '../../common/utils';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -47,30 +57,24 @@ export class AccountingReportService {
   ) {}
 
   async getZReport(period: string = 'daily') {
-    const today = new Date();
+    const now = new Date();
+    const todayBusinessDate = this.getBusinessDateKey(now);
+    const endDate = endOfBusinessDay(
+      todayBusinessDate,
+      DEFAULT_BUSINESS_TIMEZONE,
+    );
     let startDate: Date;
-    const endDate = new Date(today);
-    endDate.setHours(23, 59, 59, 999);
 
     if (period === 'weekly') {
-      startDate = new Date(today);
-      const day = startDate.getDay() || 7;
-      startDate.setDate(startDate.getDate() - (day - 1));
-      startDate.setHours(0, 0, 0, 0);
+      startDate = startOfBusinessWeek(now, DEFAULT_BUSINESS_TIMEZONE);
     } else if (period === 'monthly') {
-      startDate = new Date(
-        today.getFullYear(),
-        today.getMonth(),
-        1,
-        0,
-        0,
-        0,
-        0,
-      );
+      startDate = startOfBusinessMonth(now, DEFAULT_BUSINESS_TIMEZONE);
     } else {
       // daily
-      startDate = new Date(today);
-      startDate.setHours(0, 0, 0, 0);
+      startDate = startOfBusinessDay(
+        todayBusinessDate,
+        DEFAULT_BUSINESS_TIMEZONE,
+      );
     }
 
     // Kasa başlangıç bakiyesi & kapatılmış günlük Z-raporu kontrolü
@@ -78,8 +82,9 @@ export class AccountingReportService {
     let startBalance = 0;
 
     if (period === 'daily') {
-      const todayDateStr = startDate.toISOString().split('T')[0];
-      const existingSnapshot = snapshots.find((s) => s.date === todayDateStr);
+      const existingSnapshot = snapshots.find(
+        (s) => s.date === todayBusinessDate,
+      );
       if (existingSnapshot) {
         return existingSnapshot;
       }
@@ -112,6 +117,8 @@ export class AccountingReportService {
           select: {
             totalAmount: true,
             shippingCost: true,
+            shippingTaxAmount: true,
+            shippingTaxRate: true,
             taxRate: true,
             taxAmount: true,
           },
@@ -183,7 +190,7 @@ export class AccountingReportService {
     }
 
     const soldOrdersVatCents = soldOrders.reduce(
-      (sum, order) => sum + this.resolveOrderTaxCents(order).taxCents,
+      (sum, order) => sum + this.resolveOrderTaxBreakdown(order).totalTaxCents,
       0,
     );
     const returnItemsVatCents = refundedReturnItems.reduce(
@@ -201,9 +208,14 @@ export class AccountingReportService {
     if (period === 'weekly') titlePrefix = 'W';
     if (period === 'monthly') titlePrefix = 'M';
 
+    const startBusinessDate =
+      period === 'daily'
+        ? todayBusinessDate
+        : this.getBusinessDateKey(startDate);
+
     return {
-      date: `${startDate.toLocaleDateString('tr-TR')} - ${endDate.toLocaleDateString('tr-TR')}`,
-      reportNo: `${titlePrefix}-${new Date().toISOString().split('T')[0].replace(/-/g, '')}`,
+      date: `${this.formatDisplayDate(startBusinessDate)} - ${this.formatDisplayDate(todayBusinessDate)}`,
+      reportNo: `${titlePrefix}-${todayBusinessDate.replace(/-/g, '')}`,
       summary: {
         totalSales: this.roundCurrency(totalSales),
         totalReturns: this.roundCurrency(totalReturns),
@@ -227,18 +239,19 @@ export class AccountingReportService {
 
   async closeZReport() {
     const currentReport = await this.getZReport('daily');
-    const todayStr = new Date().toISOString().split('T')[0];
+    const now = new Date();
+    const todayBusinessDate = this.getBusinessDateKey(now);
 
     const snapshots = await this.storage.getZReportSnapshots();
 
-    if (snapshots.some((s) => s.date === todayStr)) {
+    if (snapshots.some((s) => s.date === todayBusinessDate)) {
       return currentReport;
     }
 
     const snapshot = {
       ...currentReport,
-      date: todayStr,
-      closedAt: new Date().toISOString(),
+      date: todayBusinessDate,
+      closedAt: now.toISOString(),
     };
 
     snapshots.push(snapshot);
@@ -262,6 +275,8 @@ export class AccountingReportService {
             createdAt: true,
             totalAmount: true,
             shippingCost: true,
+            shippingTaxAmount: true,
+            shippingTaxRate: true,
             taxRate: true,
             taxAmount: true,
           },
@@ -343,21 +358,34 @@ export class AccountingReportService {
     };
 
     for (const order of soldOrders) {
-      const monthIndex = order.createdAt.getUTCMonth();
-      const { taxRate, goodsGrossCents, taxCents } =
-        this.resolveOrderTaxCents(order);
-      lines[monthIndex].salesVatCents += taxCents;
+      const monthIndex = this.getBusinessMonthIndex(order.createdAt);
+      const {
+        goodsTaxRate,
+        goodsGrossCents,
+        goodsTaxCents,
+        shippingTaxRate,
+        shippingGrossCents,
+        shippingTaxCents,
+        totalTaxCents,
+      } = this.resolveOrderTaxBreakdown(order);
+      lines[monthIndex].salesVatCents += totalTaxCents;
 
-      const bucket = getBucket(taxRate);
-      bucket.salesVatCents += taxCents;
-      bucket.salesBaseCents += goodsGrossCents - taxCents;
+      const goodsBucket = getBucket(goodsTaxRate);
+      goodsBucket.salesVatCents += goodsTaxCents;
+      goodsBucket.salesBaseCents += goodsGrossCents - goodsTaxCents;
+
+      if (shippingGrossCents > 0 && shippingTaxRate !== null) {
+        const shippingBucket = getBucket(shippingTaxRate);
+        shippingBucket.salesVatCents += shippingTaxCents;
+        shippingBucket.salesBaseCents += shippingGrossCents - shippingTaxCents;
+      }
     }
 
     for (const item of refundedReturnItems) {
       if (!item.return.completedAt) {
         continue;
       }
-      const monthIndex = item.return.completedAt.getUTCMonth();
+      const monthIndex = this.getBusinessMonthIndex(item.return.completedAt);
       const { taxRate, grossCents, taxCents } =
         this.resolveReturnItemTaxCents(item);
       lines[monthIndex].salesVatCents -= taxCents;
@@ -371,7 +399,7 @@ export class AccountingReportService {
       if (income.taxAmount === null || income.taxAmount === undefined) {
         continue;
       }
-      const monthIndex = income.transactionDate.getUTCMonth();
+      const monthIndex = this.getBusinessMonthIndex(income.transactionDate);
       const taxCents = toCents(Number(income.taxAmount));
       const grossCents = toCents(Number(income.amount));
       const rate = income.taxRate ?? 0;
@@ -388,7 +416,7 @@ export class AccountingReportService {
       if (expense.taxAmount === null || expense.taxAmount === undefined) {
         continue;
       }
-      const monthIndex = expense.transactionDate.getUTCMonth();
+      const monthIndex = this.getBusinessMonthIndex(expense.transactionDate);
       const taxCents = toCents(Number(expense.taxAmount));
       const grossCents = toCents(Number(expense.amount));
       const rate = expense.taxRate ?? 0;
@@ -498,6 +526,8 @@ export class AccountingReportService {
         select: {
           totalAmount: true,
           shippingCost: true,
+          shippingTaxAmount: true,
+          shippingTaxRate: true,
           taxRate: true,
           taxAmount: true,
         },
@@ -526,7 +556,7 @@ export class AccountingReportService {
     const totalExpense = transactionExpense;
 
     const soldOrdersVatCents = soldOrders.reduce(
-      (sum, order) => sum + this.resolveOrderTaxCents(order).taxCents,
+      (sum, order) => sum + this.resolveOrderTaxBreakdown(order).totalTaxCents,
       0,
     );
     const returnItemsVatCents = refundedReturnItems.reduce(
@@ -551,35 +581,82 @@ export class AccountingReportService {
     };
   }
 
-  private resolveOrderTaxCents(order: {
+  private resolveOrderTaxBreakdown(order: {
     totalAmount?: Prisma.Decimal | number | string | null;
     shippingCost?: Prisma.Decimal | number | string | null;
+    shippingTaxAmount?: Prisma.Decimal | number | string | null;
+    shippingTaxRate?: Prisma.Decimal | number | string | null;
     taxRate?: number | null;
     taxAmount?: Prisma.Decimal | number | string | null;
-  }): { taxRate: number; goodsGrossCents: number; taxCents: number } {
+  }): {
+    goodsTaxRate: number;
+    goodsGrossCents: number;
+    goodsTaxCents: number;
+    shippingTaxRate: number | null;
+    shippingGrossCents: number;
+    shippingTaxCents: number;
+    totalTaxCents: number;
+  } {
     const totalCents = toCents(Number(order.totalAmount ?? 0));
-    const shippingCents = toCents(Number(order.shippingCost ?? 0));
-    const goodsGrossCents = Math.max(0, totalCents - shippingCents);
-    const taxRate = order.taxRate ?? 0;
+    const shippingGrossCents = Math.max(
+      0,
+      toCents(Number(order.shippingCost ?? 0)),
+    );
+    const goodsGrossCents = Math.max(0, totalCents - shippingGrossCents);
+    const goodsTaxRate = order.taxRate ?? 0;
+
+    const hasShippingTaxRate =
+      order.shippingTaxRate !== null && order.shippingTaxRate !== undefined;
+    const parsedShippingTaxRate = hasShippingTaxRate
+      ? Number(order.shippingTaxRate)
+      : null;
+    const storedShippingTaxCents =
+      order.shippingTaxAmount !== null && order.shippingTaxAmount !== undefined
+        ? Math.max(0, toCents(Number(order.shippingTaxAmount)))
+        : 0;
+
+    let shippingTaxRate: number | null = parsedShippingTaxRate;
+    let shippingTaxCents = 0;
+
+    if (shippingGrossCents > 0 && parsedShippingTaxRate !== null) {
+      shippingTaxCents =
+        storedShippingTaxCents > 0 || parsedShippingTaxRate <= 0
+          ? storedShippingTaxCents
+          : computeInclusiveVat(shippingGrossCents, parsedShippingTaxRate);
+    } else if (storedShippingTaxCents > 0) {
+      shippingTaxCents = storedShippingTaxCents;
+      shippingTaxRate = goodsTaxRate;
+    }
 
     const hasStoredTaxAmount =
       order.taxAmount !== null && order.taxAmount !== undefined;
     const storedTaxCents = hasStoredTaxAmount
       ? toCents(Number(order.taxAmount))
       : null;
+    const storedGoodsTaxCents =
+      storedTaxCents !== null
+        ? Math.max(0, storedTaxCents - shippingTaxCents)
+        : null;
 
+    let goodsTaxCents: number;
     if (
-      storedTaxCents !== null &&
-      (storedTaxCents > 0 || taxRate <= 0 || goodsGrossCents === 0)
+      storedGoodsTaxCents !== null &&
+      (storedGoodsTaxCents > 0 || goodsTaxRate <= 0 || goodsGrossCents === 0)
     ) {
-      return { taxRate, goodsGrossCents, taxCents: storedTaxCents };
+      goodsTaxCents = storedGoodsTaxCents;
+    } else {
+      // Legacy siparişlerde taxAmount boş/0 ise siparişin saklı taxRate değeriyle ayrıştır
+      goodsTaxCents = extractIncludedVat(goodsGrossCents, goodsTaxRate);
     }
 
-    // Legacy siparişlerde taxAmount boş/0 ise siparişin saklı taxRate değeriyle ayrıştır
     return {
-      taxRate,
+      goodsTaxRate,
       goodsGrossCents,
-      taxCents: extractIncludedVat(goodsGrossCents, taxRate),
+      goodsTaxCents,
+      shippingTaxRate,
+      shippingGrossCents,
+      shippingTaxCents,
+      totalTaxCents: goodsTaxCents + shippingTaxCents,
     };
   }
 
@@ -611,21 +688,28 @@ export class AccountingReportService {
     };
   }
 
+  private getBusinessDateKey(date: Date = new Date()): string {
+    return formatBusinessDate(date, DEFAULT_BUSINESS_TIMEZONE);
+  }
+
+  private formatDisplayDate(businessDate: string): string {
+    const [year, month, day] = businessDate.split('-');
+    return `${day}.${month}.${year}`;
+  }
+
   private roundCurrency(value: number) {
     return Number(value.toFixed(2));
   }
 
+  private getBusinessMonthIndex(date: Date): number {
+    return getBusinessDateParts(date, DEFAULT_BUSINESS_TIMEZONE).month - 1;
+  }
+
   private getYearDateRange(year: number) {
-    return {
-      gte: new Date(Date.UTC(year, 0, 1, 0, 0, 0, 0)),
-      lte: new Date(Date.UTC(year, 11, 31, 23, 59, 59, 999)),
-    };
+    return getBusinessYearDateRange(year, DEFAULT_BUSINESS_TIMEZONE);
   }
 
   private getMonthDateRange(year: number, month: number) {
-    return {
-      gte: new Date(Date.UTC(year, month - 1, 1, 0, 0, 0, 0)),
-      lte: new Date(Date.UTC(year, month, 0, 23, 59, 59, 999)),
-    };
+    return getBusinessMonthDateRange(year, month, DEFAULT_BUSINESS_TIMEZONE);
   }
 }

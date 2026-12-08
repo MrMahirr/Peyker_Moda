@@ -25,7 +25,7 @@ import {
   ChangePasswordDto,
 } from './dto';
 import { LocalAuthGuard, JwtAuthGuard } from '../../common/guards';
-import { CurrentUser, Roles } from '../../common/decorators';
+import { AuthThrottle, CurrentUser, Roles } from '../../common/decorators';
 import {
   REFRESH_IP_BACKSTOP_LIMIT,
   REFRESH_TOKEN_THROTTLE_LIMIT,
@@ -40,6 +40,7 @@ export class AuthController {
   constructor(private readonly authService: AuthService) {}
 
   @Post('login')
+  @AuthThrottle()
   @Throttle({ auth: { limit: 5, ttl: 60000 } })
   @UseGuards(LocalAuthGuard)
   @HttpCode(HttpStatus.OK)
@@ -51,6 +52,7 @@ export class AuthController {
   }
 
   @Post('register')
+  @AuthThrottle()
   @Throttle({ auth: { limit: 5, ttl: 60000 } })
   @UseGuards(JwtAuthGuard)
   @Roles('admin', 'manager')

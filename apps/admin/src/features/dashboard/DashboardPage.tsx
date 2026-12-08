@@ -1,11 +1,18 @@
 import { useEffect, useState, useCallback, useMemo } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
 import { StatCard } from './components/StatCard';
 import { SalesChart } from './components/SalesChart';
 import { InventoryAlerts } from './components/InventoryAlerts';
 import { RecentTransactions } from './components/RecentTransactions';
-import { Banknote, ShoppingBag, Users, TrendingUp, Loader2, Download, AlertCircle, RefreshCw } from 'lucide-react';
+import { Banknote, ShoppingBag, Users, TrendingUp, Loader2, Download, AlertCircle, AlertTriangle, RefreshCw, ArrowRight } from 'lucide-react';
 import { dashboardService, type DashboardSummary } from './services/dashboard.service';
+import {
+    COMPANY_FIELD_LABELS,
+    settingsService,
+    type CompanyInfo,
+} from '@/features/settings/services/settings.service';
+import { useAuth } from '@/context/AuthContext';
 import { Button } from '@/components/ui/Button';
 import { PageHeader } from '@/components/shared/PageHeader';
 import { Select } from '@/components/ui/Select';
@@ -18,7 +25,14 @@ import {
 } from '@/utils/date';
 
 export const DashboardPage = () => {
+    const navigate = useNavigate();
+    const { user } = useAuth();
+    const userRole = user?.role?.toLowerCase();
+    const canReadCompanyInfo = userRole === 'admin' || userRole === 'manager';
+    const isAdmin = userRole === 'admin';
+
     const [summary, setSummary] = useState<DashboardSummary | null>(null);
+    const [companyInfo, setCompanyInfo] = useState<CompanyInfo | null>(null);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState(false);
     const [lastUpdate, setLastUpdate] = useState<string>('');
@@ -62,6 +76,22 @@ export const DashboardPage = () => {
         const interval = setInterval(fetchData, 60000);
         return () => clearInterval(interval);
     }, [fetchData]);
+
+    useEffect(() => {
+        if (!canReadCompanyInfo) return;
+        let active = true;
+        settingsService
+            .getCompanyInfo()
+            .then((info) => {
+                if (active) setCompanyInfo(info);
+            })
+            .catch(() => {
+                // Dashboard açılışını engellemeden sessiz geç
+            });
+        return () => {
+            active = false;
+        };
+    }, [canReadCompanyInfo]);
 
     const handleDownloadReport = () => {
         if (!summary) return;
@@ -108,6 +138,10 @@ export const DashboardPage = () => {
     const salesTrend = getTrendData(summary?.trends?.salesAmount, 'düne göre');
     const countTrend = getTrendData(summary?.trends?.salesCount, 'düne göre');
     const customerTrend = getTrendData(summary?.trends?.newCustomers, 'geçen haftaya göre');
+    const missingCompanyLabels =
+        companyInfo && !companyInfo.isComplete
+            ? companyInfo.missingFields.map((field) => COMPANY_FIELD_LABELS[field] ?? field)
+            : [];
 
     return (
         <div className="space-y-6 min-w-0">
@@ -163,6 +197,44 @@ export const DashboardPage = () => {
                     </div>
                 }
             />
+
+            {companyInfo && !companyInfo.isComplete && (
+                <div
+                    role="alert"
+                    className="rounded-2xl border border-red-200 bg-red-50 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                >
+                    <div className="flex items-start gap-3">
+                        <AlertTriangle className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
+                        <div className="space-y-1">
+                            <p className="text-sm font-semibold text-red-900">
+                                Şirket künyesi eksik — mağaza şu anda sipariş kabul etmiyor
+                            </p>
+                            <p className="text-xs text-red-800 leading-relaxed">
+                                Şirket künyesi tamamlanmadan mağaza sipariş kabul etmez.
+                                {missingCompanyLabels.length > 0 && (
+                                    <>
+                                        {' '}Eksik alanlar:{' '}
+                                        <span className="font-medium">
+                                            {missingCompanyLabels.join(', ')}
+                                        </span>
+                                    </>
+                                )}
+                            </p>
+                        </div>
+                    </div>
+                    {isAdmin && (
+                        <Button
+                            variant="secondary"
+                            size="sm"
+                            icon={<ArrowRight className="w-4 h-4" />}
+                            onClick={() => navigate('/settings/general#sirket-kunyesi')}
+                            className="w-full sm:w-auto shrink-0 min-h-11 sm:min-h-9"
+                        >
+                            Künyeyi Tamamla
+                        </Button>
+                    )}
+                </div>
+            )}
 
             {error && !summary && (
                 <div className="rounded-2xl border border-red-200 bg-red-50 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">

@@ -1,7 +1,7 @@
 "use client";
 
 import { motion } from "framer-motion";
-import { Menu } from "lucide-react";
+import { EmailVerificationBanner } from "@/components/auth";
 import SearchModal from "@/components/shared/SearchModal";
 import { useCart } from "@/lib/CartContext";
 import { useFavorites } from "@/lib/FavoritesContext";
@@ -12,7 +12,7 @@ import { MobileNavigation } from "./header/MobileNavigation";
 import { useHeaderState } from "./header/hooks/useHeaderState";
 
 export default function Header() {
-  const { itemCount } = useCart();
+  const { itemCount, hydrated } = useCart();
   const { favorites } = useFavorites();
   const {
     mounted,
@@ -28,44 +28,53 @@ export default function Header() {
   } = useHeaderState();
 
   return (
-    <motion.header
-      className={`fixed top-0 w-full z-50 transition-all duration-500 border-b ${
-        shouldApplyScrolledStyle
-          ? "bg-white/70 backdrop-blur-md shadow-sm border-stone-200 py-3"
-          : "bg-transparent border-transparent py-5"
-      }`}
-      initial={{ y: -100 }}
-      animate={{ y: 0 }}
-      transition={{ duration: 0.6, ease: "easeOut" }}
-    >
-      <div className="container mx-auto px-4 md:px-8 flex justify-between items-center">
-        <MobileNavigation 
-          collections={collections}
-          shouldApplyScrolledStyle={shouldApplyScrolledStyle}
-          hasSaleProducts={hasSaleProducts}
-        />
+    <>
+      <motion.header
+        className={`fixed top-0 z-50 w-full border-b transition-all duration-500 ${
+          shouldApplyScrolledStyle
+            ? "border-stone-200 bg-white/70 shadow-sm backdrop-blur-md"
+            : "border-transparent bg-transparent"
+        }`}
+        initial={{ y: -100 }}
+        animate={{ y: 0 }}
+        transition={{ duration: 0.6, ease: "easeOut" }}
+      >
+        <div
+          className={`container mx-auto flex items-center justify-between px-4 transition-all duration-500 md:px-8 ${
+            shouldApplyScrolledStyle ? "py-3" : "py-5"
+          }`}
+        >
+          <MobileNavigation
+            collections={collections}
+            shouldApplyScrolledStyle={shouldApplyScrolledStyle}
+            hasSaleProducts={hasSaleProducts}
+            onSearchClick={openSearch}
+          />
 
-        <HeaderLogo shouldApplyScrolledStyle={shouldApplyScrolledStyle} />
+          <HeaderLogo shouldApplyScrolledStyle={shouldApplyScrolledStyle} />
 
-        <DesktopNavigation
-          collections={collections}
-          shouldApplyScrolledStyle={shouldApplyScrolledStyle}
-          hasSaleProducts={hasSaleProducts}
-        />
+          <DesktopNavigation
+            collections={collections}
+            shouldApplyScrolledStyle={shouldApplyScrolledStyle}
+            hasSaleProducts={hasSaleProducts}
+          />
 
-        <HeaderActions
-          shouldApplyScrolledStyle={shouldApplyScrolledStyle}
-          mounted={mounted}
-          itemCount={itemCount}
-          favoriteCount={favorites.length}
-          isLoggedIn={isLoggedIn}
-          user={user}
-          onSearchClick={openSearch}
-          onLogout={logout}
-        />
-      </div>
+          <HeaderActions
+            shouldApplyScrolledStyle={shouldApplyScrolledStyle}
+            mounted={mounted && hydrated}
+            itemCount={itemCount}
+            favoriteCount={favorites.length}
+            isLoggedIn={isLoggedIn}
+            user={user}
+            onSearchClick={openSearch}
+            onLogout={() => void logout()}
+          />
+        </div>
+
+        <EmailVerificationBanner variant="header" />
+      </motion.header>
 
       <SearchModal isOpen={isSearchOpen} onClose={closeSearch} />
-    </motion.header>
+    </>
   );
 }

@@ -32,6 +32,9 @@ export class ProductsController {
   constructor(private readonly productsService: ProductsService) {}
 
   @Get()
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin', 'manager', 'staff')
+  @ApiBearerAuth('JWT-auth')
   @ApiOperation({ summary: 'Ürün listesi (filtreleme ve sayfalama ile)' })
   @ApiResponse({ status: 200, description: 'Ürün listesi döner' })
   async findAll(@Query() query: ProductQueryDto) {
@@ -49,6 +52,9 @@ export class ProductsController {
   }
 
   @Get('search')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin', 'manager', 'staff')
+  @ApiBearerAuth('JWT-auth')
   @ApiOperation({ summary: 'Ürün arama' })
   @ApiResponse({ status: 200, description: 'Arama sonuçları' })
   async search(@Query('q') term: string, @Query('limit') limit?: number) {
@@ -56,6 +62,9 @@ export class ProductsController {
   }
 
   @Get('barcode/:barcode')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin', 'manager', 'staff')
+  @ApiBearerAuth('JWT-auth')
   @ApiOperation({ summary: 'Barkod ile ürün ara (POS için)' })
   @ApiResponse({ status: 200, description: 'Ürün bulundu' })
   @ApiResponse({ status: 404, description: 'Ürün bulunamadı' })
@@ -64,6 +73,9 @@ export class ProductsController {
   }
 
   @Get(':id')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin', 'manager', 'staff')
+  @ApiBearerAuth('JWT-auth')
   @ApiOperation({ summary: 'Ürün detayı' })
   @ApiResponse({ status: 200, description: 'Ürün bulundu' })
   @ApiResponse({ status: 404, description: 'Ürün bulunamadı' })

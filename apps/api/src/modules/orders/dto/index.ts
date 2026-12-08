@@ -214,3 +214,22 @@ export class CreateOrderNoteDto {
   @IsOptional()
   isInternal?: boolean;
 }
+
+export class CancelOrderDto {
+  @ApiPropertyOptional({
+    example: 'Müşteri talebi',
+    description: 'İptal nedeni',
+  })
+  @IsString()
+  @IsOptional()
+  reason?: string;
+
+  @ApiPropertyOptional({
+    example: false,
+    description:
+      'Kart iadesinin iyzico panelinde yönetici tarafından doğrulandığını belirtir (yalnızca admin rolü ve REFUND_REQUIRED denemesi için)',
+  })
+  @IsBoolean()
+  @IsOptional()
+  providerRefundConfirmed?: boolean;
+}

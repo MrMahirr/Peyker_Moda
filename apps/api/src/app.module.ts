@@ -2,7 +2,7 @@ import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { ScheduleModule } from '@nestjs/schedule';
 import { ThrottlerModule, ThrottlerGuard } from '@nestjs/throttler';
-import { APP_GUARD } from '@nestjs/core';
+import { APP_GUARD, Reflector } from '@nestjs/core';
 import { PrismaModule } from './prisma/prisma.module';
 import { RedisModule } from './redis/redis.module';
 import { appConfig } from './config';
@@ -11,6 +11,7 @@ import { validate } from './config/env.validation';
 // Faz 1: Auth
 import { AuthModule } from './modules/auth/auth.module';
 import { THROTTLER_ERROR_MESSAGE } from './modules/auth/guards/refresh-token-throttler.guard';
+import { createAuthThrottleSkipIf } from './common/decorators';
 import { UsersModule } from './modules/users/users.module';
 import { RolesModule } from './modules/roles/roles.module';
 import { AuditLogsModule } from './modules/audit-logs/audit-logs.module';
@@ -53,6 +54,7 @@ import { SuppliersModule } from './modules/suppliers/suppliers.module';
 
 // Faz 9: Storefront
 import { StorefrontModule } from './modules/storefront/storefront.module';
+import { LegalModule } from './modules/legal/legal.module';
 
 // Faz 5.2: Invoices
 import { InvoicesModule } from './modules/invoices/invoices.module';
@@ -64,11 +66,13 @@ import { SettingsModule } from './modules/settings/settings.module';
 import { ShippingModule } from './modules/shipping/shipping.module';
 import { HealthModule } from './modules/health/health.module';
 import { LoggerModule } from './common/logger/logger.module';
+import { TurnstileModule } from './common/turnstile';
 import { NotificationsModule } from './modules/notifications/notifications.module';
 
 @Module({
   imports: [
     LoggerModule,
+    TurnstileModule,
     HealthModule,
     NotificationsModule,
     // Configuration
@@ -85,8 +89,8 @@ import { NotificationsModule } from './modules/notifications/notifications.modul
     // Rate Limiting - Brute force protection
     ThrottlerModule.forRootAsync({
       imports: [ConfigModule],
-      inject: [ConfigService],
-      useFactory: (config: ConfigService) => ({
+      inject: [ConfigService, Reflector],
+      useFactory: (config: ConfigService, reflector: Reflector) => ({
         errorMessage: THROTTLER_ERROR_MESSAGE,
         throttlers: [
           {
@@ -98,6 +102,7 @@ import { NotificationsModule } from './modules/notifications/notifications.modul
             name: 'auth',
             ttl: config.get('app.throttleAuthTtl', 60000),
             limit: config.get('app.throttleAuthLimit', 5),
+            skipIf: createAuthThrottleSkipIf(reflector),
           },
         ],
       }),
@@ -154,6 +159,7 @@ import { NotificationsModule } from './modules/notifications/notifications.modul
 
     // Faz 9: Storefront (Public API)
     StorefrontModule,
+    LegalModule,
 
     PaymentModule,
 

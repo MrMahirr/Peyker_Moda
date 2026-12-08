@@ -2,3 +2,4 @@ export * from './jwt-auth.guard';
 export * from './local-auth.guard';
 export * from './roles.guard';
 export * from './customer-jwt-auth.guard';
+export * from './json-content-type.guard';

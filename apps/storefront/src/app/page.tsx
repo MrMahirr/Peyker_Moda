@@ -57,7 +57,7 @@ export default function HomePage() {
     <div className="min-h-screen bg-stone-50 font-sans text-stone-900 selection:bg-amber-200">
       <Header />
 
-      <main>
+      <main id="main-content" tabIndex={-1} className="outline-none">
         <HeroSection />
 
         <CollectionsSection />

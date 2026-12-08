@@ -27,16 +27,21 @@ import {
   ReturnQueryDto,
 } from './dto';
 import {
+  CUSTOMER_RETURN_INELIGIBLE_STATUS_MESSAGE,
+  CUSTOMER_RETURN_WINDOW_EXPIRED_MESSAGE,
   CreateRefundPaymentParams,
+  DEFAULT_BUSINESS_TIMEZONE,
   allocateProportionally,
   createPaginatedResult,
   createRefundPayment,
+  evaluateCustomerReturnEligibility,
   extractIncludedVat,
   findActivePosSessionId,
   fromCents,
   getPaginationParams,
   lockOrderRow,
   PaginatedResult,
+  toBusinessDayRange,
   toCents,
 } from '../../common/utils';
 
@@ -271,13 +276,11 @@ export class ReturnsService {
     }
 
     if (query.dateFrom || query.dateTo) {
-      where.createdAt = {};
-      if (query.dateFrom) {
-        where.createdAt.gte = new Date(query.dateFrom);
-      }
-      if (query.dateTo) {
-        where.createdAt.lte = new Date(`${query.dateTo}T23:59:59.999Z`);
-      }
+      where.createdAt = toBusinessDayRange(
+        query.dateFrom,
+        query.dateTo,
+        DEFAULT_BUSINESS_TIMEZONE,
+      );
     }
 
     if (query.source) {
@@ -398,7 +401,9 @@ export class ReturnsService {
       const lines = this.buildReturnLines(order, createReturnDto.items);
 
       if (lines.length === 0) {
-        throw new BadRequestException('No returnable items found for this order');
+        throw new BadRequestException(
+          'No returnable items found for this order',
+        );
       }
 
       const rawCandidateCents = lines.reduce(
@@ -474,15 +479,41 @@ export class ReturnsService {
     orderId: string,
     body: CreateCustomerReturnDto,
   ): Promise<HydratedReturn> {
-    const order = await this.getOrderForReturn(orderId);
+    const order = await this.prisma.order.findFirst({
+      where: {
+        OR: [{ id: orderId }, { orderNumber: orderId }],
+      },
+      select: {
+        id: true,
+        customerId: true,
+        status: true,
+        deliveredAt: true,
+        createdAt: true,
+        updatedAt: true,
+        shipments: {
+          select: {
+            deliveredAt: true,
+          },
+        },
+      },
+    });
 
-    if (order.customerId !== customerId) {
-      throw new NotFoundException('Order not found');
+    if (!order || order.customerId !== customerId) {
+      throw new NotFoundException('Sipariş bulunamadı');
+    }
+
+    const eligibility = evaluateCustomerReturnEligibility(order);
+    if (!eligibility.isStatusEligible) {
+      throw new BadRequestException(CUSTOMER_RETURN_INELIGIBLE_STATUS_MESSAGE);
+    }
+
+    if (!eligibility.isWithinWindow) {
+      throw new BadRequestException(CUSTOMER_RETURN_WINDOW_EXPIRED_MESSAGE);
     }
 
     return this.create({
       orderId: order.id,
-      reason: body.reason || 'Customer return request',
+      reason: body.reason || 'Müşteri iade talebi',
       notes: body.notes,
       items: this.mapCustomerReturnItems(body.items),
     });

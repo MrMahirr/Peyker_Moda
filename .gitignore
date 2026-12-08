@@ -60,3 +60,7 @@ linkedin-assets/
 
 # Deploy geçmişi (sunucu yerel kaydı)
 .deploy-history
+
+# API çalışma zamanı artıkları
+apps/api/logs*
+apps/api/uploads/invoices/

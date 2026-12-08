@@ -1,58 +1,73 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Loader2, Search, X } from "lucide-react";
-import Header from "@/components/layout/Header";
+import { Search, X } from "lucide-react";
+
+import {
+  CatalogGrid,
+  CatalogToolbar,
+  mapSaleProductToCard,
+  SEARCH_SORT_OPTIONS,
+  useCatalog,
+  useCatalogFilters,
+  type CatalogDataSource,
+} from "@/components/catalog";
 import Footer from "@/components/layout/Footer";
-import ProductCard from "@/components/shared/ProductCard";
+import Header from "@/components/layout/Header";
+import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { storeApi, Product } from "@/lib/api";
-import { calculateDiscount, resolveProductImages } from "@/lib/utils";
+
+const POPULAR_SEARCHES = ["elbise", "kaban", "çanta", "aksesuar", "indirim"];
+const ALLOWED_SEARCH_SORTS = SEARCH_SORT_OPTIONS.map((option) => option.value);
 
 export default function SearchPageContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const initialQuery = searchParams.get("q") || "";
+  const urlQuery = searchParams.get("q")?.trim() || "";
 
-  const [query, setQuery] = useState(initialQuery);
-  const [products, setProducts] = useState<Product[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [searched, setSearched] = useState(false);
-  const [sortBy, setSortBy] = useState("newest");
+  const [draftState, setDraftState] = useState<{
+    syncedUrlQuery: string;
+    value: string;
+  }>({
+    syncedUrlQuery: urlQuery,
+    value: urlQuery,
+  });
 
-  const searchProducts = useCallback(async (searchQuery: string) => {
-    if (!searchQuery.trim()) {
-      setProducts([]);
-      setSearched(false);
-      return;
-    }
+  const query =
+    draftState.syncedUrlQuery === urlQuery ? draftState.value : urlQuery;
 
-    setLoading(true);
-    setSearched(true);
-    try {
-      const result = await storeApi.getProducts({
-        search: searchQuery,
-        limit: 24,
-      });
-      setProducts(result.products);
-    } catch (error) {
-      console.error("Search failed:", error);
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+  const setQuery = (value: string) => {
+    setDraftState({ syncedUrlQuery: urlQuery, value });
+  };
 
-  useEffect(() => {
-    setQuery(initialQuery);
-    if (initialQuery) {
-      searchProducts(initialQuery);
-      return;
-    }
+  const hasSearched = Boolean(urlQuery);
 
-    setProducts([]);
-    setSearched(false);
-  }, [initialQuery, searchProducts]);
+  const { sortBy, setSortBy } = useCatalogFilters({
+    defaultSortBy: "newest",
+    allowedSorts: ALLOWED_SEARCH_SORTS,
+  });
+
+  const dataSource: CatalogDataSource = {
+    type: "products",
+    search: urlQuery,
+    limit: 24,
+    enabled: hasSearched,
+  };
+
+  const {
+    products,
+    total,
+    loading,
+    loadingMore,
+    error,
+    hasMore,
+    loadMore,
+    retry,
+  } = useCatalog({
+    dataSource,
+    sortBy,
+  });
 
   const updateSearchUrl = (searchQuery: string) => {
     const trimmedQuery = searchQuery.trim();
@@ -63,160 +78,134 @@ export default function SearchPageContent() {
 
   const handleSearch = (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    searchProducts(query);
     updateSearchUrl(query);
   };
 
   const clearSearch = () => {
     setQuery("");
-    setProducts([]);
-    setSearched(false);
     router.push("/ara");
   };
 
   const handlePopularSearch = (term: string) => {
     setQuery(term);
-    searchProducts(term);
     updateSearchUrl(term);
   };
 
-  const sortedProducts = [...products].sort((a, b) => {
-    switch (sortBy) {
-      case "price-asc":
-        return a.price - b.price;
-      case "price-desc":
-        return b.price - a.price;
-      case "name":
-        return a.name.localeCompare(b.name);
-      default:
-        return 0;
-    }
-  });
+  const showResultsToolbar =
+    hasSearched &&
+    (!loading || products.length > 0) &&
+    (!error || products.length > 0);
 
   return (
     <div className="min-h-screen bg-stone-50 font-sans text-stone-900">
       <Header />
 
-      <main className="container mx-auto px-4 py-24 md:py-32">
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="container mx-auto px-4 py-24 outline-none md:py-32"
+      >
         <div className="mx-auto mb-12 max-w-2xl">
           <h1 className="mb-8 text-center font-serif text-3xl font-bold md:text-4xl">
-            Urun Ara
+            Ürün Ara
           </h1>
 
-          <form onSubmit={handleSearch} className="relative">
-            <Search className="absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-stone-400" />
+          <form onSubmit={handleSearch} role="search" className="relative">
+            <label htmlFor="search-page-input" className="sr-only">
+              Ürün adı, kategori veya özellik ara
+            </label>
+            <Search
+              className="pointer-events-none absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-stone-400"
+              aria-hidden="true"
+            />
             <Input
-              type="text"
-              placeholder="Urun adi, kategori veya ozellik ara..."
+              id="search-page-input"
+              type="search"
+              placeholder="Ürün adı, kategori veya özellik ara..."
               value={query}
               onChange={(event) => setQuery(event.target.value)}
-              className="h-14 rounded-full border-stone-200 bg-white pl-12 pr-12 text-lg shadow-sm focus-visible:ring-amber-500"
+              className="h-14 rounded-full border-stone-200 bg-white pl-12 pr-14 text-lg shadow-sm focus-visible:ring-amber-500"
             />
             {query && (
               <button
                 type="button"
                 onClick={clearSearch}
-                className="absolute right-4 top-1/2 -translate-y-1/2 text-stone-400 hover:text-stone-600"
-                aria-label="Aramayi temizle"
+                className="absolute right-1.5 top-1/2 inline-flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full text-stone-500 transition-colors hover:bg-stone-100 hover:text-stone-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500"
+                aria-label="Aramayı temizle"
               >
-                <X className="h-5 w-5" />
+                <X className="h-5 w-5" aria-hidden="true" />
               </button>
             )}
           </form>
 
-          {!searched && (
-            <div className="mt-6 flex flex-wrap justify-center gap-2">
-              <span className="text-sm text-stone-500">Populer aramalar:</span>
-              {["elbise", "kaban", "canta", "aksesuar", "indirim"].map(
-                (term) => (
-                  <button
-                    key={term}
-                    type="button"
-                    onClick={() => handlePopularSearch(term)}
-                    className="rounded-full border border-stone-200 bg-white px-3 py-1 text-sm transition-colors hover:border-amber-500 hover:text-amber-600"
-                  >
-                    {term}
-                  </button>
-                ),
-              )}
+          {!hasSearched && (
+            <div className="mt-6 flex flex-wrap items-center justify-center gap-2">
+              <span className="text-sm text-stone-500">Popüler aramalar:</span>
+              {POPULAR_SEARCHES.map((term) => (
+                <button
+                  key={term}
+                  type="button"
+                  onClick={() => handlePopularSearch(term)}
+                  className="inline-flex min-h-[44px] items-center rounded-full border border-stone-200 bg-white px-4 text-sm transition-colors hover:border-amber-500 hover:text-amber-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 focus-visible:ring-offset-2"
+                >
+                  {term}
+                </button>
+              ))}
             </div>
           )}
         </div>
 
-        {loading && (
-          <div className="flex items-center justify-center py-20">
-            <Loader2 className="h-8 w-8 animate-spin text-amber-600" />
-          </div>
+        {showResultsToolbar && (
+          <CatalogToolbar
+            total={total}
+            loading={loading}
+            layout="stacked-start"
+            sortBy={sortBy}
+            sortOptions={SEARCH_SORT_OPTIONS}
+            onSortChange={setSortBy}
+            resultsCountLabel={(count) => (
+              <>
+                <span className="font-semibold text-stone-900">
+                  &quot;{urlQuery}&quot;
+                </span>{" "}
+                için{" "}
+                <span className="font-semibold text-stone-900">{count}</span>{" "}
+                sonuç bulundu
+              </>
+            )}
+          />
         )}
 
-        {searched && !loading && (
-          <>
-            <div className="mb-8 flex flex-col items-start justify-between gap-4 md:flex-row md:items-center">
-              <p className="text-stone-600">
-                <span className="font-semibold text-stone-900">
-                  &quot;{query}&quot;
-                </span>{" "}
-                icin{" "}
-                <span className="font-semibold text-stone-900">
-                  {products.length}
-                </span>{" "}
-                sonuc bulundu
-              </p>
-
-              <div className="flex items-center gap-4">
-                <select
-                  value={sortBy}
-                  onChange={(event) => setSortBy(event.target.value)}
-                  className="rounded-lg border border-stone-200 bg-white px-4 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500"
+        {hasSearched && (
+          <CatalogGrid
+            products={products}
+            loading={loading}
+            loadingMore={loadingMore}
+            error={error}
+            hasMore={hasMore}
+            onLoadMore={loadMore}
+            onRetry={retry}
+            gridClassName="grid grid-cols-2 gap-4 md:grid-cols-3 md:gap-6 lg:grid-cols-4"
+            skeletonCount={8}
+            mapProductToCard={mapSaleProductToCard}
+            errorClassName="mx-auto max-w-md"
+            loadMoreClassName="mt-12 text-center"
+            emptyState={{
+              icon: <Search className="h-8 w-8 text-stone-300" />,
+              title: "Sonuç bulunamadı",
+              description: `"${urlQuery}" araması için sonuç bulunamadı. Farklı anahtar kelimelerle tekrar deneyin.`,
+              action: (
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={clearSearch}
+                  className="min-h-[44px] border-stone-300 text-stone-800 hover:bg-stone-100"
                 >
-                  <option value="newest">En Yeni</option>
-                  <option value="price-asc">Fiyat: Dusukten Yuksege</option>
-                  <option value="price-desc">Fiyat: Yuksekten Dusuge</option>
-                  <option value="name">Isme Gore (A-Z)</option>
-                </select>
-              </div>
-            </div>
-
-            {sortedProducts.length > 0 ? (
-              <div className="grid grid-cols-2 gap-4 md:grid-cols-3 md:gap-6 lg:grid-cols-4">
-                {sortedProducts.map((product) => (
-                  <ProductCard
-                    key={product.id}
-                    product={{
-                      id: product.id,
-                      name: product.name,
-                      price: product.price,
-                      oldPrice: product.compareAtPrice || null,
-                      image:
-                        resolveProductImages(product.images)[0] ||
-                        "/placeholder.svg",
-                      tag:
-                        product.compareAtPrice &&
-                        product.compareAtPrice > product.price
-                          ? `%${calculateDiscount(product.price, product.compareAtPrice)} Indirim`
-                          : "",
-                      slug: product.slug,
-                      stock: product.stock,
-                      variants: product.variants,
-                    }}
-                  />
-                ))}
-              </div>
-            ) : (
-              <div className="py-20 text-center">
-                <div className="mx-auto mb-4 flex h-20 w-20 items-center justify-center rounded-full bg-stone-100">
-                  <Search className="h-10 w-10 text-stone-300" />
-                </div>
-                <h3 className="mb-2 font-serif text-xl font-bold text-stone-900">
-                  Sonuc bulunamadi
-                </h3>
-                <p className="mx-auto max-w-md text-stone-500">
-                  &quot;{query}&quot; aramasi icin sonuc bulunamadi. Farkli
-                  anahtar kelimelerle tekrar deneyin.
-                </p>
-              </div>
-            )}
-          </>
+                  Aramayı Temizle
+                </Button>
+              ),
+            }}
+          />
         )}
       </main>
 

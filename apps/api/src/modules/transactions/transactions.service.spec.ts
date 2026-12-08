@@ -23,7 +23,7 @@ describe('TransactionsService (VAT snapshots & CHARGE-REFUND reports)', () => {
       findMany: jest.Mock;
       aggregate: jest.Mock;
     };
-    order: { findMany: jest.Mock };
+    order: { findMany: jest.Mock; groupBy: jest.Mock };
     payment: { groupBy: jest.Mock; aggregate: jest.Mock };
   };
 
@@ -34,14 +34,19 @@ describe('TransactionsService (VAT snapshots & CHARGE-REFUND reports)', () => {
         findUnique: jest.fn(),
         update: jest.fn(({ data }) => Promise.resolve({ id: 'tx-1', ...data })),
         findMany: jest.fn().mockResolvedValue([]),
-        aggregate: jest.fn().mockResolvedValue({ _sum: { amount: 0 }, _count: 0 }),
+        aggregate: jest
+          .fn()
+          .mockResolvedValue({ _sum: { amount: 0 }, _count: 0 }),
       },
       order: {
         findMany: jest.fn().mockResolvedValue([]),
+        groupBy: jest.fn().mockResolvedValue([]),
       },
       payment: {
         groupBy: jest.fn().mockResolvedValue([]),
-        aggregate: jest.fn().mockResolvedValue({ _sum: { amount: 0 }, _count: 0 }),
+        aggregate: jest
+          .fn()
+          .mockResolvedValue({ _sum: { amount: 0 }, _count: 0 }),
       },
     };
     taxSettingsService = {
@@ -232,5 +237,61 @@ describe('TransactionsService (VAT snapshots & CHARGE-REFUND reports)', () => {
         }),
       }),
     );
+  });
+
+  it('groups getSalesReport keys by Europe/Istanbul day, ISO week (Monday), and month', async () => {
+    const earlyMondayTr = new Date('2026-12-06T22:30:00.000Z'); // TR 2026-12-07 01:30 (Monday)
+    const earlyDecTr = new Date('2026-11-30T21:30:00.000Z'); // TR 2026-12-01 00:30
+
+    prisma.order.findMany.mockResolvedValue([
+      {
+        createdAt: earlyMondayTr,
+        totalAmount: 200,
+        status: OrderStatus.COMPLETED,
+        paymentStatus: PaymentStatus.COMPLETED,
+      },
+    ]);
+
+    const dayReport = await service.getSalesReport({
+      startDate: '2026-12-06',
+      endDate: '2026-12-07',
+      groupBy: 'day',
+    });
+    expect(dayReport.salesByDate).toEqual([
+      { date: '2026-12-07', count: 1, amount: 200 },
+    ]);
+
+    const weekReport = await service.getSalesReport({
+      startDate: '2026-12-06',
+      endDate: '2026-12-07',
+      groupBy: 'week',
+    });
+    expect(weekReport.salesByDate).toEqual([
+      { date: '2026-12-07', count: 1, amount: 200 },
+    ]);
+
+    prisma.order.findMany.mockResolvedValue([
+      {
+        createdAt: earlyDecTr,
+        totalAmount: 100,
+        status: OrderStatus.COMPLETED,
+        paymentStatus: PaymentStatus.COMPLETED,
+      },
+      {
+        createdAt: earlyMondayTr,
+        totalAmount: 200,
+        status: OrderStatus.COMPLETED,
+        paymentStatus: PaymentStatus.COMPLETED,
+      },
+    ]);
+
+    const monthReport = await service.getSalesReport({
+      startDate: '2026-12-01',
+      endDate: '2026-12-31',
+      groupBy: 'month',
+    });
+    expect(monthReport.salesByDate).toEqual([
+      { date: '2026-12', count: 2, amount: 300 },
+    ]);
   });
 });

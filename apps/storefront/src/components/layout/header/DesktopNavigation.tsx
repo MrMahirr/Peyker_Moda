@@ -23,6 +23,7 @@ export function DesktopNavigation({
 }: DesktopNavigationProps) {
   return (
     <nav
+      aria-label="Ana menü"
       className={`hidden md:flex items-center gap-8 text-sm font-medium tracking-wide ${
         shouldApplyScrolledStyle ? "text-stone-700" : "text-white"
       }`}
@@ -58,8 +59,8 @@ function NavLink({ href, children }: { href: string; children: ReactNode }) {
 function CollectionsMenu({ collections }: { collections: CollectionLink[] }) {
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger className="hover:text-amber-500 transition-colors flex items-center gap-1 focus:outline-none">
-        Koleksiyonlar <ChevronDown className="w-4 h-4 opacity-70" />
+      <DropdownMenuTrigger className="flex items-center gap-1 rounded-sm transition-colors hover:text-amber-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500">
+        Koleksiyonlar <ChevronDown className="w-4 h-4 opacity-70" aria-hidden="true" />
       </DropdownMenuTrigger>
       <DropdownMenuContent className="w-56 bg-white/95 backdrop-blur-md border-stone-100">
         <DropdownMenuItem asChild>
@@ -67,7 +68,7 @@ function CollectionsMenu({ collections }: { collections: CollectionLink[] }) {
             href="/koleksiyonlar/cok-satanlar"
             className="cursor-pointer w-full font-semibold text-amber-600"
           >
-            Cok Satanlar
+            Çok Satanlar
           </Link>
         </DropdownMenuItem>
 
@@ -75,10 +76,7 @@ function CollectionsMenu({ collections }: { collections: CollectionLink[] }) {
 
         {collections.map((collection) => (
           <DropdownMenuItem key={collection.slug} asChild>
-            <Link
-              href={`/koleksiyonlar/${collection.slug}`}
-              className="cursor-pointer w-full"
-            >
+            <Link href={collection.href} className="cursor-pointer w-full">
               {collection.title}
             </Link>
           </DropdownMenuItem>

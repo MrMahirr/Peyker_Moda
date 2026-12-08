@@ -10,6 +10,9 @@ import { toast } from 'sonner';
 import { PageHeader } from '@/components/shared/PageHeader';
 import { SettingsTabs } from '../components/SettingsTabs';
 import { TaxSettingsCard } from './TaxSettingsCard';
+import { ShippingSettingsCard } from './ShippingSettingsCard';
+import { PaymentSettingsCard } from './PaymentSettingsCard';
+import { CompanyInfoCard } from './CompanyInfoCard';
 
 type UploadedImageItem = string | { url?: string };
 
@@ -73,9 +76,12 @@ export const StoreSettings = () => {
     }, []);
 
     useEffect(() => {
-        if (!loading && location.hash === '#vergi-ayarlari') {
+        if (
+            !loading &&
+            (location.hash === '#vergi-ayarlari' || location.hash === '#sirket-kunyesi')
+        ) {
             document
-                .getElementById('vergi-ayarlari')
+                .getElementById(location.hash.slice(1))
                 ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
         }
     }, [loading, location.hash]);
@@ -122,6 +128,8 @@ export const StoreSettings = () => {
             />
 
             <SettingsTabs />
+
+            <CompanyInfoCard />
 
             {loading ? (
                 <div className="bg-white rounded-2xl border border-zinc-200/80 shadow-sm flex items-center justify-center h-64 gap-3">
@@ -227,6 +235,8 @@ export const StoreSettings = () => {
             )}
 
             <TaxSettingsCard />
+            <ShippingSettingsCard />
+            <PaymentSettingsCard />
         </div>
     );
 };

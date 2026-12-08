@@ -12,6 +12,11 @@ import {
   ReturnStatus,
 } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
+import {
+  CUSTOMER_RETURN_WINDOW_EXPIRED_MESSAGE,
+  evaluateCustomerReturnEligibility,
+} from '../../common/utils';
+import { ReturnsService } from '../returns/returns.service';
 import { TaxSettingsService } from '../settings/tax-settings.service';
 import { PosSaleDto } from './dto';
 import { PosService } from './pos.service';
@@ -66,46 +71,44 @@ describe('PosService - session cash summary', () => {
       closedAt: null,
     });
 
-    prisma.payment.groupBy.mockImplementation(
-      (args: { by: string[] }) => {
-        if (args.by.includes('orderId')) {
-          return Promise.resolve([
-            { orderId: 'o1' },
-            { orderId: 'o2' },
-            { orderId: 'o3' },
-            { orderId: 'o4' },
-            { orderId: 'o5' },
-            { orderId: 'o6' },
-          ]);
-        }
+    prisma.payment.groupBy.mockImplementation((args: { by: string[] }) => {
+      if (args.by.includes('orderId')) {
         return Promise.resolve([
-          {
-            method: PaymentMethod.CASH,
-            kind: PaymentKind.CHARGE,
-            _sum: { amount: 300 },
-            _count: 2,
-          },
-          {
-            method: PaymentMethod.CREDIT_CARD,
-            kind: PaymentKind.CHARGE,
-            _sum: { amount: 700 },
-            _count: 3,
-          },
-          {
-            method: PaymentMethod.BANK_TRANSFER,
-            kind: PaymentKind.CHARGE,
-            _sum: { amount: 200 },
-            _count: 1,
-          },
-          {
-            method: PaymentMethod.CASH,
-            kind: PaymentKind.REFUND,
-            _sum: { amount: 120 },
-            _count: 1,
-          },
+          { orderId: 'o1' },
+          { orderId: 'o2' },
+          { orderId: 'o3' },
+          { orderId: 'o4' },
+          { orderId: 'o5' },
+          { orderId: 'o6' },
         ]);
-      },
-    );
+      }
+      return Promise.resolve([
+        {
+          method: PaymentMethod.CASH,
+          kind: PaymentKind.CHARGE,
+          _sum: { amount: 300 },
+          _count: 2,
+        },
+        {
+          method: PaymentMethod.CREDIT_CARD,
+          kind: PaymentKind.CHARGE,
+          _sum: { amount: 700 },
+          _count: 3,
+        },
+        {
+          method: PaymentMethod.BANK_TRANSFER,
+          kind: PaymentKind.CHARGE,
+          _sum: { amount: 200 },
+          _count: 1,
+        },
+        {
+          method: PaymentMethod.CASH,
+          kind: PaymentKind.REFUND,
+          _sum: { amount: 120 },
+          _count: 1,
+        },
+      ]);
+    });
 
     prisma.posSession.update.mockImplementation(
       ({ data }: { data: Record<string, unknown> }) =>
@@ -172,27 +175,25 @@ describe('PosService - session cash summary', () => {
       closedAt: null,
     });
 
-    prisma.payment.groupBy.mockImplementation(
-      (args: { by: string[] }) => {
-        if (args.by.includes('orderId')) {
-          return Promise.resolve([{ orderId: 'o1' }, { orderId: 'o2' }]);
-        }
-        return Promise.resolve([
-          {
-            method: PaymentMethod.CREDIT_CARD,
-            kind: PaymentKind.CHARGE,
-            _sum: { amount: 450.5 },
-            _count: 2,
-          },
-          {
-            method: PaymentMethod.CASH,
-            kind: PaymentKind.REFUND,
-            _sum: { amount: 150.25 },
-            _count: 1,
-          },
-        ]);
-      },
-    );
+    prisma.payment.groupBy.mockImplementation((args: { by: string[] }) => {
+      if (args.by.includes('orderId')) {
+        return Promise.resolve([{ orderId: 'o1' }, { orderId: 'o2' }]);
+      }
+      return Promise.resolve([
+        {
+          method: PaymentMethod.CREDIT_CARD,
+          kind: PaymentKind.CHARGE,
+          _sum: { amount: 450.5 },
+          _count: 2,
+        },
+        {
+          method: PaymentMethod.CASH,
+          kind: PaymentKind.REFUND,
+          _sum: { amount: 150.25 },
+          _count: 1,
+        },
+      ]);
+    });
 
     prisma.posSession.update.mockImplementation(
       ({ data }: { data: Record<string, unknown> }) =>
@@ -229,39 +230,37 @@ describe('PosService - session cash summary', () => {
     };
 
     prisma.posSession.findUnique.mockResolvedValue(session);
-    prisma.payment.groupBy.mockImplementation(
-      (args: { by: string[] }) => {
-        if (args.by.includes('orderId')) {
-          return Promise.resolve([
-            { orderId: 'o1' },
-            { orderId: 'o2' },
-            { orderId: 'o3' },
-            { orderId: 'o4' },
-            { orderId: 'o5' },
-          ]);
-        }
+    prisma.payment.groupBy.mockImplementation((args: { by: string[] }) => {
+      if (args.by.includes('orderId')) {
         return Promise.resolve([
-          {
-            method: PaymentMethod.CASH,
-            kind: PaymentKind.CHARGE,
-            _sum: { amount: 400 },
-            _count: 4,
-          },
-          {
-            method: PaymentMethod.CREDIT_CARD,
-            kind: PaymentKind.CHARGE,
-            _sum: { amount: 600 },
-            _count: 2,
-          },
-          {
-            method: PaymentMethod.CASH,
-            kind: PaymentKind.REFUND,
-            _sum: { amount: 50 },
-            _count: 1,
-          },
+          { orderId: 'o1' },
+          { orderId: 'o2' },
+          { orderId: 'o3' },
+          { orderId: 'o4' },
+          { orderId: 'o5' },
         ]);
-      },
-    );
+      }
+      return Promise.resolve([
+        {
+          method: PaymentMethod.CASH,
+          kind: PaymentKind.CHARGE,
+          _sum: { amount: 400 },
+          _count: 4,
+        },
+        {
+          method: PaymentMethod.CREDIT_CARD,
+          kind: PaymentKind.CHARGE,
+          _sum: { amount: 600 },
+          _count: 2,
+        },
+        {
+          method: PaymentMethod.CASH,
+          kind: PaymentKind.REFUND,
+          _sum: { amount: 50 },
+          _count: 1,
+        },
+      ]);
+    });
 
     const report = await service.getSessionReport(sessionId, userId, 'staff');
 
@@ -309,28 +308,26 @@ describe('PosService - session cash summary', () => {
       openedAt,
       closedAt: null,
     });
-    prisma.payment.groupBy.mockImplementation(
-      (args: { by: string[] }) => {
-        if (args.by.includes('orderId')) {
-          // 1 split-payment order (CASH + CREDIT_CARD) + 1 card order = 2 distinct orders (3 payment rows)
-          return Promise.resolve([{ orderId: 'o1' }, { orderId: 'o2' }]);
-        }
-        return Promise.resolve([
-          {
-            method: PaymentMethod.CASH,
-            kind: PaymentKind.CHARGE,
-            _sum: { amount: 150 },
-            _count: 1,
-          },
-          {
-            method: PaymentMethod.CREDIT_CARD,
-            kind: PaymentKind.CHARGE,
-            _sum: { amount: 350 },
-            _count: 2,
-          },
-        ]);
-      },
-    );
+    prisma.payment.groupBy.mockImplementation((args: { by: string[] }) => {
+      if (args.by.includes('orderId')) {
+        // 1 split-payment order (CASH + CREDIT_CARD) + 1 card order = 2 distinct orders (3 payment rows)
+        return Promise.resolve([{ orderId: 'o1' }, { orderId: 'o2' }]);
+      }
+      return Promise.resolve([
+        {
+          method: PaymentMethod.CASH,
+          kind: PaymentKind.CHARGE,
+          _sum: { amount: 150 },
+          _count: 1,
+        },
+        {
+          method: PaymentMethod.CREDIT_CARD,
+          kind: PaymentKind.CHARGE,
+          _sum: { amount: 350 },
+          _count: 2,
+        },
+      ]);
+    });
 
     const current = await service.getCurrentSession(userId);
 
@@ -379,37 +376,35 @@ describe('PosService - session cash summary', () => {
     prisma.posSession.findUnique.mockResolvedValue(session);
     // Sale 60 cash + exchange new sale (60 STORE_CREDIT + 35 CASH) + addPayment 50 CASH - cancel refund 25 CASH
     // => cashSales = 60 + 35 + 50 = 145, cashRefunds = 25, totalSales = 120, expectedBalance = 100 + 145 - 25 = 220
-    prisma.payment.groupBy.mockImplementation(
-      (args: { by: string[] }) => {
-        if (args.by.includes('orderId')) {
-          return Promise.resolve([
-            { orderId: 'o1' },
-            { orderId: 'o2' },
-            { orderId: 'o3' },
-          ]);
-        }
+    prisma.payment.groupBy.mockImplementation((args: { by: string[] }) => {
+      if (args.by.includes('orderId')) {
         return Promise.resolve([
-          {
-            method: PaymentMethod.CASH,
-            kind: PaymentKind.CHARGE,
-            _sum: { amount: 145 },
-            _count: 3,
-          },
-          {
-            method: PaymentMethod.STORE_CREDIT,
-            kind: PaymentKind.CHARGE,
-            _sum: { amount: 60 },
-            _count: 1,
-          },
-          {
-            method: PaymentMethod.CASH,
-            kind: PaymentKind.REFUND,
-            _sum: { amount: 25 },
-            _count: 1,
-          },
+          { orderId: 'o1' },
+          { orderId: 'o2' },
+          { orderId: 'o3' },
         ]);
-      },
-    );
+      }
+      return Promise.resolve([
+        {
+          method: PaymentMethod.CASH,
+          kind: PaymentKind.CHARGE,
+          _sum: { amount: 145 },
+          _count: 3,
+        },
+        {
+          method: PaymentMethod.STORE_CREDIT,
+          kind: PaymentKind.CHARGE,
+          _sum: { amount: 60 },
+          _count: 1,
+        },
+        {
+          method: PaymentMethod.CASH,
+          kind: PaymentKind.REFUND,
+          _sum: { amount: 25 },
+          _count: 1,
+        },
+      ]);
+    });
 
     const report = await service.getSessionReport(sessionId, userId, 'staff');
 
@@ -434,20 +429,24 @@ describe('PosService - session cash summary', () => {
     };
     prisma.posSession.findUnique.mockResolvedValue(otherSession);
     prisma.payment.groupBy.mockImplementation((args: { by: string[] }) =>
-      Promise.resolve(args.by.includes('orderId') ? [{ orderId: 'ord-split' }] : [
-        {
-          method: PaymentMethod.CASH,
-          kind: PaymentKind.CHARGE,
-          _sum: { amount: 50 },
-          _count: 1,
-        },
-        {
-          method: PaymentMethod.CREDIT_CARD,
-          kind: PaymentKind.CHARGE,
-          _sum: { amount: 75 },
-          _count: 1,
-        },
-      ]),
+      Promise.resolve(
+        args.by.includes('orderId')
+          ? [{ orderId: 'ord-split' }]
+          : [
+              {
+                method: PaymentMethod.CASH,
+                kind: PaymentKind.CHARGE,
+                _sum: { amount: 50 },
+                _count: 1,
+              },
+              {
+                method: PaymentMethod.CREDIT_CARD,
+                kind: PaymentKind.CHARGE,
+                _sum: { amount: 75 },
+                _count: 1,
+              },
+            ],
+      ),
     );
 
     await expect(
@@ -512,7 +511,9 @@ describe('PosService - server pricing & discount controls (C2)', () => {
         findFirst: tx.variant.findFirst,
       },
       heldSale: {
-        create: jest.fn(({ data }) => Promise.resolve({ id: 'hold-1', ...data })),
+        create: jest.fn(({ data }) =>
+          Promise.resolve({ id: 'hold-1', ...data }),
+        ),
       },
     };
 
@@ -692,8 +693,10 @@ describe('PosService - server pricing & discount controls (C2)', () => {
       },
       variant: {
         findFirst: jest.fn(({ where }: any) => {
-          if (where.id === 'var-pos-std') return Promise.resolve(standardVariant);
-          if (where.id === 'var-pos-ovr') return Promise.resolve(overrideVariant);
+          if (where.id === 'var-pos-std')
+            return Promise.resolve(standardVariant);
+          if (where.id === 'var-pos-ovr')
+            return Promise.resolve(overrideVariant);
           return Promise.resolve(null);
         }),
         updateMany: jest.fn().mockResolvedValue({ count: 1 }),
@@ -717,7 +720,9 @@ describe('PosService - server pricing & discount controls (C2)', () => {
         cb(tx),
       ),
       variant: {
-        findMany: jest.fn().mockResolvedValue([standardVariant, overrideVariant]),
+        findMany: jest
+          .fn()
+          .mockResolvedValue([standardVariant, overrideVariant]),
         findFirst: jest.fn(({ where }: any) => {
           if (where.OR?.[0]?.barcode === '869000000001') {
             return Promise.resolve(standardVariant);
@@ -1341,5 +1346,80 @@ describe('PosService - mandatory POS session, held sales ownership & exchange cr
         'staff',
       ),
     ).resolves.toBeDefined();
+  });
+
+  it('QA F3d-1: processSale stamps deliveredAt at sale time so customer return is rejected after 15 days with canReturn=false and populated returnDeadline', async () => {
+    const saleTime = new Date('2026-11-01T10:00:00.000Z');
+    const fifteenDaysLater = new Date(
+      saleTime.getTime() + 15 * 24 * 60 * 60 * 1000,
+    );
+    const expectedDeadline = new Date(
+      saleTime.getTime() + 14 * 24 * 60 * 60 * 1000,
+    ).toISOString();
+
+    jest.useFakeTimers();
+    try {
+      jest.setSystemTime(saleTime);
+      const { posService, tx } = makeTxAndService({ variantPrice: 250 });
+
+      const sale = await posService.processSale(
+        {
+          customerId: 'cust-pos-1',
+          items: [
+            { variantId: '11111111-1111-4111-8111-111111111111', quantity: 1 },
+          ],
+          payments: [{ method: PaymentMethod.CASH, amount: 250 }],
+        },
+        'staff-1',
+        'staff',
+      );
+
+      const createdData = tx.order.create.mock.calls[0][0].data;
+      expect(createdData.status).toBe(OrderStatus.COMPLETED);
+      expect(createdData.deliveredAt).toEqual(saleTime);
+
+      jest.setSystemTime(fifteenDaysLater);
+
+      const eligibility = evaluateCustomerReturnEligibility(
+        {
+          status: sale.order.status,
+          deliveredAt: createdData.deliveredAt,
+          shipments: [],
+        },
+        { now: fifteenDaysLater },
+      );
+      expect(eligibility.canReturn).toBe(false);
+      expect(eligibility.returnDeadline).toBe(expectedDeadline);
+
+      const returnsPrismaMock = {
+        order: {
+          findFirst: jest.fn().mockResolvedValueOnce({
+            id: sale.order.id,
+            customerId: 'cust-pos-1',
+            status: sale.order.status,
+            deliveredAt: createdData.deliveredAt,
+            createdAt: saleTime,
+            updatedAt: saleTime,
+            shipments: [],
+          }),
+        },
+      };
+      const returnsService = new ReturnsService(
+        returnsPrismaMock as unknown as PrismaService,
+      );
+
+      await expect(
+        returnsService.createCustomerReturn('cust-pos-1', sale.order.id, {
+          reason: 'Beden uymadı',
+          items: [
+            { variantId: '11111111-1111-4111-8111-111111111111', quantity: 1 },
+          ],
+        }),
+      ).rejects.toThrow(
+        new BadRequestException(CUSTOMER_RETURN_WINDOW_EXPIRED_MESSAGE),
+      );
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });

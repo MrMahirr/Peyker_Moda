@@ -1,29 +1,41 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
-import "./globals.css";
+import { Toaster } from "sonner";
+import { CookieConsentBanner, ConsentProvider } from "@/components/consent";
+import { CompanyInfoProvider } from "@/components/providers/CompanyInfoProvider";
+import { MotionProvider } from "@/components/providers/MotionProvider";
+import { getCompanyInfo } from "@/lib/api/companyService";
+import type { CompanyInfoResponse } from "@/lib/api/types";
+import { AuthProvider } from "@/lib/auth/AuthProvider";
 import { CartProvider } from "@/lib/CartContext";
 import { FavoritesProvider } from "@/lib/FavoritesContext";
-import { Toaster } from "sonner";
+import { serializeJsonLd } from "@/lib/seo/serializeJsonLd";
+import {
+  BRAND_CONFIG,
+  SITE_URL,
+  SOCIAL_LINKS,
+} from "@/lib/site/siteConfig";
+import "./globals.css";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
-  subsets: ["latin"],
+  subsets: ["latin", "latin-ext"],
 });
 
 const geistMono = Geist_Mono({
   variable: "--font-geist-mono",
-  subsets: ["latin"],
+  subsets: ["latin", "latin-ext"],
 });
 
 export const metadata: Metadata = {
-  title: "Peyker Moda | Kadın Giyim & Aksesuar",
-  description: "Zarif kadın giyim, aksesuar ve en yeni moda trendleri. Ücretsiz kargo ve kolay iade.",
+  title: `${BRAND_CONFIG.name} | Kadın Giyim & Aksesuar`,
+  description: BRAND_CONFIG.description,
   keywords: "kadın giyim, elbise, aksesuar, moda, online alışveriş, peyker moda",
   icons: {
-    icon: "/peykermodalogo.png",
-    apple: "/peykermodalogo.png",
+    icon: BRAND_CONFIG.logoPath,
+    apple: BRAND_CONFIG.logoPath,
   },
-  metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL || "https://peykermoda.com"),
+  metadataBase: new URL(SITE_URL),
   robots: {
     index: true,
     follow: true,
@@ -36,72 +48,139 @@ export const metadata: Metadata = {
     },
   },
   openGraph: {
-    title: "Peyker Moda | Kadın Giyim & Aksesuar",
-    description: "Zarif kadın giyim, aksesuar ve en yeni moda trendleri. Ücretsiz kargo ve kolay iade.",
-    url: "https://peykermoda.com",
-    siteName: "Peyker Moda",
+    title: `${BRAND_CONFIG.name} | Kadın Giyim & Aksesuar`,
+    description: BRAND_CONFIG.description,
+    url: SITE_URL,
+    siteName: BRAND_CONFIG.name,
     images: [
       {
-        url: "/og-image.png",
+        url: BRAND_CONFIG.ogImagePath,
         width: 1200,
         height: 630,
-        alt: "Peyker Moda - Elegant Women's Fashion",
+        alt: `${BRAND_CONFIG.name} - Kadın Giyim ve Aksesuar`,
       },
     ],
-    locale: "tr_TR",
+    locale: BRAND_CONFIG.locale,
     type: "website",
   },
   twitter: {
     card: "summary_large_image",
-    title: "Peyker Moda | Kadın Giyim & Aksesuar",
-    description: "Zarif kadın giyim, aksesuar ve en yeni moda trendleri. Ücretsiz kargo ve kolay iade.",
-    images: ["/og-image.png"],
-    creator: "@peykermoda",
+    title: `${BRAND_CONFIG.name} | Kadın Giyim & Aksesuar`,
+    description: BRAND_CONFIG.description,
+    images: [BRAND_CONFIG.ogImagePath],
+    creator: BRAND_CONFIG.twitterHandle,
   },
 };
 
-export default function RootLayout({
+function buildOrganizationJsonLd(company: CompanyInfoResponse) {
+  const siteUrl = company.websiteUrl?.trim() || SITE_URL;
+  const sameAs = SOCIAL_LINKS.filter(
+    (link) => link.external && link.url.startsWith("http"),
+  ).map((link) => link.url);
+
+  const jsonLd: Record<string, unknown> = {
+    "@context": "https://schema.org",
+    "@type": ["Organization", "OnlineStore"],
+    name: company.tradeName?.trim() || BRAND_CONFIG.name,
+    url: siteUrl,
+    logo: `${siteUrl.replace(/\/+$/, "")}${BRAND_CONFIG.logoPath}`,
+    description: BRAND_CONFIG.description,
+  };
+
+  if (company.legalName?.trim()) {
+    jsonLd.legalName = company.legalName.trim();
+  }
+
+  if (company.email?.trim()) {
+    jsonLd.email = company.email.trim();
+  }
+
+  if (company.phone?.trim()) {
+    jsonLd.telephone = company.phone.trim();
+  }
+
+  if (company.phone?.trim() || company.email?.trim()) {
+    const contactPoint: Record<string, unknown> = {
+      "@type": "ContactPoint",
+      contactType: "customer service",
+      areaServed: "TR",
+      availableLanguage: "Turkish",
+    };
+    if (company.phone?.trim()) {
+      contactPoint.telephone = company.phone.trim();
+    }
+    if (company.email?.trim()) {
+      contactPoint.email = company.email.trim();
+    }
+    jsonLd.contactPoint = contactPoint;
+  }
+
+  if (company.address?.trim() || company.city?.trim()) {
+    const postalAddress: Record<string, unknown> = {
+      "@type": "PostalAddress",
+      addressCountry: "TR",
+    };
+    if (company.address?.trim()) {
+      postalAddress.streetAddress = company.address.trim();
+    }
+    if (company.district?.trim()) {
+      postalAddress.addressRegion = company.district.trim();
+    }
+    if (company.city?.trim()) {
+      postalAddress.addressLocality = company.city.trim();
+    }
+    if (company.postalCode?.trim()) {
+      postalAddress.postalCode = company.postalCode.trim();
+    }
+    jsonLd.address = postalAddress;
+  }
+
+  if (sameAs.length > 0) {
+    jsonLd.sameAs = sameAs;
+  }
+
+  return jsonLd;
+}
+
+export default async function RootLayout({
   children,
 }: Readonly<{
   children: React.ReactNode;
 }>) {
-  const jsonLd = {
-    "@context": "https://schema.org",
-    "@type": ["Organization", "OnlineStore"],
-    "name": "Peyker Moda",
-    "url": "https://peykermoda.com",
-    "logo": "https://peykermoda.com/logo.png",
-    "description": "Zarif kadın giyim, aksesuar ve en yeni moda trendleri. Ücretsiz kargo ve kolay iade.",
-    "contactPoint": {
-      "@type": "ContactPoint",
-      "telephone": "+90-555-000-0000",
-      "contactType": "customer service",
-      "areaServed": "TR",
-      "availableLanguage": "Turkish"
-    },
-    "sameAs": [
-      "https://www.instagram.com/peykermoda",
-      "https://twitter.com/peykermoda"
-    ]
-  };
+  const companyInfo = await getCompanyInfo();
+  const jsonLd = buildOrganizationJsonLd(companyInfo);
 
   return (
     <html lang="tr">
       <body
         className={`${geistSans.variable} ${geistMono.variable} antialiased`}
       >
+        <a
+          href="#main-content"
+          className="sr-only focus:not-sr-only focus:fixed focus:top-4 focus:left-4 focus:z-[200] focus:rounded-lg focus:bg-stone-900 focus:px-4 focus:py-3 focus:text-sm focus:font-semibold focus:text-white focus:shadow-lg focus:outline-none focus:ring-2 focus:ring-amber-500 focus:ring-offset-2"
+        >
+          Ana içeriğe geç
+        </a>
         <script
           type="application/ld+json"
-          dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
+          dangerouslySetInnerHTML={{ __html: serializeJsonLd(jsonLd) }}
         />
-        <CartProvider>
-          <FavoritesProvider>
-            {children}
-            <Toaster position="top-right" richColors />
-          </FavoritesProvider>
-        </CartProvider>
+        <MotionProvider>
+          <CompanyInfoProvider initialCompany={companyInfo}>
+            <ConsentProvider legalVersion={companyInfo.legalVersion}>
+              <AuthProvider>
+                <CartProvider>
+                  <FavoritesProvider>
+                    {children}
+                    <CookieConsentBanner />
+                    <Toaster position="top-right" richColors />
+                  </FavoritesProvider>
+                </CartProvider>
+              </AuthProvider>
+            </ConsentProvider>
+          </CompanyInfoProvider>
+        </MotionProvider>
       </body>
     </html>
   );
 }
-

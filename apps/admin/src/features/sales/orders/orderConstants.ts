@@ -1,4 +1,5 @@
 import type { Order, OrderPayment } from '../services/orders.service';
+import type { PaymentAttemptStatus } from '../types';
 
 export type OrderSourceView = 'ONLINE' | 'POS';
 
@@ -48,6 +49,20 @@ export const PAYMENT_STATUS_MAP: Record<string, { label: string; variant: BadgeT
     COMPLETED: { label: 'Ödendi', variant: 'success' },
     FAILED: { label: 'Başarısız', variant: 'error' },
     REFUNDED: { label: 'İade', variant: 'neutral' },
+};
+
+export const PAYMENT_ATTEMPT_STATUS_MAP: Record<
+    PaymentAttemptStatus,
+    { label: string; variant: BadgeTone }
+> = {
+    INITIALIZED: { label: 'Başlatıldı', variant: 'neutral' },
+    SUCCEEDED: { label: 'Başarılı', variant: 'success' },
+    FAILED: { label: 'Başarısız', variant: 'error' },
+    EXPIRED: { label: 'Süresi doldu', variant: 'neutral' },
+    REFUND_REQUIRED: { label: 'İade gerekli', variant: 'error' },
+    REFUND_IN_PROGRESS: { label: 'İade sürüyor', variant: 'warning' },
+    CANCELLED: { label: 'İptal edildi', variant: 'neutral' },
+    REFUNDED: { label: 'İade edildi', variant: 'info' },
 };
 
 const ALLOWED_NEXT_ORDER_STATUSES: Record<Order['status'], Order['status'][]> = {

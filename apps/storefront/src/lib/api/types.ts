@@ -1,3 +1,8 @@
+import type { OrderContractResponse } from "@/lib/legal/types";
+import type { ApiOrderStatus } from "@/lib/orders/orderStatus";
+
+export type { ApiOrderStatus, OrderContractResponse };
+
 export interface Category {
   id: string;
   name: string;
@@ -59,6 +64,7 @@ export interface CartCalculationItem {
   quantity: number;
   unitPrice: number;
   total: number;
+  availableStock: number;
   product?: {
     id: string;
     name: string;
@@ -71,8 +77,24 @@ export interface CartCalculationItem {
   };
 }
 
+export type CartUnavailableReason =
+  | "NOT_FOUND"
+  | "INACTIVE"
+  | "OUT_OF_STOCK"
+  | "INSUFFICIENT_STOCK";
+
+export interface CartUnavailableItem {
+  variantId: string;
+  reason: CartUnavailableReason;
+  requestedQuantity: number;
+  availableStock: number;
+  productName: string | null;
+  message: string;
+}
+
 export interface CartCalculation {
   items: CartCalculationItem[];
+  unavailableItems: CartUnavailableItem[];
   subtotal: number;
   discount: number;
   coupon?: {
@@ -85,6 +107,39 @@ export interface CartCalculation {
   total: number;
   freeShippingThreshold: number;
   remainingForFreeShipping: number;
+}
+
+export interface CompanyInfo {
+  legalName: string;
+  tradeName: string;
+  mersisNo: string;
+  taxOffice: string;
+  taxNumber: string;
+  tradeRegistryNo: string;
+  address: string;
+  city: string;
+  district: string;
+  postalCode: string;
+  phone: string;
+  email: string;
+  kepAddress: string;
+  returnAddress: string;
+  customerServiceHours: string;
+  websiteUrl: string;
+  cargoCompany: string;
+  returnShippingPolicy: string;
+  isComplete: boolean;
+  missingFields: string[];
+}
+
+export interface CompanyInfoResponse extends CompanyInfo {
+  legalVersion: string;
+}
+
+export interface LegalConsentPayload {
+  version: string;
+  preInformationAccepted: true;
+  distanceSalesAccepted: true;
 }
 
 export interface CheckoutData {
@@ -101,6 +156,31 @@ export interface CheckoutData {
   paymentMethod: "CASH" | "CREDIT_CARD" | "BANK_TRANSFER";
   couponCode?: string;
   notes?: string;
+  expectedTotal?: number;
+  legalConsent: LegalConsentPayload;
+  turnstileToken?: string;
+}
+
+export interface PaymentAuthOptions {
+  paymentSessionToken?: string | null;
+  isGuest?: boolean;
+}
+
+export type PaymentState = "PAID" | "PENDING" | "FAILED" | "CANCELLED";
+
+export interface PaymentStatusInfo {
+  orderId: string;
+  orderNumber: string;
+  paymentMethod: "CASH" | "CREDIT_CARD" | "BANK_TRANSFER" | string;
+  totalAmount: number;
+  paymentState: PaymentState;
+  canRetryPayment: boolean;
+  reservationExpiresAt: string | null;
+}
+
+export interface CancelPendingOrderResult {
+  id: string;
+  status: string;
 }
 
 export interface OrderResult {
@@ -110,6 +190,8 @@ export interface OrderResult {
   status: string;
   reservationExpiresAt?: string | null;
   createdAt: string;
+  accountExists?: boolean;
+  paymentSessionToken?: string;
 }
 
 export interface PaymentConfig {
@@ -131,6 +213,11 @@ export interface Order {
   paymentMethod?: string;
   cargoTrackingCode?: string;
   cargoProvider?: string;
+  canRetryPayment?: boolean;
+  canReturn?: boolean;
+  returnDeadline?: string | null;
+  hasContract?: boolean;
+  reservationExpiresAt?: string | null;
   items?: Array<{
     id?: string;
     variantId?: string;
@@ -148,6 +235,8 @@ export interface Order {
   }>;
   returnInfo?: {
     hasReturn: boolean;
+    canReturn?: boolean;
+    returnDeadline?: string | null;
     latestStatus: string | null;
     returnCount: number;
     totalReturnableQuantity: number;
@@ -186,25 +275,58 @@ export interface Order {
   }>;
 }
 
-export interface StoreUser {
-  id?: string;
-  firstName?: string;
-  lastName?: string;
-  email?: string;
-  phone?: string;
+export interface StoreCustomer {
+  id: string;
+  firstName: string;
+  lastName: string;
+  email: string;
+  phone: string | null;
+  emailVerified: boolean;
+  hasPassword: boolean;
+  marketingConsent: boolean;
+  kvkkAcknowledgedAt?: string | null;
+  marketingConsentAt?: string | null;
+}
+
+export type StoreUser = StoreCustomer;
+
+export interface RequestOrderTrackingCodePayload {
+  orderNumber: string;
+  email: string;
+  turnstileToken?: string;
+}
+
+export interface VerifyOrderTrackingCodePayload {
+  orderNumber: string;
+  email: string;
+  code: string;
+}
+
+export interface TrackedOrderItem {
+  name?: string;
+  product?: string | null;
+  variantId?: string;
+  image?: string;
+  size?: string | null;
+  color?: string | null;
+  quantity: number;
+  price: number;
 }
 
 export interface TrackedOrder {
   id: string;
   orderNumber: string;
-  status: "PENDING" | "PROCESSING" | "SHIPPED" | "DELIVERED" | "CANCELLED";
+  status: ApiOrderStatus;
   paymentStatus?: string;
   total: number;
   reservationExpiresAt?: string | null;
   createdAt: string;
-  items?: Array<{ name: string; quantity: number; price: number }>;
+  items?: TrackedOrderItem[];
   shippingAddress?: string;
-  trackingNumber?: string;
+  trackingNumber?: string | null;
+  cargoTrackingCode?: string | null;
+  cargoProvider?: string | null;
+  paymentSessionToken?: string;
 }
 
 export interface CollectionData {
@@ -237,18 +359,17 @@ export interface ProductQueryParams {
   maxPrice?: number;
 }
 
+export interface ProductPriceRange {
+  min: number;
+  max: number;
+}
+
 export interface ProductListResult {
   products: Product[];
   total: number;
   page: number;
   totalPages: number;
-}
-
-export interface CouponValidationResult {
-  valid: boolean;
-  discount: number;
-  discountType: "percentage" | "fixed";
-  message: string;
+  priceRange?: ProductPriceRange | null;
 }
 
 export interface BannerContent {
@@ -309,12 +430,21 @@ export interface AddressResponse extends ApiRecord {
   type: "home" | "work";
 }
 
-export type AddressPayload = Partial<AddressResponse> & ApiRecord;
+export interface AddressPayload {
+  title: string;
+  fullName: string;
+  phone: string;
+  address: string;
+  city: string;
+  district: string;
+  postalCode?: string;
+  isDefault?: boolean;
+  type?: "home" | "work";
+}
 
-export interface InvoiceResponse extends ApiRecord {
-  success?: boolean;
-  url?: string;
-  message?: string;
+export interface InvoiceDownloadResult {
+  blob: Blob;
+  filename: string;
 }
 
 export interface ReturnResponse extends ApiRecord {

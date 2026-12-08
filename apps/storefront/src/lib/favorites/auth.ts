@@ -1,4 +1,3 @@
-export const hasFavoriteAccess = () => {
-  if (typeof window === "undefined") return false;
-  return Boolean(localStorage.getItem("accessToken"));
-};
+import { getAccessToken } from "@/lib/auth/tokenStore";
+
+export const hasFavoriteAccess = (): boolean => Boolean(getAccessToken());

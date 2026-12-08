@@ -1,10 +1,10 @@
 import { toast } from "sonner";
 
-const getProductName = (name?: string) => name || "Urun";
+const getProductName = (name?: string) => name || "Ürün";
 
 export const favoriteMessages = {
   loginRequired() {
-    toast.error("Favorilere eklemek icin giris yapmalisiniz.");
+    toast.error("Favorilere eklemek için giriş yapmalısınız.");
   },
 
   added(name?: string) {
@@ -12,14 +12,14 @@ export const favoriteMessages = {
   },
 
   removed(name?: string) {
-    toast.info(`${getProductName(name)} favorilerden cikarildi.`);
+    toast.info(`${getProductName(name)} favorilerden çıkarıldı.`);
   },
 
   addFailed() {
-    toast.error("Favorilere eklenirken bir hata olustu.");
+    toast.error("Favorilere eklenirken bir hata oluştu.");
   },
 
   removeFailed() {
-    toast.error("Favorilerden cikarilirken bir hata olustu.");
+    toast.error("Favorilerden çıkarılırken bir hata oluştu.");
   },
 };

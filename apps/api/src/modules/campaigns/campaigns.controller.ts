@@ -7,8 +7,10 @@ import {
   Body,
   Param,
   Query,
+  Req,
   UseGuards,
 } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
 import {
   ApiTags,
   ApiOperation,
@@ -23,7 +25,11 @@ import {
   UpdateCouponDto,
   ValidateCouponDto,
 } from './dto';
-import { JwtAuthGuard, RolesGuard } from '../../common/guards';
+import {
+  JwtAuthGuard,
+  OptionalCustomerJwtAuthGuard,
+  RolesGuard,
+} from '../../common/guards';
 import { Roles } from '../../common/decorators';
 
 @ApiTags('Campaigns & Coupons')
@@ -138,9 +144,19 @@ export class CampaignsController {
   }
 
   @Post('coupons/validate')
+  @UseGuards(OptionalCustomerJwtAuthGuard)
+  @Throttle({ default: { limit: 10, ttl: 60000 } })
   @ApiOperation({ summary: 'Kupon doğrula' })
-  async validateCoupon(@Body() validateDto: ValidateCouponDto) {
-    return this.campaignsService.validateCoupon(validateDto);
+  async validateCoupon(
+    @Req() req: any,
+    @Body() validateDto: ValidateCouponDto,
+  ) {
+    return this.campaignsService.validateCoupon({
+      code: validateDto.code,
+      cartTotal: validateDto.cartTotal,
+      items: validateDto.items,
+      ...(req?.user?.id ? { customerId: req.user.id } : {}),
+    });
   }
 
   @Post('coupons/:code/use')

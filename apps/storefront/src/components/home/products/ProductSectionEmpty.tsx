@@ -1,7 +1,11 @@
+import { ShoppingBag } from "lucide-react";
+import { EmptyState } from "@/components/shared/states";
+
 export function ProductSectionEmpty() {
   return (
-    <div className="py-16 text-center">
-      <p className="text-stone-500">Urun bulunamadi.</p>
-    </div>
+    <EmptyState
+      icon={<ShoppingBag className="h-7 w-7 text-stone-400" />}
+      title="Ürün bulunamadı"
+    />
   );
 }

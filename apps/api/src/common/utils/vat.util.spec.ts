@@ -1,6 +1,7 @@
 import {
   allocateOrderVat,
   allocateProportionally,
+  computeInclusiveVat,
   extractIncludedVat,
 } from './vat.util';
 
@@ -21,6 +22,29 @@ describe('vat.util', () => {
       expect(extractIncludedVat(-1000, 20)).toBe(0);
       expect(extractIncludedVat(Number.NaN, 20)).toBe(0);
       expect(extractIncludedVat(12000, Number.NaN)).toBe(0);
+    });
+  });
+
+  describe('computeInclusiveVat', () => {
+    it('computes inclusive VAT in cents accurately (including shipping amounts)', () => {
+      // 29.99 TL @ 20%: 2999 - 2999 / 1.2 = 499.833... -> 500 cents (5.00 TL)
+      expect(computeInclusiveVat(2999, 20)).toBe(500);
+      // 30.00 TL @ 20%: 3000 - 2500 = 500 cents
+      expect(computeInclusiveVat(3000, 20)).toBe(500);
+      // 55.00 TL @ 10%: 5500 - 5000 = 500 cents
+      expect(computeInclusiveVat(5500, 10)).toBe(500);
+      // 101.00 TL @ 1%: 10100 - 10000 = 100 cents
+      expect(computeInclusiveVat(10100, 1)).toBe(100);
+      // 0% VAT
+      expect(computeInclusiveVat(2999, 0)).toBe(0);
+    });
+
+    it('returns 0 for zero, negative, or non-finite inputs', () => {
+      expect(computeInclusiveVat(0, 20)).toBe(0);
+      expect(computeInclusiveVat(-2999, 20)).toBe(0);
+      expect(computeInclusiveVat(2999, -10)).toBe(0);
+      expect(computeInclusiveVat(Number.NaN, 20)).toBe(0);
+      expect(computeInclusiveVat(2999, Number.POSITIVE_INFINITY)).toBe(0);
     });
   });
 

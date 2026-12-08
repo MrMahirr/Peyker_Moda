@@ -1,16 +1,22 @@
 "use client";
 
 import { useState } from "react";
-import { motion } from "framer-motion";
+import { motion, type Variants } from "framer-motion";
 import { CreditCard, MapPin } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
+import { useRetryPayment } from "@/hooks/useRetryPayment";
+import {
+  getReturnRequestStatusLabel,
+  isOrderReturnEligible,
+} from "@/lib/orders/orderStatus";
 import { formatPrice } from "@/lib/utils";
 import { InvoiceButton, OrderActions } from "./OrderActions";
 import { OrderDetailModal } from "./OrderDetailModal";
 import { OrderItemsList } from "./OrderItemsList";
 import { OrderPaymentSummary } from "./OrderPaymentSummary";
+import { OrderReturnDialog } from "./OrderReturnDialog";
 import { OrderStatusStepper } from "./OrderStatusStepper";
 import { OrderTrackingModal } from "./OrderTrackingModal";
 import { useOrderInvoice } from "./hooks/useOrderInvoice";
@@ -19,23 +25,43 @@ import { Order } from "./types";
 
 interface OrderCardProps {
   order: Order;
+  onOrderUpdated?: () => void | Promise<void>;
 }
 
-const RETURN_STATUS_LABELS: Record<string, string> = {
-  PENDING: "Iade Incelemede",
-  APPROVED: "Iade Onaylandi",
-  REJECTED: "Iade Reddedildi",
-  COMPLETED: "Iade Tamamlandi",
+const orderCardVariants: Variants = {
+  hidden: { opacity: 0, y: 20 },
+  visible: {
+    opacity: 1,
+    y: 0,
+    transition: { duration: 0.3, ease: [0.22, 1, 0.36, 1] },
+  },
 };
 
-export function OrderCard({ order }: OrderCardProps) {
+export function OrderCard({ order, onOrderUpdated }: OrderCardProps) {
   const [detailOpen, setDetailOpen] = useState(false);
   const [trackingOpen, setTrackingOpen] = useState(false);
-  const { loading: invoiceLoading, openInvoice } = useOrderInvoice(order.id);
-  const { requestReturn } = useOrderReturn(order);
+  const { loading: invoiceLoading, downloadInvoice } = useOrderInvoice(
+    order.id,
+    order.orderNumber,
+  );
+  const {
+    returnDialogOpen,
+    isSubmittingReturn,
+    returnableItems,
+    requestReturn,
+    handleReturnDialogOpenChange,
+    submitReturn,
+  } = useOrderReturn(order, onOrderUpdated);
+  const { retryPayment, retryingOrderId, isRedirecting } = useRetryPayment({
+    source: "profile",
+  });
 
   const handleNotImplemented = () =>
-    toast.info("Bu ozellik yakinda eklenecektir.");
+    toast.info("Bu özellik yakında eklenecektir.");
+
+  const handleRetryPayment = () => {
+    void retryPayment(order.id);
+  };
 
   return (
     <>
@@ -49,39 +75,48 @@ export function OrderCard({ order }: OrderCardProps) {
         isOpen={trackingOpen}
         onClose={() => setTrackingOpen(false)}
       />
+      <OrderReturnDialog
+        open={returnDialogOpen}
+        orderNumber={order.orderNumber}
+        items={returnableItems}
+        isSubmitting={isSubmittingReturn}
+        onOpenChange={handleReturnDialogOpenChange}
+        onSubmit={submitReturn}
+      />
       <motion.div
-        initial={{ opacity: 0, y: 20 }}
-        animate={{ opacity: 1, y: 0 }}
-        className="bg-white border border-stone-200 rounded-xl overflow-hidden mb-6 hover:shadow-md transition-shadow duration-300"
+        variants={orderCardVariants}
+        initial="hidden"
+        animate="visible"
+        className="mb-6 overflow-hidden rounded-xl border border-stone-200 bg-white transition-shadow duration-300 hover:shadow-md"
       >
-        <div className="bg-stone-50/80 p-4 border-b border-stone-100 flex flex-wrap justify-between items-center gap-4">
+        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-stone-100 bg-stone-50/80 p-4">
           <div className="flex flex-wrap gap-x-8 gap-y-2 text-sm">
             <div>
-              <span className="text-stone-400 text-xs block mb-0.5">
-                Siparis Tarihi
+              <span className="mb-0.5 block text-xs text-stone-500">
+                Sipariş Tarihi
               </span>
               <span className="font-medium text-stone-700">{order.date}</span>
             </div>
             <div>
-              <span className="text-stone-400 text-xs block mb-0.5">
-                Siparis Ozeti
+              <span className="mb-0.5 block text-xs text-stone-500">
+                Sipariş Özeti
               </span>
               <span className="font-medium text-stone-700">
-                {order.items.length} Urun | {formatPrice(order.total)}
+                {order.items.length} Ürün | {formatPrice(order.total)}
               </span>
             </div>
           </div>
           <div className="flex items-center gap-2">
-            <span className="text-xs font-bold text-stone-400 tracking-wider">
+            <span className="text-xs font-bold tracking-wider text-stone-500">
               #{order.orderNumber}
             </span>
-            <InvoiceButton loading={invoiceLoading} onClick={openInvoice} />
+            <InvoiceButton loading={invoiceLoading} onClick={downloadInvoice} />
           </div>
         </div>
 
         <div className="p-6">
           <div className="mb-8">
-            <div className="flex items-center gap-2 mb-4 sm:hidden">
+            <div className="mb-4 flex items-center gap-2 sm:hidden">
               <Badge className="bg-stone-900">{order.status}</Badge>
             </div>
             {order.returnInfo?.hasReturn && (
@@ -89,8 +124,7 @@ export function OrderCard({ order }: OrderCardProps) {
                 variant="outline"
                 className="mb-4 border-amber-200 bg-amber-50 text-amber-700"
               >
-                {RETURN_STATUS_LABELS[order.returnInfo.latestStatus || ""] ||
-                  "Iade Talebi"}
+                {getReturnRequestStatusLabel(order.returnInfo.latestStatus)}
               </Badge>
             )}
             <OrderStatusStepper
@@ -102,7 +136,7 @@ export function OrderCard({ order }: OrderCardProps) {
           <OrderItemsList
             orderId={order.id}
             items={order.items}
-            showReviewButton={order.statusCode === "delivered"}
+            showReviewButton={isOrderReturnEligible(order.statusCode)}
             onReviewClick={handleNotImplemented}
           />
 
@@ -119,20 +153,28 @@ export function OrderCard({ order }: OrderCardProps) {
             paymentStatus={order.paymentStatus}
           />
 
-          <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-6">
+          <div className="flex flex-col items-start justify-between gap-6 md:flex-row md:items-center">
             <div className="flex gap-8 text-sm text-stone-500">
-              <div className="flex items-start gap-2 max-w-[200px]">
-                <MapPin className="w-4 h-4 mt-0.5 flex-shrink-0" />
+              <div className="flex max-w-[200px] items-start gap-2">
+                <MapPin
+                  className="mt-0.5 h-4 w-4 flex-shrink-0"
+                  aria-hidden="true"
+                />
                 <span className="line-clamp-2">{order.address}</span>
               </div>
               <div className="flex items-center gap-2">
-                <CreditCard className="w-4 h-4 flex-shrink-0" />
+                <CreditCard
+                  className="h-4 w-4 flex-shrink-0"
+                  aria-hidden="true"
+                />
                 <span>{order.paymentMethod}</span>
               </div>
             </div>
 
             <OrderActions
               order={order}
+              retryingPayment={retryingOrderId === order.id || isRedirecting}
+              onRetryPaymentClick={handleRetryPayment}
               onDetailClick={() => setDetailOpen(true)}
               onTrackingClick={() => setTrackingOpen(true)}
               onReturnClick={requestReturn}

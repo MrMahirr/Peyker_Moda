@@ -4,6 +4,7 @@ import { ValidationPipe } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
 import helmet from 'helmet';
+import cookieParser from 'cookie-parser';
 import { join } from 'path';
 import { WINSTON_MODULE_NEST_PROVIDER } from 'nest-winston';
 import { AppModule } from './app.module';
@@ -13,25 +14,31 @@ import {
   LoggingInterceptor,
 } from './common';
 import { buildCorsOptions } from './config/cors.options';
+import { DEFAULT_TRUST_PROXY_HOPS } from './config/env.validation';
+import { registerPublicStaticUploads } from './config/static-uploads';
 
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
   app.useLogger(app.get(WINSTON_MODULE_NEST_PROVIDER));
-  app.set('trust proxy', 1);
 
   const configService = app.get(ConfigService);
+  const trustProxyHops = configService.get<number>(
+    'app.trustProxyHops',
+    DEFAULT_TRUST_PROXY_HOPS,
+  );
+  app.set('trust proxy', trustProxyHops);
+
   const logger = app.get(WINSTON_MODULE_NEST_PROVIDER);
 
-  // Serve static uploads
-  app.useStaticAssets(join(__dirname, '..', 'uploads'), {
-    prefix: '/uploads/',
-  });
+  // Serve only public static uploads (never invoices)
+  registerPublicStaticUploads(app, join(__dirname, '..', 'uploads'));
 
   // Global prefix
   const apiPrefix = configService.get<string>('app.apiPrefix', 'api');
   app.setGlobalPrefix(apiPrefix);
 
   // Security - Helmet (HTTP security headers)
+  app.use(cookieParser());
   app.use(
     helmet({
       crossOriginEmbedderPolicy: false, // Disable for Swagger UI compatibility

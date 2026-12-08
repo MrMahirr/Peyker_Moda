@@ -5,4 +5,8 @@ export interface ProtectedRouteProps {
   redirectTo?: string;
 }
 
-export type AuthStatus = "checking" | "authenticated" | "unauthenticated";
+export type AuthStatus =
+  | "checking"
+  | "authenticated"
+  | "unauthenticated"
+  | "connection-error";

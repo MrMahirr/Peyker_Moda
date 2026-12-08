@@ -21,6 +21,15 @@ function formatHttpStatusError(status: number, fallback: string): string {
   return fallback;
 }
 
+const RESERVED_ERROR_RESPONSE_KEYS = new Set([
+  'success',
+  'error',
+  'statusCode',
+  'message',
+  'timestamp',
+  'path',
+]);
+
 @Catch()
 export class HttpExceptionFilter implements ExceptionFilter {
   private readonly logger = new Logger(HttpExceptionFilter.name);
@@ -33,6 +42,7 @@ export class HttpExceptionFilter implements ExceptionFilter {
     let status = HttpStatus.INTERNAL_SERVER_ERROR;
     let message: string | string[] = 'Beklenmeyen bir sunucu hatası oluştu';
     let error = 'Internal Server Error';
+    let extraFields: Record<string, unknown> | undefined;
 
     // 1. NestJS HttExcepiton'ları
     if (exception instanceof HttpException) {
@@ -44,8 +54,23 @@ export class HttpExceptionFilter implements ExceptionFilter {
       );
 
       if (typeof exceptionResponse === 'object' && exceptionResponse !== null) {
-        message = (exceptionResponse as any).message || exception.message;
-        error = (exceptionResponse as any).error || derivedError;
+        const responseObj = exceptionResponse as Record<string, unknown>;
+        message =
+          (responseObj.message as string | string[] | undefined) ||
+          exception.message;
+        error =
+          (typeof responseObj.error === 'string' && responseObj.error) ||
+          derivedError;
+
+        const extras: Record<string, unknown> = {};
+        for (const [key, value] of Object.entries(responseObj)) {
+          if (!RESERVED_ERROR_RESPONSE_KEYS.has(key) && value !== undefined) {
+            extras[key] = value;
+          }
+        }
+        if (Object.keys(extras).length > 0) {
+          extraFields = extras;
+        }
       } else {
         message =
           typeof exceptionResponse === 'string'
@@ -111,6 +136,7 @@ export class HttpExceptionFilter implements ExceptionFilter {
       error,
       statusCode: status,
       message: Array.isArray(message) ? message : [message],
+      ...(extraFields ?? {}),
       timestamp: new Date().toISOString(),
       path: request.url,
     };

@@ -104,6 +104,9 @@ services:
       JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required}
       JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-15m}
       JWT_REFRESH_EXPIRES_IN: ${JWT_REFRESH_EXPIRES_IN:-7d}
+      CUSTOMER_JWT_SECRET: ${CUSTOMER_JWT_SECRET:?CUSTOMER_JWT_SECRET is required}
+      CUSTOMER_JWT_EXPIRES_IN: ${CUSTOMER_JWT_EXPIRES_IN:-15m}
+      CUSTOMER_REFRESH_TTL_DAYS: ${CUSTOMER_REFRESH_TTL_DAYS:-30}
       CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost}
       REDIS_HOST: redis
       REDIS_PORT: 6379
@@ -123,10 +126,19 @@ services:
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
       GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
       API_PUBLIC_URL: ${API_PUBLIC_URL:-}
-      STOREFRONT_URL: ${STOREFRONT_URL:-}
+      STOREFRONT_URL: ${STOREFRONT_URL:?STOREFRONT_URL is required}
       IYZICO_API_KEY: ${IYZICO_API_KEY:-}
       IYZICO_SECRET_KEY: ${IYZICO_SECRET_KEY:-}
       IYZICO_BASE_URL: ${IYZICO_BASE_URL:-}
+      TURNSTILE_SECRET_KEY: ${TURNSTILE_SECRET_KEY:?TURNSTILE_SECRET_KEY is required}
+      TURNSTILE_ALLOWED_HOSTNAMES: ${TURNSTILE_ALLOWED_HOSTNAMES:-}
+      TRUST_CLOUDFLARE_IP: ${TRUST_CLOUDFLARE_IP:-false}
+      # E-posta (Brevo SMTP) — sipariş, doğrulama, şifre sıfırlama ve takip kodu e-postaları
+      SMTP_HOST: ${SMTP_HOST:?SMTP_HOST is required}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:?SMTP_USER is required}
+      SMTP_PASS: ${SMTP_PASS:?SMTP_PASS is required}
+      SMTP_FROM: ${SMTP_FROM:-noreply@peykermoda.com}
     depends_on:
       postgres:
         condition: service_healthy
@@ -174,6 +186,7 @@ services:
         NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-/api}
         NEXT_PUBLIC_GOOGLE_CLIENT_ID: ${NEXT_PUBLIC_GOOGLE_CLIENT_ID:-}
         NEXT_PUBLIC_SITE_URL: ${NEXT_PUBLIC_SITE_URL:-https://peykermoda.com}
+        NEXT_PUBLIC_TURNSTILE_SITE_KEY: ${NEXT_PUBLIC_TURNSTILE_SITE_KEY:?NEXT_PUBLIC_TURNSTILE_SITE_KEY is required}
     container_name: peyker_prod_storefront
     environment:
       NODE_ENV: production

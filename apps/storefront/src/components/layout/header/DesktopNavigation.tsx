@@ -67,7 +67,7 @@ function CollectionsMenu({ collections }: { collections: CollectionLink[] }) {
             href="/koleksiyonlar/cok-satanlar"
             className="cursor-pointer w-full font-semibold text-amber-600"
           >
-            Cok Satanlar
+            Çok Satanlar
           </Link>
         </DropdownMenuItem>
 

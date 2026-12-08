@@ -10,6 +10,6 @@ export const mapBannersToHeroSlides = (banners: BannerResponse): HeroSlide[] =>
     image: banner.imageUrl,
     title: banner.title,
     subtitle: banner.subtitle || "",
-    cta: banner.ctaText || "Kesfet",
+    cta: banner.ctaText || "Keşfet",
     link: banner.ctaLink || banner.link || "/giyim",
   }));

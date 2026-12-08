@@ -4,8 +4,9 @@ import Link from "next/link";
 import { AnimatePresence, motion } from "framer-motion";
 
 import { useFavorites } from "@/lib/FavoritesContext";
-import { fadeInUp } from "@/lib/utils";
+import { slideInUp } from "@/lib/utils";
 
+import { ProductCardActions } from "./product-card/ProductCardActions";
 import { ProductImageArea } from "./product-card/ProductImageArea";
 import { ProductInfo } from "./product-card/ProductInfo";
 import { ProductCardProps } from "./product-card/types";
@@ -29,20 +30,24 @@ export default function ProductCard({ product }: ProductCardProps) {
       initial="hidden"
       whileInView="visible"
       viewport={{ once: true, margin: "-50px" }}
-      variants={{ fadeInUp }}
+      variants={slideInUp}
       className="group relative"
     >
-      <Link href={`/urun/${productSlug}`}>
-        <ProductImageArea
-          product={product}
-          isSale={isSale}
-          favorited={favorited}
-          hasAnyStock={picker.hasAnyStock}
-          onFavoriteToggle={handleToggleFavorite}
-          onAddToCart={picker.handleAddToCart}
-        />
+      <Link
+        href={`/urun/${productSlug}`}
+        className="block rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 focus-visible:ring-offset-2"
+      >
+        <ProductImageArea product={product} isSale={isSale} />
         <ProductInfo product={product} isSale={isSale} />
       </Link>
+
+      <ProductCardActions
+        productName={product.name}
+        favorited={favorited}
+        hasAnyStock={picker.hasAnyStock}
+        onFavoriteToggle={handleToggleFavorite}
+        onAddToCart={picker.handleAddToCart}
+      />
 
       <AnimatePresence>
         {picker.isPickerOpen && (

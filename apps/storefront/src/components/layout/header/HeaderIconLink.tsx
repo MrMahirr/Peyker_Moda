@@ -21,17 +21,19 @@ export function HeaderIconLink({
   return (
     <Link
       href={href}
-      className="relative cursor-pointer hover:text-amber-500 transition-colors"
+      className="inline-flex h-11 w-11 cursor-pointer items-center justify-center rounded-md transition-colors hover:text-amber-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500"
       aria-label={label}
     >
-      {icon}
-      {mounted && count > 0 && (
-        <span
-          className={`absolute -top-1.5 -right-1.5 text-white text-[10px] font-bold w-4 h-4 flex items-center justify-center rounded-full ${countClassName}`}
-        >
-          {count}
-        </span>
-      )}
+      <span className="relative inline-flex">
+        {icon}
+        {mounted && count > 0 && (
+          <span
+            className={`absolute -right-2 -top-2 flex h-4 w-4 items-center justify-center rounded-full text-[10px] font-bold text-white ${countClassName}`}
+          >
+            {count}
+          </span>
+        )}
+      </span>
     </Link>
   );
 }

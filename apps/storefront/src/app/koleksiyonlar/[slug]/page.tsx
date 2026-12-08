@@ -10,7 +10,7 @@ import Header from "@/components/layout/Header";
 import Footer from "@/components/layout/Footer";
 import { Button } from "@/components/ui/button";
 import { storeApi, CollectionData } from "@/lib/api";
-import { fadeInUp, formatPrice, resolveProductImages } from "@/lib/utils";
+import { slideInUp, formatPrice, resolveProductImages } from "@/lib/utils";
 
 export default function DynamicCollectionPage() {
   const params = useParams();
@@ -77,13 +77,13 @@ export default function DynamicCollectionPage() {
         </div>
 
         <div className="absolute top-1/4 right-1/4 opacity-10">
-          <Sparkles className="w-64 h-64 text-white animate-pulse duration-[3s]" />
+          <Sparkles className="w-64 h-64 text-white motion-safe:animate-pulse duration-[3s]" />
         </div>
 
         <motion.div
           initial="hidden"
           animate="visible"
-          variants={{ fadeInUp }}
+          variants={slideInUp}
           className="relative z-10 text-center text-white px-4 max-w-4xl"
         >
           <span className="block text-sm md:text-base tracking-[0.3em] uppercase mb-4 text-stone-300 border-b border-stone-500 w-fit mx-auto pb-2">
@@ -92,7 +92,7 @@ export default function DynamicCollectionPage() {
           <h1 className="text-6xl md:text-9xl font-serif font-bold mb-6 drop-shadow-lg leading-tight">
             {collection.title}
           </h1>
-          <div className="animate-bounce mt-10">
+          <div className="motion-safe:animate-bounce mt-10">
             <ArrowDown className="w-8 h-8 mx-auto text-white/50" />
           </div>
         </motion.div>

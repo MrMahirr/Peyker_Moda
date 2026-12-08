@@ -21,7 +21,7 @@ export function AddressTypeSelector({
       <AddressTypeButton
         selected={value === "work"}
         icon={<Building2 className="w-4 h-4" />}
-        label="Is"
+        label="İş"
         onClick={() => onChange("work")}
       />
     </div>

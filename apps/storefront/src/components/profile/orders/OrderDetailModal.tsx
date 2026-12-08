@@ -42,7 +42,7 @@ export function OrderDetailModal({
             <div className="flex items-start justify-between gap-4 border-b border-stone-100 bg-stone-50 px-6 py-5">
               <div>
                 <p className="text-xs font-semibold uppercase text-stone-400">
-                  Siparis Detayi
+                  Sipariş Detayı
                 </p>
                 <h3
                   id={`order-detail-${order.id}`}
@@ -56,7 +56,7 @@ export function OrderDetailModal({
                 type="button"
                 onClick={onClose}
                 className="rounded-full p-2 text-stone-400 transition-colors hover:bg-white hover:text-stone-900"
-                aria-label="Siparis detayini kapat"
+                aria-label="Sipariş detayını kapat"
               >
                 <X className="h-5 w-5" />
               </button>
@@ -71,7 +71,7 @@ export function OrderDetailModal({
                   {order.status}
                 </SummaryCard>
                 <SummaryCard
-                  label="Odeme"
+                  label="Ödeme"
                   icon={<CreditCard className="h-4 w-4 text-stone-500" />}
                 >
                   {order.paymentMethod}
@@ -80,7 +80,7 @@ export function OrderDetailModal({
                   label="Kargo"
                   icon={<Truck className="h-4 w-4 text-stone-500" />}
                 >
-                  {order.cargoProvider || "Hazirlaniyor"}
+                  {order.cargoProvider || "Hazırlanıyor"}
                 </SummaryCard>
               </div>
 
@@ -91,7 +91,7 @@ export function OrderDetailModal({
                     ? getReturnRequestStatusLabel(order.returnInfo.latestStatus)
                     : "Talep yok"}
                   <span className="ml-3">
-                    Iade edilebilir adet:{" "}
+                    İade edilebilir adet:{" "}
                     {order.returnInfo.totalReturnableQuantity}
                   </span>
                 </div>
@@ -99,7 +99,7 @@ export function OrderDetailModal({
 
               <div className="mt-6 grid gap-6 lg:grid-cols-[1fr_320px]">
                 <section>
-                  <h4 className="mb-3 font-semibold text-stone-900">Urunler</h4>
+                  <h4 className="mb-3 font-semibold text-stone-900">Ürünler</h4>
                   <OrderItemsList
                     orderId={order.id}
                     items={order.items}
@@ -110,7 +110,7 @@ export function OrderDetailModal({
                 <aside className="space-y-4">
                   <div className="rounded-lg border border-stone-100 p-4">
                     <h4 className="mb-3 font-semibold text-stone-900">
-                      Odeme Ozeti
+                      Ödeme Özeti
                     </h4>
                     <OrderPaymentSummary
                       subtotal={order.subtotal}

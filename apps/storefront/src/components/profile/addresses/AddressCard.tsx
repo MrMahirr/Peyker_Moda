@@ -27,7 +27,7 @@ export function AddressCard({
     >
       {address.isDefault && (
         <span className="absolute -top-2 left-4 bg-amber-500 text-white text-xs px-2 py-0.5 rounded">
-          Varsayilan
+          Varsayılan
         </span>
       )}
 
@@ -54,7 +54,7 @@ export function AddressCard({
             className="flex-1 text-amber-600 border-amber-200 hover:bg-amber-50"
           >
             <Check className="w-4 h-4 mr-1" />
-            Varsayilan Yap
+            Varsayılan Yap
           </Button>
         )}
         <Button variant="outline" size="sm" onClick={() => onEdit(address)}>

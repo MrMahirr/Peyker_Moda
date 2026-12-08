@@ -121,9 +121,9 @@ export function OrderTrackingModal({
 
     try {
       await navigator.clipboard.writeText(order.cargoTrackingCode);
-      toast.success("Takip numarasi kopyalandi");
+      toast.success("Takip numarası kopyalandı");
     } catch {
-      toast.error("Takip numarasi kopyalanamadi");
+      toast.error("Takip numarası kopyalanamadı");
     }
   };
 
@@ -164,7 +164,7 @@ export function OrderTrackingModal({
                 type="button"
                 onClick={onClose}
                 className="rounded-full p-2 text-stone-400 transition-colors hover:bg-white hover:text-stone-900"
-                aria-label="Kargo takip modalini kapat"
+                aria-label="Kargo takip penceresini kapat"
               >
                 <X className="h-5 w-5" />
               </button>
@@ -173,7 +173,7 @@ export function OrderTrackingModal({
             <div className="max-h-[calc(90vh-96px)] overflow-y-auto p-6">
               <div className="grid gap-4 md:grid-cols-3">
                 <div className="rounded-lg border border-stone-100 p-4">
-                  <span className="text-xs text-stone-400">Kargo Firmasi</span>
+                  <span className="text-xs text-stone-400">Kargo Firması</span>
                   <div className="mt-2 flex items-center gap-2">
                     <Truck className="h-4 w-4 text-stone-500" />
                     <span className="font-medium text-stone-900">
@@ -182,19 +182,19 @@ export function OrderTrackingModal({
                   </div>
                 </div>
                 <div className="rounded-lg border border-stone-100 p-4 md:col-span-2">
-                  <span className="text-xs text-stone-400">Takip Numarasi</span>
+                  <span className="text-xs text-stone-400">Takip Numarası</span>
                   <div className="mt-2 flex flex-wrap items-center gap-2">
                     <Package className="h-4 w-4 text-stone-500" />
                     <span className="font-mono font-semibold text-stone-900">
                       {order.cargoTrackingCode ||
-                        "Takip numarasi henuz eklenmedi"}
+                        "Takip numarası henüz eklenmedi"}
                     </span>
                     {order.cargoTrackingCode && (
                       <button
                         type="button"
                         onClick={handleCopyTrackingCode}
                         className="rounded-md p-1.5 text-stone-400 transition-colors hover:bg-stone-100 hover:text-stone-900"
-                        aria-label="Takip numarasini kopyala"
+                        aria-label="Takip numarasını kopyala"
                       >
                         <Clipboard className="h-4 w-4" />
                       </button>
@@ -204,7 +204,7 @@ export function OrderTrackingModal({
               </div>
 
               <div className="mt-6 rounded-lg border border-stone-100 p-5">
-                <h4 className="font-semibold text-stone-900">Gonderi Durumu</h4>
+                <h4 className="font-semibold text-stone-900">Gönderi Durumu</h4>
                 <div className="mt-5 space-y-4">
                   {TRACKING_STEPS.map((step) => {
                     const state = getStepState(step.key, order.statusCode);
@@ -275,7 +275,7 @@ export function OrderTrackingModal({
                 }
               >
                 <ExternalLink className="h-4 w-4" />
-                Kargo Sitesinde Ac
+                Kargo Sitesinde Aç
               </Button>
             </div>
           </motion.div>

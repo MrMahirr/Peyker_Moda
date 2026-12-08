@@ -34,7 +34,7 @@ export function CollectionCard({ collection, index }: CollectionCardProps) {
             <span className="absolute -bottom-1 left-0 h-0.5 w-1/3 bg-amber-500 transition-all duration-500 group-hover:w-full" />
           </h3>
           <p className="flex translate-y-4 items-center gap-2 text-sm font-medium opacity-0 transition-all delay-100 duration-500 group-hover:translate-y-0 group-hover:opacity-100">
-            Incele <ArrowRight className="h-4 w-4" />
+            İncele <ArrowRight className="h-4 w-4" />
           </p>
         </div>
       </motion.div>

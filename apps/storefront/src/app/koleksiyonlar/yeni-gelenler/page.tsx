@@ -3,7 +3,7 @@
 import React, { useState, useEffect } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
-import { motion } from 'framer-motion';
+import { motion, useReducedMotion, type Variants } from 'framer-motion';
 import { ArrowDown, Sparkles, Loader2 } from 'lucide-react';
 import Header from "@/components/layout/Header";
 import Footer from "@/components/layout/Footer";
@@ -27,21 +27,24 @@ interface DisplayProduct {
 }
 
 // Kayan yazı için animasyon varyantı
-const marqueeVariants = {
+const marqueeVariants: Variants = {
   animate: {
-    x: [0, -1000],
+    x: ["0%", "-50%"],
     transition: {
       x: {
         repeat: Infinity,
         repeatType: "loop",
-        duration: 20,
+        duration: 24,
         ease: "linear",
       },
     },
   },
 };
 
+const MARQUEE_REPEAT_COUNT = 6;
+
 export default function NewArrivalsPage() {
+  const prefersReducedMotion = useReducedMotion();
   const [products, setProducts] = useState<DisplayProduct[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -138,18 +141,29 @@ export default function NewArrivalsPage() {
       {/* --- MARQUEE (KAYAN YAZI) --- */}
       <div className="bg-amber-500 py-3 overflow-hidden border-y border-amber-600 relative z-20">
         <motion.div
-          className="flex whitespace-nowrap"
-          variants={{marqueeVariants}}
-          animate="animate"
+          className="flex w-max whitespace-nowrap"
+          variants={marqueeVariants}
+          animate={prefersReducedMotion ? undefined : "animate"}
         >
-          {[...Array(10)].map((_, i) => (
-            <div key={i} className="flex items-center gap-8 mx-4 text-white font-bold tracking-widest text-sm uppercase">
-              <span>Yeni Sezon</span>
-              <Sparkles className="w-4 h-4" />
-              <span>Ücretsiz Kargo</span>
-              <span className="w-2 h-2 rounded-full bg-white" />
-              <span>Şimdi Keşfet</span>
-              <Sparkles className="w-4 h-4" />
+          {[0, 1].map((copyIndex) => (
+            <div
+              key={copyIndex}
+              aria-hidden={copyIndex === 1 ? true : undefined}
+              className="flex shrink-0 items-center"
+            >
+              {Array.from({ length: MARQUEE_REPEAT_COUNT }).map((_, i) => (
+                <div
+                  key={`${copyIndex}-${i}`}
+                  className="flex items-center gap-8 mx-4 text-white font-bold tracking-widest text-sm uppercase"
+                >
+                  <span>Yeni Sezon</span>
+                  <Sparkles className="w-4 h-4" aria-hidden="true" />
+                  <span>Ücretsiz Kargo</span>
+                  <span className="w-2 h-2 rounded-full bg-white" aria-hidden="true" />
+                  <span>Şimdi Keşfet</span>
+                  <Sparkles className="w-4 h-4" aria-hidden="true" />
+                </div>
+              ))}
             </div>
           ))}
         </motion.div>

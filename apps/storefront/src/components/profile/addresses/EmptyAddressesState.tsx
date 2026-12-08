@@ -12,10 +12,10 @@ export function EmptyAddressesState({ onAddClick }: EmptyAddressesStateProps) {
         <MapPin className="w-10 h-10 text-stone-300" />
       </div>
       <h3 className="text-xl font-serif font-bold text-stone-900 mb-2">
-        Kayitli adresiniz yok
+        Kayıtlı adresiniz yok
       </h3>
       <p className="text-stone-500 mb-6">
-        Siparislerinizi daha hizli tamamlamak icin adres ekleyin.
+        Siparişlerinizi daha hızlı tamamlamak için adres ekleyin.
       </p>
       <Button
         onClick={onAddClick}

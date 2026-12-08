@@ -28,50 +28,53 @@ export default function Header() {
   } = useHeaderState();
 
   return (
-    <motion.header
-      className={`fixed top-0 z-50 w-full border-b transition-all duration-500 ${
-        shouldApplyScrolledStyle
-          ? "border-stone-200 bg-white/70 shadow-sm backdrop-blur-md"
-          : "border-transparent bg-transparent"
-      }`}
-      initial={{ y: -100 }}
-      animate={{ y: 0 }}
-      transition={{ duration: 0.6, ease: "easeOut" }}
-    >
-      <div
-        className={`container mx-auto flex items-center justify-between px-4 transition-all duration-500 md:px-8 ${
-          shouldApplyScrolledStyle ? "py-3" : "py-5"
+    <>
+      <motion.header
+        className={`fixed top-0 z-50 w-full border-b transition-all duration-500 ${
+          shouldApplyScrolledStyle
+            ? "border-stone-200 bg-white/70 shadow-sm backdrop-blur-md"
+            : "border-transparent bg-transparent"
         }`}
+        initial={{ y: -100 }}
+        animate={{ y: 0 }}
+        transition={{ duration: 0.6, ease: "easeOut" }}
       >
-        <MobileNavigation
-          collections={collections}
-          shouldApplyScrolledStyle={shouldApplyScrolledStyle}
-          hasSaleProducts={hasSaleProducts}
-        />
+        <div
+          className={`container mx-auto flex items-center justify-between px-4 transition-all duration-500 md:px-8 ${
+            shouldApplyScrolledStyle ? "py-3" : "py-5"
+          }`}
+        >
+          <MobileNavigation
+            collections={collections}
+            shouldApplyScrolledStyle={shouldApplyScrolledStyle}
+            hasSaleProducts={hasSaleProducts}
+            onSearchClick={openSearch}
+          />
 
-        <HeaderLogo shouldApplyScrolledStyle={shouldApplyScrolledStyle} />
+          <HeaderLogo shouldApplyScrolledStyle={shouldApplyScrolledStyle} />
 
-        <DesktopNavigation
-          collections={collections}
-          shouldApplyScrolledStyle={shouldApplyScrolledStyle}
-          hasSaleProducts={hasSaleProducts}
-        />
+          <DesktopNavigation
+            collections={collections}
+            shouldApplyScrolledStyle={shouldApplyScrolledStyle}
+            hasSaleProducts={hasSaleProducts}
+          />
 
-        <HeaderActions
-          shouldApplyScrolledStyle={shouldApplyScrolledStyle}
-          mounted={mounted && hydrated}
-          itemCount={itemCount}
-          favoriteCount={favorites.length}
-          isLoggedIn={isLoggedIn}
-          user={user}
-          onSearchClick={openSearch}
-          onLogout={() => void logout()}
-        />
-      </div>
+          <HeaderActions
+            shouldApplyScrolledStyle={shouldApplyScrolledStyle}
+            mounted={mounted && hydrated}
+            itemCount={itemCount}
+            favoriteCount={favorites.length}
+            isLoggedIn={isLoggedIn}
+            user={user}
+            onSearchClick={openSearch}
+            onLogout={() => void logout()}
+          />
+        </div>
 
-      <EmailVerificationBanner variant="header" />
+        <EmailVerificationBanner variant="header" />
+      </motion.header>
 
       <SearchModal isOpen={isSearchOpen} onClose={closeSearch} />
-    </motion.header>
+    </>
   );
 }

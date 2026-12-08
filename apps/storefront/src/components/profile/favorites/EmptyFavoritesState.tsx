@@ -16,15 +16,15 @@ export function EmptyFavoritesState() {
         <Heart className="w-10 h-10 text-stone-300" />
       </div>
       <h3 className="text-xl font-serif font-bold text-stone-900 mb-2">
-        Henuz favoriniz yok
+        Henüz favoriniz yok
       </h3>
       <p className="text-stone-500 mb-6 max-w-md mx-auto">
-        Begendiginiz urunleri favorilere ekleyerek daha sonra kolayca
-        ulasabilirsiniz.
+        Beğendiğiniz ürünleri favorilere ekleyerek daha sonra kolayca
+        ulaşabilirsiniz.
       </p>
       <Link href="/">
         <Button className="bg-stone-900 hover:bg-amber-600 text-white">
-          Urunleri Kesfet
+          Ürünleri Keşfet
         </Button>
       </Link>
     </motion.div>

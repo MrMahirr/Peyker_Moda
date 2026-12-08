@@ -21,23 +21,26 @@ export function SearchInputForm({
   return (
     <form onSubmit={onSubmit} className="border-b border-stone-100 p-4">
       <div className="relative">
-        <Search className="absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-stone-400" />
+        <Search
+          className="absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-stone-400"
+          aria-hidden="true"
+        />
         <Input
           ref={inputRef}
           type="text"
-          placeholder="Urun ara..."
+          placeholder="Ürün ara..."
           value={query}
           onChange={(event) => onQueryChange(event.target.value)}
-          className="h-14 rounded-xl border-0 bg-stone-50 pl-12 pr-12 text-lg focus-visible:ring-amber-500"
+          className="h-14 rounded-xl border-0 bg-stone-50 pl-12 pr-14 text-lg focus-visible:ring-amber-500"
         />
         {query && (
           <button
             type="button"
             onClick={onClear}
-            className="absolute right-4 top-1/2 -translate-y-1/2 text-stone-400 hover:text-stone-600"
-            aria-label="Aramayi temizle"
+            className="absolute right-1.5 top-1/2 inline-flex h-11 w-11 -translate-y-1/2 cursor-pointer items-center justify-center rounded-lg text-stone-400 transition-colors hover:text-stone-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500"
+            aria-label="Aramayı temizle"
           >
-            <X className="h-5 w-5" />
+            <X className="h-5 w-5" aria-hidden="true" />
           </button>
         )}
       </div>

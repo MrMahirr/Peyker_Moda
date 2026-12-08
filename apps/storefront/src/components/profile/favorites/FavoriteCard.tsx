@@ -40,13 +40,13 @@ export function FavoriteCard({
           />
           {hasDiscount && (
             <span className="absolute top-3 left-3 bg-rose-500 text-white text-xs px-2 py-1 rounded">
-              %{calculateDiscount(item.price, item.compareAtPrice!)} Indirim
+              %{calculateDiscount(item.price, item.compareAtPrice!)} İndirim
             </span>
           )}
           {!item.inStock && (
             <div className="absolute inset-0 bg-black/50 flex items-center justify-center">
               <span className="bg-white text-stone-900 px-4 py-2 rounded-lg font-medium">
-                Tukendi
+                Tükendi
               </span>
             </div>
           )}
@@ -87,7 +87,7 @@ export function FavoriteCard({
             size="icon"
             className="border-stone-200 text-rose-500 hover:bg-rose-50 hover:border-rose-200"
             onClick={() => onRemove(item)}
-            aria-label={`${item.name} favorilerden kaldir`}
+            aria-label={`${item.name} favorilerden kaldır`}
           >
             <Trash2 className="w-4 h-4" />
           </Button>

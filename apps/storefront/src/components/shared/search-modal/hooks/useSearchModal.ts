@@ -6,29 +6,16 @@ import { storeApi } from "@/lib/api";
 import { SearchResultProduct } from "../types";
 
 type UseSearchModalParams = {
-  isOpen: boolean;
   onClose: () => void;
 };
 
-export const useSearchModal = ({ isOpen, onClose }: UseSearchModalParams) => {
+export const useSearchModal = ({ onClose }: UseSearchModalParams) => {
   const router = useRouter();
   const inputRef = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<SearchResultProduct[]>([]);
   const [loading, setLoading] = useState(false);
   const [searched, setSearched] = useState(false);
-
-  useEffect(() => {
-    if (!isOpen) {
-      return;
-    }
-
-    const focusTimeout = setTimeout(() => {
-      inputRef.current?.focus();
-    }, 100);
-
-    return () => clearTimeout(focusTimeout);
-  }, [isOpen]);
 
   useEffect(() => {
     let cancelled = false;
@@ -72,22 +59,6 @@ export const useSearchModal = ({ isOpen, onClose }: UseSearchModalParams) => {
       clearTimeout(debounce);
     };
   }, [query]);
-
-  useEffect(() => {
-    if (!isOpen) {
-      return;
-    }
-
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        onClose();
-      }
-    };
-
-    window.addEventListener("keydown", handleKeyDown);
-
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isOpen, onClose]);
 
   const submitSearch = () => {
     const trimmedQuery = query.trim();

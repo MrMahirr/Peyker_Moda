@@ -26,11 +26,12 @@ export function HeroCarousel({
       onMouseLeave={autoplay.current.reset}
     >
       <CarouselContent className="h-full">
-        {slides.map((slide) => (
+        {slides.map((slide, index) => (
           <HeroCarouselSlide
             key={slide.id}
             slide={slide}
             priority={slide.id === 1 || slide.id === firstFallbackSlideId}
+            isInitialSlide={index === 0}
           />
         ))}
       </CarouselContent>

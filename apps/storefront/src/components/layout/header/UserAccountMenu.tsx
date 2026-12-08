@@ -23,16 +23,23 @@ export function UserAccountMenu({
   user,
   onLogout,
 }: UserAccountMenuProps) {
+  const firstName = user?.firstName?.trim();
+  const isAuthenticated = mounted && isLoggedIn;
+  const triggerAriaLabel = isAuthenticated
+    ? firstName
+      ? `Hesabım: ${firstName}`
+      : "Hesabım"
+    : "Giriş yap / Hesap";
+
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger className="flex items-center gap-2 transition-colors hover:text-amber-500 focus:outline-none">
-        <User className="h-5 w-5" />
+      <DropdownMenuTrigger
+        className="inline-flex min-h-11 min-w-11 cursor-pointer items-center justify-center gap-2 rounded-md px-2 transition-colors hover:text-amber-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500"
+        aria-label={triggerAriaLabel}
+      >
+        <User className="h-5 w-5" aria-hidden="true" />
         <span className="hidden text-sm font-medium lg:inline">
-          {mounted
-            ? isLoggedIn
-              ? user?.firstName || "Hesabım"
-              : "Giriş"
-            : "Giriş"}
+          {isAuthenticated ? firstName || "Hesabım" : "Giriş"}
         </span>
       </DropdownMenuTrigger>
       <DropdownMenuContent

@@ -8,9 +8,14 @@ import { HeroSlide } from "./types";
 type HeroCarouselSlideProps = {
   slide: HeroSlide;
   priority: boolean;
+  isInitialSlide?: boolean;
 };
 
-export function HeroCarouselSlide({ slide, priority }: HeroCarouselSlideProps) {
+export function HeroCarouselSlide({
+  slide,
+  priority,
+  isInitialSlide = false,
+}: HeroCarouselSlideProps) {
   return (
     <CarouselItem className="relative h-screen w-full">
       <Image
@@ -21,7 +26,7 @@ export function HeroCarouselSlide({ slide, priority }: HeroCarouselSlideProps) {
         priority={priority}
       />
       <div className="absolute inset-0 bg-gradient-to-t from-stone-900/40 via-transparent to-transparent" />
-      <HeroSlideContent slide={slide} />
+      <HeroSlideContent slide={slide} isInitialSlide={isInitialSlide} />
     </CarouselItem>
   );
 }

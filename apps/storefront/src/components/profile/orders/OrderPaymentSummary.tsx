@@ -28,18 +28,18 @@ export function OrderPaymentSummary({
       <div className="mb-6 grid grid-cols-2 gap-3 rounded-lg border border-stone-100 bg-stone-50 p-4 text-sm md:grid-cols-3 lg:grid-cols-6">
         <SummaryMetric label="Ara Toplam" value={formatPrice(subtotal)} />
         <SummaryMetric
-          label="Sepet Indirimi"
+          label="Sepet İndirimi"
           value={`-${formatPrice(discountAmount)}`}
           valueClassName="text-rose-600"
         />
         <SummaryMetric label="Kargo" value={formatPrice(shippingCost)} />
         <SummaryMetric
-          label="Siparis Toplami"
+          label="Sipariş Toplamı"
           value={formatPrice(total)}
           valueClassName="font-semibold text-stone-900"
         />
         <SummaryMetric
-          label="Odenen Tutar"
+          label="Ödenen Tutar"
           value={formatPrice(paidAmount)}
           valueClassName="font-semibold text-emerald-700"
         />
@@ -48,7 +48,7 @@ export function OrderPaymentSummary({
           value={
             remainingAmount > 0
               ? `${formatPrice(remainingAmount)} kalan`
-              : "Borc yok"
+              : "Borç yok"
           }
         />
       </div>
@@ -59,7 +59,7 @@ export function OrderPaymentSummary({
     <div className="space-y-2 text-sm">
       <SummaryRow label="Ara Toplam" value={formatPrice(subtotal)} />
       <SummaryRow
-        label="Sepet Indirimi"
+        label="Sepet İndirimi"
         value={`-${formatPrice(discountAmount)}`}
         className="text-rose-600"
       />
@@ -71,13 +71,13 @@ export function OrderPaymentSummary({
         className="font-semibold text-stone-900"
       />
       <SummaryRow
-        label="Odenen"
+        label="Ödenen"
         value={formatPrice(paidAmount)}
         className="text-emerald-700"
       />
       <SummaryRow
         label={getPaymentStatusLabel(paymentStatus)}
-        value={remainingAmount > 0 ? formatPrice(remainingAmount) : "Borc yok"}
+        value={remainingAmount > 0 ? formatPrice(remainingAmount) : "Borç yok"}
       />
     </div>
   );

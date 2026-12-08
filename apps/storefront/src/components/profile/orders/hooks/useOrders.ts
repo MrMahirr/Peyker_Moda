@@ -19,7 +19,7 @@ export function useOrders() {
       const normalizedError =
         caughtError instanceof Error
           ? caughtError
-          : new Error("Siparisler yuklenemedi");
+          : new Error("Siparişler yüklenemedi");
       setError(normalizedError);
       console.error("Failed to fetch orders:", caughtError);
     } finally {

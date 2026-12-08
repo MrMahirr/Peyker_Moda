@@ -89,7 +89,7 @@ export function OrderItemsList({
               className="text-stone-400 hover:text-stone-900 hidden sm:flex"
               onClick={onReviewClick}
             >
-              Urunu Degerlendir
+              Ürünü Değerlendir
             </Button>
           )}
         </div>

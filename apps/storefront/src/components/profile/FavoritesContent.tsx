@@ -19,7 +19,7 @@ export default function FavoritesContent() {
   if (error) {
     return (
       <div className="rounded-xl border border-rose-100 bg-rose-50 p-6 text-center text-sm font-medium text-rose-700">
-        Favoriler yuklenirken bir hata olustu.
+        Favoriler yüklenirken bir hata oluştu.
       </div>
     );
   }

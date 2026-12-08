@@ -27,8 +27,8 @@ export function SizeFilterSection({
         <fieldset className="pt-2">
           <legend className="sr-only">Beden filtresi</legend>
           <div className="grid grid-cols-4 gap-2 p-1">
-            {sizes.map((size) => {
-              const inputId = `${idPrefix}-size-${size}`;
+            {sizes.map((size, index) => {
+              const inputId = `${idPrefix}-size-${index}`;
               return (
                 <div
                   key={size}

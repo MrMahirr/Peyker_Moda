@@ -29,8 +29,8 @@ export function ColorFilterSection({
         <fieldset className="pt-2">
           <legend className="sr-only">Renk filtresi</legend>
           <div className="grid grid-cols-2 gap-2 p-1">
-            {colors.map((color) => {
-              const inputId = `${idPrefix}-color-${color.name}`;
+            {colors.map((color, index) => {
+              const inputId = `${idPrefix}-color-${index}`;
               return (
                 <div
                   key={color.name}

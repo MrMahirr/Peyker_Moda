@@ -1,14 +1,26 @@
 import { registerAs } from '@nestjs/config';
 import {
+  DEFAULT_API_PREFIX,
   DEFAULT_JWT_EXPIRES_IN,
   DEFAULT_JWT_REFRESH_EXPIRES_IN,
+  DEFAULT_CUSTOMER_JWT_EXPIRES_IN,
+  DEFAULT_CUSTOMER_REFRESH_TTL_DAYS,
+  DEFAULT_STOREFRONT_URL,
   DEFAULT_BUSINESS_TIMEZONE,
   DEFAULT_TRUST_PROXY_HOPS,
   ORDER_RESERVATION_HOURS,
 } from './env.validation';
 
+export function buildCustomerRefreshCookiePath(apiPrefix?: string): string {
+  const normalized = (apiPrefix ?? DEFAULT_API_PREFIX)
+    .trim()
+    .replace(/^\/+|\/+$/g, '');
+  return normalized ? `/${normalized}/store/auth` : '/store/auth';
+}
+
 export default registerAs('app', () => {
   const port = parseInt(process.env.PORT || '3000', 10);
+  const apiPrefix = process.env.API_PREFIX?.trim() || DEFAULT_API_PREFIX;
   const parsedTrustProxyHops =
     process.env.TRUST_PROXY_HOPS !== undefined &&
     process.env.TRUST_PROXY_HOPS.trim() !== ''
@@ -22,13 +34,14 @@ export default registerAs('app', () => {
   return {
     nodeEnv: process.env.NODE_ENV || 'development',
     port,
-    apiPrefix: process.env.API_PREFIX || 'api',
+    apiPrefix,
+    customerRefreshCookiePath: buildCustomerRefreshCookiePath(apiPrefix),
     trustProxyHops,
     apiPublicUrl: (
       process.env.API_PUBLIC_URL?.trim() || `http://localhost:${port}`
     ).replace(/\/+$/, ''),
     storefrontUrl: (
-      process.env.STOREFRONT_URL?.trim() || 'http://localhost:3500'
+      process.env.STOREFRONT_URL?.trim() || DEFAULT_STOREFRONT_URL
     ).replace(/\/+$/, ''),
 
     // CORS
@@ -39,6 +52,15 @@ export default registerAs('app', () => {
     jwtExpiresIn: process.env.JWT_EXPIRES_IN || DEFAULT_JWT_EXPIRES_IN,
     jwtRefreshExpiresIn:
       process.env.JWT_REFRESH_EXPIRES_IN || DEFAULT_JWT_REFRESH_EXPIRES_IN,
+    customerJwtSecret: process.env.CUSTOMER_JWT_SECRET,
+    customerJwtExpiresIn:
+      process.env.CUSTOMER_JWT_EXPIRES_IN?.trim() ||
+      DEFAULT_CUSTOMER_JWT_EXPIRES_IN,
+    customerRefreshTtlDays:
+      Number.isInteger(Number(process.env.CUSTOMER_REFRESH_TTL_DAYS)) &&
+      Number(process.env.CUSTOMER_REFRESH_TTL_DAYS) > 0
+        ? Number(process.env.CUSTOMER_REFRESH_TTL_DAYS)
+        : DEFAULT_CUSTOMER_REFRESH_TTL_DAYS,
 
     // File uploads
     uploadPath: process.env.UPLOAD_PATH || './uploads',

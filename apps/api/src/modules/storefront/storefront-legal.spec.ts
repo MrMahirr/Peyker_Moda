@@ -36,6 +36,7 @@ import {
 import { LegalDocumentBuilderService } from '../legal/legal-document-builder.service';
 import { StorefrontController } from './storefront.controller';
 import { StorefrontService } from './storefront.service';
+import { CustomerAuthService } from './auth/customer-auth.service';
 import { toPublicCustomer } from './storefront.mappers';
 import {
   CheckoutDto,
@@ -321,12 +322,14 @@ describe('F2 Legal Consents, Company Info, Contract Snapshot & Customer Permissi
 
   describe('StorefrontService — checkout consent, contract endpoint, register/google/profile consents', () => {
     let service: StorefrontService;
+    let authService: CustomerAuthService;
     let tx: {
       order: { findUnique: jest.Mock; create: jest.Mock };
       customer: {
         findUnique: jest.Mock;
         findFirst: jest.Mock;
         create: jest.Mock;
+        update: jest.Mock;
       };
       variant: { updateMany: jest.Mock };
       $executeRaw: jest.Mock;
@@ -342,7 +345,10 @@ describe('F2 Legal Consents, Company Info, Contract Snapshot & Customer Permissi
       order: { findFirst: jest.Mock; findMany: jest.Mock };
       $transaction: jest.Mock;
     };
-    let emailService: { sendOrderConfirmation: jest.Mock };
+    let emailService: {
+      sendOrderConfirmation: jest.Mock;
+      sendCustomerEmailVerification: jest.Mock;
+    };
     let companyInfoService: { getCompanyInfo: jest.Mock };
     let configService: { get: jest.Mock };
     let jwtService: { sign: jest.Mock };
@@ -367,7 +373,12 @@ describe('F2 Legal Consents, Company Info, Contract Snapshot & Customer Permissi
             .fn()
             .mockResolvedValue({ id: 'cust-1', email: 'cust@example.com' }),
           findFirst: jest.fn().mockResolvedValue(null),
-          create: jest.fn().mockResolvedValue({ id: 'cust-guest' }),
+          create: jest.fn(({ data }) =>
+            Promise.resolve({ id: 'cust-guest', ...data }),
+          ),
+          update: jest.fn(({ where, data }) =>
+            Promise.resolve({ id: where.id, ...data }),
+          ),
         },
         variant: {
           updateMany: jest.fn().mockResolvedValue({ count: 1 }),
@@ -421,6 +432,7 @@ describe('F2 Legal Consents, Company Info, Contract Snapshot & Customer Permissi
 
       emailService = {
         sendOrderConfirmation: jest.fn().mockResolvedValue(true),
+        sendCustomerEmailVerification: jest.fn().mockResolvedValue(true),
       };
       companyInfoService = {
         getCompanyInfo: jest.fn().mockResolvedValue(fullCompanyInfo),
@@ -471,6 +483,25 @@ describe('F2 Legal Consents, Company Info, Contract Snapshot & Customer Permissi
           }),
         } as unknown as ShippingSettingsService,
         companyInfoService as unknown as CompanyInfoService,
+      );
+
+      authService = new CustomerAuthService(
+        prisma as unknown as PrismaService,
+        configService as any,
+        emailService as any,
+        {
+          createSession: jest.fn().mockResolvedValue({
+            sessionId: 'sess-1',
+            accessToken: 'mock-jwt',
+            refreshToken: 'mock-rt',
+          }),
+        } as any,
+        {
+          createToken: jest.fn().mockResolvedValue({
+            rawToken: 'verify-tok',
+            expiresAt: new Date(Date.now() + 86400000),
+          }),
+        } as any,
       );
     });
 
@@ -769,9 +800,9 @@ describe('F2 Legal Consents, Company Info, Contract Snapshot & Customer Permissi
       expect(orders[1].hasContract).toBe(false);
     });
 
-    it('registerCustomer enforces kvkkAcknowledged and persists marketingConsent with register channel', async () => {
+    it('register enforces kvkkAcknowledged and persists marketingConsent with register channel', async () => {
       await expect(
-        service.registerCustomer({
+        authService.register({
           firstName: 'Ayşe',
           lastName: 'Yılmaz',
           email: 'ayse@example.com',
@@ -782,7 +813,7 @@ describe('F2 Legal Consents, Company Info, Contract Snapshot & Customer Permissi
         'Kişisel verilerin işlenmesine ilişkin aydınlatma metnini okuduğunuzu onaylamalısınız.',
       );
 
-      await service.registerCustomer({
+      await authService.register({
         firstName: 'Ayşe',
         lastName: 'Yılmaz',
         email: 'ayse@example.com',
@@ -791,7 +822,7 @@ describe('F2 Legal Consents, Company Info, Contract Snapshot & Customer Permissi
         marketingConsent: true,
       });
 
-      const createData = prisma.customer.create.mock.calls[0][0].data;
+      const createData = tx.customer.create.mock.calls[0][0].data;
       expect(createData.kvkkAcknowledgedAt).toBeInstanceOf(Date);
       expect(createData.marketingConsent).toBe(true);
       expect(createData.marketingConsentAt).toBeInstanceOf(Date);
@@ -815,21 +846,24 @@ describe('F2 Legal Consents, Company Info, Contract Snapshot & Customer Permissi
         );
 
       try {
-        prisma.customer.findUnique.mockResolvedValueOnce(null);
-        prisma.customer.findFirst.mockResolvedValueOnce(null);
-        prisma.customer.findFirst.mockResolvedValueOnce(null);
+        tx.customer.findUnique.mockResolvedValueOnce(null);
+        tx.customer.findFirst.mockResolvedValueOnce(null);
+        tx.customer.findFirst.mockResolvedValueOnce(null);
+        tx.customer.findFirst.mockResolvedValueOnce(null);
 
-        const res = await service.loginGoogle({
+        const res = await authService.loginGoogle({
           idToken: 'valid-token',
           marketingConsent: true,
         });
 
-        const createData = prisma.customer.create.mock.calls[0][0].data;
+        const createData = tx.customer.create.mock.calls[0][0].data;
         expect(createData.kvkkAcknowledgedAt).toBeInstanceOf(Date);
+        expect(createData.emailVerifiedAt).toBeInstanceOf(Date);
         expect(createData.marketingConsent).toBe(true);
         expect(createData.marketingConsentAt).toBeInstanceOf(Date);
         expect(createData.marketingConsentChannel).toBe('register');
-        expect(res.user.marketingConsent).toBe(true);
+        expect(res.customer.marketingConsent).toBe(true);
+        expect(res.customer.emailVerified).toBe(true);
       } finally {
         verifySpy.mockRestore();
       }
@@ -853,61 +887,66 @@ describe('F2 Legal Consents, Company Info, Contract Snapshot & Customer Permissi
 
       try {
         // Case 1: existing account has kvkkAcknowledgedAt = null
-        prisma.customer.findUnique.mockResolvedValueOnce(null);
-        prisma.customer.findFirst.mockResolvedValueOnce({
+        tx.customer.findUnique.mockResolvedValueOnce(null);
+        tx.customer.findFirst.mockResolvedValueOnce({
           id: 'cust-existing-1',
           email: 'existing@example.com',
           firstName: 'Deniz',
           lastName: 'Kaya',
           googleId: null,
           kvkkAcknowledgedAt: null,
+          emailVerifiedAt: null,
           isActive: true,
           marketingConsent: false,
         });
-        prisma.customer.update.mockResolvedValueOnce({
+        tx.customer.update.mockResolvedValueOnce({
           id: 'cust-existing-1',
           email: 'existing@example.com',
           firstName: 'Deniz',
           lastName: 'Kaya',
           googleId: 'google-sub-link',
           kvkkAcknowledgedAt: new Date(),
+          emailVerifiedAt: new Date(),
           isActive: true,
           marketingConsent: false,
         });
 
-        await service.loginGoogle({ idToken: 'valid-token-1' });
+        await authService.loginGoogle({ idToken: 'valid-token-1' });
 
-        const firstUpdateData = prisma.customer.update.mock.calls[0][0].data;
+        const firstUpdateData = tx.customer.update.mock.calls[0][0].data;
         expect(firstUpdateData.googleId).toBe('google-sub-link');
         expect(firstUpdateData.kvkkAcknowledgedAt).toBeInstanceOf(Date);
+        expect(firstUpdateData.emailVerifiedAt).toBeInstanceOf(Date);
 
-        // Case 2: existing account already has kvkkAcknowledgedAt
+        // Case 2: existing account already has kvkkAcknowledgedAt and emailVerifiedAt
         const existingAck = new Date('2026-01-15T10:00:00.000Z');
-        prisma.customer.findUnique.mockResolvedValueOnce(null);
-        prisma.customer.findFirst.mockResolvedValueOnce({
+        tx.customer.findUnique.mockResolvedValueOnce(null);
+        tx.customer.findFirst.mockResolvedValueOnce({
           id: 'cust-existing-2',
           email: 'existing@example.com',
           firstName: 'Deniz',
           lastName: 'Kaya',
           googleId: null,
           kvkkAcknowledgedAt: existingAck,
+          emailVerifiedAt: existingAck,
           isActive: true,
           marketingConsent: false,
         });
-        prisma.customer.update.mockResolvedValueOnce({
+        tx.customer.update.mockResolvedValueOnce({
           id: 'cust-existing-2',
           email: 'existing@example.com',
           firstName: 'Deniz',
           lastName: 'Kaya',
           googleId: 'google-sub-link',
           kvkkAcknowledgedAt: existingAck,
+          emailVerifiedAt: existingAck,
           isActive: true,
           marketingConsent: false,
         });
 
-        await service.loginGoogle({ idToken: 'valid-token-2' });
+        await authService.loginGoogle({ idToken: 'valid-token-2' });
 
-        const secondUpdateData = prisma.customer.update.mock.calls[1][0].data;
+        const secondUpdateData = tx.customer.update.mock.calls[1][0].data;
         expect(secondUpdateData).toEqual({ googleId: 'google-sub-link' });
       } finally {
         verifySpy.mockRestore();
@@ -982,6 +1021,8 @@ describe('F2 Legal Consents, Company Info, Contract Snapshot & Customer Permissi
         lastName: 'Yılmaz',
         email: null,
         phone: null,
+        emailVerified: false,
+        hasPassword: false,
         marketingConsent: true,
       });
     });

@@ -3,27 +3,30 @@
 import { Suspense, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { motion } from "framer-motion";
-import { Mail, Lock, Eye, EyeOff, Loader2 } from "lucide-react";
+import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
-import { GoogleSignInSection } from "@/components/auth/GoogleSignInSection";
-import Header from "@/components/layout/Header";
-import Footer from "@/components/layout/Footer";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { storeApi } from "@/lib/api";
-import { setAuthSession } from "@/lib/api/authStorage";
+import {
+  AuthAlert,
+  AuthPageShell,
+  AuthSubmitButton,
+  EmailInputField,
+  GoogleSignInSection,
+  PasswordInputField,
+} from "@/components/auth";
+import { useAuth } from "@/lib/auth/AuthProvider";
 import { getSafeRedirectPath } from "@/lib/utils/safeRedirect";
 
 const getErrorMessage = (error: unknown, fallback: string) => {
-  return error instanceof Error ? error.message : fallback;
+  return error instanceof Error && error.message ? error.message : fallback;
 };
 
 function LoginPageContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
+  const { login, loginWithGoogle } = useAuth();
   const returnUrl = searchParams.get("returnUrl");
+  const resetSuccess = searchParams.get("reset") === "success";
+  const registeredSuccess = searchParams.get("registered") === "true";
 
   const resolvePostLoginPath = () => {
     const storedRedirect =
@@ -38,7 +41,6 @@ function LoginPageContent() {
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
 
@@ -46,15 +48,9 @@ function LoginPageContent() {
     setError("");
     setLoading(true);
     try {
-      const result = await storeApi.loginGoogle(credential);
-      if (result.accessToken) {
-        setAuthSession(result.accessToken, result.user);
-        toast.success("Başarıyla giriş yapıldı!");
-        const safePath = resolvePostLoginPath();
-        setTimeout(() => {
-          router.replace(safePath);
-        }, 1000);
-      }
+      await loginWithGoogle(credential);
+      toast.success("Başarıyla giriş yapıldı!");
+      router.replace(resolvePostLoginPath());
     } catch (err: unknown) {
       setError(
         getErrorMessage(
@@ -73,138 +69,81 @@ function LoginPageContent() {
     setLoading(true);
 
     try {
-      const result = await storeApi.login(email, password);
-      if (result.accessToken) {
-        setAuthSession(result.accessToken, result.user);
-        toast.success("Başarıyla giriş yapıldı!");
-        const safePath = resolvePostLoginPath();
-        setTimeout(() => {
-          router.replace(safePath);
-        }, 1000);
-      }
+      await login(email.trim(), password);
+      toast.success("Başarıyla giriş yapıldı!");
+      router.replace(resolvePostLoginPath());
     } catch (err: unknown) {
-      setError(
-        getErrorMessage(
-          err,
-          "Giriş başarısız. Lütfen bilgilerinizi kontrol edin.",
-        ),
-      );
+      setError(getErrorMessage(err, "E-posta veya şifre hatalı."));
     } finally {
       setLoading(false);
     }
   };
 
   return (
-    <div className="min-h-screen bg-stone-50 font-sans text-stone-900">
-      <Header />
+    <AuthPageShell title="Hoş Geldiniz" subtitle="Hesabınıza giriş yapın">
+      {resetSuccess && !error && (
+        <AuthAlert variant="success">
+          Şifreniz başarıyla güncellendi. Yeni şifrenizle giriş yapabilirsiniz.
+        </AuthAlert>
+      )}
 
-      <main className="container mx-auto px-4 py-24 md:py-32">
-        <motion.div
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          className="mx-auto max-w-md"
-        >
-          <div className="rounded-2xl border border-stone-100 bg-white p-8 shadow-lg">
-            <div className="mb-8 text-center">
-              <h1 className="mb-2 font-serif text-3xl font-bold text-stone-900">
-                Hoş Geldiniz
-              </h1>
-              <p className="text-stone-500">Hesabınıza giriş yapın</p>
-            </div>
+      {registeredSuccess && !resetSuccess && !error && (
+        <AuthAlert variant="success">
+          Hesabınız oluşturuldu. Doğrulama e-postası gönderdik, giriş
+          yapabilirsiniz.
+        </AuthAlert>
+      )}
 
-            {error && (
-              <div className="mb-6 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-600">
-                {error}
-              </div>
-            )}
+      {error && <AuthAlert variant="error">{error}</AuthAlert>}
 
-            <form onSubmit={handleSubmit} className="space-y-5">
-              <div className="space-y-2">
-                <Label htmlFor="email">E-posta Adresi</Label>
-                <div className="relative">
-                  <Mail className="absolute top-1/2 left-3 h-5 w-5 -translate-y-1/2 text-stone-400" />
-                  <Input
-                    id="email"
-                    type="email"
-                    placeholder="ornek@email.com"
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    className="h-12 border-stone-200 bg-stone-50 pl-10"
-                    required
-                  />
-                </div>
-              </div>
+      <form onSubmit={handleSubmit} className="space-y-5">
+        <EmailInputField
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
+          disabled={loading}
+        />
 
-              <div className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <Label htmlFor="password">Şifre</Label>
-                </div>
-                <div className="relative">
-                  <Lock className="absolute top-1/2 left-3 h-5 w-5 -translate-y-1/2 text-stone-400" />
-                  <Input
-                    id="password"
-                    type={showPassword ? "text" : "password"}
-                    placeholder="••••••••"
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    className="h-12 border-stone-200 bg-stone-50 pr-10 pl-10"
-                    required
-                  />
-                  <button
-                    type="button"
-                    aria-label={
-                      showPassword ? "Şifreyi gizle" : "Şifreyi göster"
-                    }
-                    onClick={() => setShowPassword(!showPassword)}
-                    className="absolute top-1/2 right-3 -translate-y-1/2 text-stone-400 hover:text-stone-600"
-                  >
-                    {showPassword ? (
-                      <EyeOff className="h-5 w-5" />
-                    ) : (
-                      <Eye className="h-5 w-5" />
-                    )}
-                  </button>
-                </div>
-              </div>
+        <PasswordInputField
+          id="password"
+          label="Şifre"
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+          autoComplete="current-password"
+          disabled={loading}
+          rightHeaderSlot={
+            <Link
+              href="/sifremi-unuttum"
+              className="rounded-sm text-sm font-medium text-amber-700 transition-colors hover:text-amber-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500"
+            >
+              Şifremi unuttum
+            </Link>
+          }
+        />
 
-              <Button
-                type="submit"
-                className="h-12 w-full bg-stone-900 text-lg font-medium text-white hover:bg-amber-600"
-                disabled={loading}
-              >
-                {loading ? (
-                  <>
-                    <Loader2 className="mr-2 h-5 w-5 animate-spin" />
-                    Giriş yapılıyor...
-                  </>
-                ) : (
-                  "Giriş Yap"
-                )}
-              </Button>
-            </form>
+        <AuthSubmitButton
+          loading={loading}
+          loadingLabel="Giriş yapılıyor..."
+          label="Giriş Yap"
+        />
+      </form>
 
-            <GoogleSignInSection
-              buttonText="signin_with"
-              onCredential={handleGoogleCredential}
-            />
+      <GoogleSignInSection
+        buttonText="signin_with"
+        onCredential={handleGoogleCredential}
+      />
 
-            <div className="mt-8 text-center">
-              <p className="text-stone-500">
-                Hesabınız yok mu?{" "}
-                <Link
-                  href="/kayit"
-                  className="font-medium text-amber-600 hover:text-amber-700"
-                >
-                  Kayıt Ol
-                </Link>
-              </p>
-            </div>
-          </div>
-        </motion.div>
-      </main>
-
-      <Footer />
-    </div>
+      <div className="mt-8 text-center">
+        <p className="text-stone-500">
+          Hesabınız yok mu?{" "}
+          <Link
+            href="/kayit"
+            className="font-medium text-amber-600 hover:text-amber-700"
+          >
+            Kayıt Ol
+          </Link>
+        </p>
+      </div>
+    </AuthPageShell>
   );
 }
 

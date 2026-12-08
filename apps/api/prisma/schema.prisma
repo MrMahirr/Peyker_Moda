@@ -216,18 +216,21 @@ model Customer {
   loyaltyPoints Int               @default(0)
   loyaltyTierId String?
   password                String?
-  googleId                String?           @unique
+  googleId                String?             @unique
+  emailVerifiedAt         DateTime?
   kvkkAcknowledgedAt      DateTime?
-  marketingConsent        Boolean           @default(false)
+  marketingConsent        Boolean             @default(false)
   marketingConsentAt      DateTime?
   marketingConsentChannel String?
   addresses               CustomerAddress[]
-  customerNotes CustomerNote[]
-  group         CustomerGroup?    @relation(fields: [groupId], references: [id])
-  loyaltyTier   LoyaltyTier?      @relation(fields: [loyaltyTierId], references: [id])
-  favorites     Favorite[]
-  heldSales     HeldSale[]
-  orders        Order[]
+  authTokens              CustomerAuthToken[]
+  customerNotes           CustomerNote[]
+  group                   CustomerGroup?      @relation(fields: [groupId], references: [id])
+  loyaltyTier             LoyaltyTier?        @relation(fields: [loyaltyTierId], references: [id])
+  favorites               Favorite[]
+  heldSales               HeldSale[]
+  orders                  Order[]
+  sessions                CustomerSession[]
 
   @@index([groupId])
   @@index([email])
@@ -253,6 +256,40 @@ model CustomerAddress {
 
   @@index([customerId])
   @@map("customer_addresses")
+}
+
+model CustomerSession {
+  id                 String    @id @default(uuid())
+  customerId         String
+  refreshTokenHash   String    @unique
+  previousTokenHash  String?   @unique
+  rotatedAt          DateTime?
+  displacedTokenHash String?   @unique
+  displacedAt        DateTime?
+  expiresAt          DateTime
+  revokedAt          DateTime?
+  userAgent          String?   @db.VarChar(300)
+  ip                 String?
+  createdAt          DateTime  @default(now())
+  lastUsedAt         DateTime  @default(now())
+  customer           Customer  @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  @@index([customerId])
+  @@map("customer_sessions")
+}
+
+model CustomerAuthToken {
+  id         String                @id @default(uuid())
+  customerId String
+  type       CustomerAuthTokenType
+  tokenHash  String                @unique
+  expiresAt  DateTime
+  usedAt     DateTime?
+  createdAt  DateTime              @default(now())
+  customer   Customer              @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  @@index([customerId, type])
+  @@map("customer_auth_tokens")
 }
 
 model Favorite {
@@ -943,4 +980,9 @@ enum CheckStatus {
   CASHED
   BOUNCED
   RETURNED
+}
+
+enum CustomerAuthTokenType {
+  PASSWORD_RESET
+  EMAIL_VERIFY
 }

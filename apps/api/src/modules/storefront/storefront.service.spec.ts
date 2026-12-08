@@ -39,6 +39,9 @@ import {
   buildCompanyInfo,
 } from '../settings/company-info.service';
 import { StorefrontController } from './storefront.controller';
+import { StorefrontAuthController } from './auth/storefront-auth.controller';
+import { CustomerAuthService } from './auth/customer-auth.service';
+import { CUSTOMER_LOGIN_INVALID_MESSAGE } from './auth/customer-auth.constants';
 import { CustomerJwtStrategy } from './strategies/customer-jwt.strategy';
 import {
   CUSTOMER_AUTH_SELECT,
@@ -95,12 +98,14 @@ const VALID_LEGAL_CONSENT = {
 
 describe('StorefrontService - listing/detail/cart/checkout pricing, group price lists & card guard', () => {
   let service: StorefrontService;
+  let authService: CustomerAuthService;
   let tx: {
     order: { findUnique: jest.Mock; create: jest.Mock };
     customer: {
       findUnique: jest.Mock;
       findFirst: jest.Mock;
       create: jest.Mock;
+      update: jest.Mock;
     };
     variant: { updateMany: jest.Mock };
     $executeRaw: jest.Mock;
@@ -127,6 +132,9 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
       findFirst: jest.Mock;
       update: jest.Mock;
       create: jest.Mock;
+    };
+    customerSession: {
+      findUnique: jest.Mock;
     };
     customerAddress: {
       count: jest.Mock;
@@ -179,6 +187,7 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
         findUnique: jest.fn().mockResolvedValue(null),
         findFirst: jest.fn().mockResolvedValue({ id: 'cust-1' }),
         create: jest.fn().mockResolvedValue({ id: 'cust-new' }),
+        update: jest.fn(),
       },
       variant: {
         updateMany: jest.fn().mockResolvedValue({ count: 1 }),
@@ -211,6 +220,9 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
         findFirst: jest.fn().mockResolvedValue(null),
         update: jest.fn(),
         create: jest.fn(),
+      },
+      customerSession: {
+        findUnique: jest.fn().mockResolvedValue(null),
       },
       customerAddress: {
         count: jest.fn().mockResolvedValue(0),
@@ -316,6 +328,40 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
       undefined,
       shippingSettingsService as unknown as ShippingSettingsService,
       companyInfoService as unknown as CompanyInfoService,
+    );
+
+    authService = new CustomerAuthService(
+      prisma as unknown as PrismaService,
+      configService as any,
+      {
+        sendCustomerEmailVerification: jest.fn().mockResolvedValue(true),
+        sendCustomerPasswordReset: jest.fn().mockResolvedValue(true),
+        sendCustomerSecurityPasswordResetNotice: jest
+          .fn()
+          .mockResolvedValue(true),
+      } as any,
+      {
+        createSession: jest.fn().mockResolvedValue({
+          sessionId: 'sess-1',
+          accessToken: 'mock-jwt-token',
+          refreshToken: 'mock-refresh-token',
+        }),
+        hasCustomerPassword: jest.fn().mockResolvedValue(true),
+        revokeAllForCustomer: jest.fn().mockResolvedValue(undefined),
+        deleteAllForCustomer: jest.fn().mockResolvedValue(undefined),
+      } as any,
+      {
+        createToken: jest.fn().mockResolvedValue({
+          rawToken: 'verify-tok',
+          expiresAt: new Date(Date.now() + 86400000),
+        }),
+        createTokenIfWithinLimit: jest.fn().mockResolvedValue({
+          rawToken: 'verify-tok',
+          expiresAt: new Date(Date.now() + 86400000),
+        }),
+        invalidateUnusedTokens: jest.fn().mockResolvedValue(undefined),
+        deleteAllForCustomer: jest.fn().mockResolvedValue(undefined),
+      } as any,
     );
   });
 
@@ -1512,31 +1558,52 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
     it('A1 - CustomerJwtStrategy uses explicit select and /store/auth/me + profile return only public customer fields', async () => {
       const strategy = new CustomerJwtStrategy(
         {
-          get: jest.fn().mockReturnValue('test-secret'),
+          get: jest
+            .fn()
+            .mockReturnValue('customer-test-secret-long-enough-32-chars'),
         } as unknown as ConfigService,
         prisma as unknown as PrismaService,
       );
 
-      prisma.customer.findUnique.mockResolvedValueOnce({
-        id: 'cust-1',
-        email: 'ayse@example.com',
-        firstName: 'Ayşe',
-        lastName: 'Yılmaz',
-        phone: '05551234567',
-        isActive: true,
-        groupId: 'grp-vip',
+      prisma.customerSession.findUnique.mockResolvedValueOnce({
+        id: 'sess-1',
+        customerId: 'cust-1',
+        revokedAt: null,
+        expiresAt: new Date(Date.now() + 60_000),
+        createdAt: new Date(Date.now() - 10_000),
+        customer: {
+          id: 'cust-1',
+          email: 'ayse@example.com',
+          firstName: 'Ayşe',
+          lastName: 'Yılmaz',
+          phone: '05551234567',
+          isActive: true,
+          groupId: 'grp-vip',
+          marketingConsent: false,
+          emailVerifiedAt: new Date('2026-01-01T00:00:00.000Z'),
+        },
       });
 
       const validated = await strategy.validate({
         sub: 'cust-1',
-        email: 'ayse@example.com',
-        type: 'CUSTOMER',
+        typ: 'customer',
+        sid: 'sess-1',
       });
 
-      expect(prisma.customer.findUnique).toHaveBeenCalledWith({
-        where: { id: 'cust-1' },
-        select: CUSTOMER_AUTH_SELECT,
+      expect(prisma.customerSession.findUnique).toHaveBeenCalledWith({
+        where: { id: 'sess-1' },
+        select: {
+          id: true,
+          customerId: true,
+          revokedAt: true,
+          expiresAt: true,
+          createdAt: true,
+          customer: {
+            select: CUSTOMER_AUTH_SELECT,
+          },
+        },
       });
+      expect(prisma.customer.findUnique).not.toHaveBeenCalled();
       expect(validated).toEqual({
         id: 'cust-1',
         email: 'ayse@example.com',
@@ -1545,10 +1612,18 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
         phone: '05551234567',
         isActive: true,
         groupId: 'grp-vip',
+        marketingConsent: false,
+        emailVerified: true,
+        sessionId: 'sess-1',
       });
+      expect(validated).not.toHaveProperty('password');
 
       // /store/auth/me must NEVER leak password, googleId, notes, groupId, totalSpent, loyaltyPoints
-      const controller = new StorefrontController(service);
+      const controller = new StorefrontAuthController(
+        authService,
+        {} as any,
+        service,
+      );
       const profile = await controller.getProfile({
         user: {
           ...validated,
@@ -1558,7 +1633,7 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
           totalSpent: 9999,
           loyaltyPoints: 500,
         },
-      });
+      } as any);
 
       expect(profile).toEqual({
         id: 'cust-1',
@@ -1566,6 +1641,8 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
         lastName: 'Yılmaz',
         email: 'ayse@example.com',
         phone: '05551234567',
+        emailVerified: true,
+        hasPassword: true,
         marketingConsent: false,
       });
       expect(profile).not.toHaveProperty('password');
@@ -1589,6 +1666,7 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
         email: 'ayse@example.com',
         phone: '05551234567',
         password: '$2a$12$hashedpassword',
+        emailVerifiedAt: null,
         googleId: 'google-sub-123',
         notes: 'secret',
         totalSpent: 500,
@@ -1605,6 +1683,8 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
         lastName: 'Yılmaz',
         email: 'ayse@example.com',
         phone: '05551234567',
+        emailVerified: false,
+        hasPassword: true,
         marketingConsent: false,
       });
     });
@@ -1973,13 +2053,13 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
         );
 
         await expect(
-          service.loginGoogle({ idToken: 'unverified-token' }),
+          authService.loginGoogle({ idToken: 'unverified-token' }),
         ).rejects.toThrow(
           new UnauthorizedException(
             'Google hesabınızın e-posta adresi doğrulanmamış.',
           ),
         );
-        expect(prisma.customer.findFirst).not.toHaveBeenCalled();
+        expect(tx.customer.findFirst).not.toHaveBeenCalled();
 
         // Missing email_verified also rejected
         verifySpy.mockImplementationOnce(
@@ -1993,9 +2073,9 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
         );
 
         await expect(
-          service.loginGoogle({ idToken: 'missing-verified-token' }),
+          authService.loginGoogle({ idToken: 'missing-verified-token' }),
         ).rejects.toThrow(UnauthorizedException);
-        expect(prisma.customer.findFirst).not.toHaveBeenCalled();
+        expect(tx.customer.findFirst).not.toHaveBeenCalled();
 
         // Verified email succeeds and returns public customer projection
         verifySpy.mockImplementationOnce(
@@ -2010,7 +2090,7 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
               }),
             }) as any,
         );
-        prisma.customer.findFirst.mockResolvedValueOnce({
+        tx.customer.findUnique.mockResolvedValueOnce({
           id: 'cust-g-1',
           email: 'verified@example.com',
           googleId: 'google-3',
@@ -2019,22 +2099,27 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
           phone: null,
           isActive: true,
           password: 'hashed-password',
+          emailVerifiedAt: new Date(),
           notes: 'secret',
           totalSpent: 1000,
         });
 
-        const res = await service.loginGoogle({ idToken: 'verified-token' });
+        const res = await authService.loginGoogle({
+          idToken: 'verified-token',
+        });
         expect(res.accessToken).toBe('mock-jwt-token');
-        expect(res.user).toEqual({
+        expect(res.customer).toEqual({
           id: 'cust-g-1',
           firstName: 'Ayşe',
           lastName: 'Kaya',
           email: 'verified@example.com',
           phone: null,
+          emailVerified: true,
+          hasPassword: true,
           marketingConsent: false,
         });
-        expect(res.user).not.toHaveProperty('password');
-        expect(res.user).not.toHaveProperty('notes');
+        expect(res.customer).not.toHaveProperty('password');
+        expect(res.customer).not.toHaveProperty('notes');
       } finally {
         verifySpy.mockRestore();
       }
@@ -3955,11 +4040,21 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
       ).rejects.toThrow(new NotFoundException(TRACK_ORDER_NOT_FOUND_MESSAGE));
     });
 
-    it('Item 7: registerCustomer, loginCustomer, and loginGoogle normalize emails with trim().toLowerCase() and query case-insensitively', async () => {
-      // registerCustomer
-      prisma.customer.findFirst.mockResolvedValueOnce(null);
-      prisma.customer.create.mockResolvedValueOnce({ id: 'cust-reg-1' });
-      await service.registerCustomer({
+    it('Item 7: register, login, and loginGoogle normalize emails with trim().toLowerCase() and query case-insensitively', async () => {
+      // register
+      tx.customer.findFirst.mockResolvedValueOnce(null); // registered email check
+      tx.customer.findFirst.mockResolvedValueOnce(null); // guest email check
+      tx.customer.create.mockResolvedValueOnce({
+        id: 'cust-reg-1',
+        firstName: 'Ayşe',
+        lastName: 'Yılmaz',
+        email: 'ayse.yilmaz@example.com',
+        phone: null,
+        password: 'hash',
+        emailVerifiedAt: null,
+        marketingConsent: false,
+      });
+      await authService.register({
         firstName: ' Ayşe ',
         lastName: ' Yılmaz ',
         email: '  Ayse.Yilmaz@Example.COM  ',
@@ -3967,12 +4062,14 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
         kvkkAcknowledged: true,
       });
 
-      expect(prisma.customer.findFirst).toHaveBeenCalledWith({
+      expect(tx.customer.findFirst).toHaveBeenCalledWith({
         where: {
           email: { equals: 'ayse.yilmaz@example.com', mode: 'insensitive' },
+          OR: [{ password: { not: null } }, { googleId: { not: null } }],
         },
+        select: { id: true },
       });
-      expect(prisma.customer.create).toHaveBeenCalledWith(
+      expect(tx.customer.create).toHaveBeenCalledWith(
         expect.objectContaining({
           data: expect.objectContaining({
             firstName: 'Ayşe',
@@ -3982,11 +4079,11 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
         }),
       );
 
-      // loginCustomer queries case-insensitively
+      // login queries case-insensitively
       prisma.customer.findFirst.mockResolvedValueOnce(null);
       prisma.customer.findFirst.mockResolvedValueOnce(null);
       await expect(
-        service.loginCustomer({
+        authService.login({
           email: '  AYSE.YILMAZ@EXAMPLE.COM ',
           password: 'Password123!',
         } as CustomerLoginDto),
@@ -4015,10 +4112,11 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
               }),
             }) as any,
         );
-        prisma.customer.findUnique.mockResolvedValueOnce(null);
-        prisma.customer.findFirst.mockResolvedValueOnce(null);
-        prisma.customer.findFirst.mockResolvedValueOnce(null);
-        prisma.customer.create.mockResolvedValueOnce({
+        tx.customer.findUnique.mockResolvedValueOnce(null);
+        tx.customer.findFirst.mockResolvedValueOnce(null);
+        tx.customer.findFirst.mockResolvedValueOnce(null);
+        tx.customer.findFirst.mockResolvedValueOnce(null);
+        tx.customer.create.mockResolvedValueOnce({
           id: 'cust-g-norm',
           email: 'google.user@example.com',
           googleId: 'google-norm-1',
@@ -4026,14 +4124,15 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
           lastName: 'Arslan',
           phone: null,
           isActive: true,
+          emailVerifiedAt: new Date(),
           marketingConsent: false,
         });
 
-        await service.loginGoogle({ idToken: 'valid-token' });
-        expect(prisma.customer.findUnique).toHaveBeenCalledWith({
+        await authService.loginGoogle({ idToken: 'valid-token' });
+        expect(tx.customer.findUnique).toHaveBeenCalledWith({
           where: { googleId: 'google-norm-1' },
         });
-        expect(prisma.customer.findFirst).toHaveBeenCalledWith({
+        expect(tx.customer.findFirst).toHaveBeenCalledWith({
           where: {
             email: {
               equals: 'google.user@example.com',
@@ -4044,7 +4143,7 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
           },
           orderBy: { createdAt: 'asc' },
         });
-        expect(prisma.customer.create).toHaveBeenCalledWith(
+        expect(tx.customer.create).toHaveBeenCalledWith(
           expect.objectContaining({
             data: expect.objectContaining({
               email: 'google.user@example.com',
@@ -4380,7 +4479,7 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
               }),
             }) as any,
         );
-        prisma.customer.findUnique.mockResolvedValueOnce({
+        tx.customer.findUnique.mockResolvedValueOnce({
           id: 'cust-google-real',
           email: 'ayse@example.com',
           googleId: 'google-sub-existing',
@@ -4388,16 +4487,17 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
           lastName: 'Yılmaz',
           phone: null,
           isActive: true,
+          emailVerifiedAt: new Date(),
           marketingConsent: false,
         });
 
-        const directRes = await service.loginGoogle({ idToken: 'tok-1' });
-        expect(directRes.user.id).toBe('cust-google-real');
-        expect(prisma.customer.findUnique).toHaveBeenCalledWith({
+        const directRes = await authService.loginGoogle({ idToken: 'tok-1' });
+        expect(directRes.customer.id).toBe('cust-google-real');
+        expect(tx.customer.findUnique).toHaveBeenCalledWith({
           where: { googleId: 'google-sub-existing' },
         });
-        expect(prisma.customer.findFirst).not.toHaveBeenCalled();
-        expect(prisma.customer.update).not.toHaveBeenCalled();
+        expect(tx.customer.findFirst).not.toHaveBeenCalled();
+        expect(tx.customer.update).not.toHaveBeenCalled();
 
         // 2) No googleId match -> prioritizes password!=null & googleId=null ordered by createdAt asc
         verifySpy.mockImplementationOnce(
@@ -4412,8 +4512,8 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
               }),
             }) as any,
         );
-        prisma.customer.findUnique.mockResolvedValueOnce(null);
-        prisma.customer.findFirst.mockResolvedValueOnce({
+        tx.customer.findUnique.mockResolvedValueOnce(null);
+        tx.customer.findFirst.mockResolvedValueOnce({
           id: 'cust-password-account',
           email: 'ayse@example.com',
           password: 'hashed-password',
@@ -4425,7 +4525,7 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
           kvkkAcknowledgedAt: new Date(),
           marketingConsent: false,
         });
-        prisma.customer.update.mockResolvedValueOnce({
+        tx.customer.update.mockResolvedValueOnce({
           id: 'cust-password-account',
           email: 'ayse@example.com',
           googleId: 'google-sub-new',
@@ -4433,12 +4533,13 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
           lastName: 'Yılmaz',
           phone: null,
           isActive: true,
+          emailVerifiedAt: new Date(),
           marketingConsent: false,
         });
 
-        const linkedRes = await service.loginGoogle({ idToken: 'tok-2' });
-        expect(linkedRes.user.id).toBe('cust-password-account');
-        expect(prisma.customer.findFirst).toHaveBeenCalledWith({
+        const linkedRes = await authService.loginGoogle({ idToken: 'tok-2' });
+        expect(linkedRes.customer.id).toBe('cust-password-account');
+        expect(tx.customer.findFirst).toHaveBeenCalledWith({
           where: {
             email: { equals: 'ayse@example.com', mode: 'insensitive' },
             password: { not: null },
@@ -4448,7 +4549,7 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
         });
 
         // 3) Matched email record already has a DIFFERENT googleId -> 409 ConflictException, no update
-        prisma.customer.update.mockClear();
+        tx.customer.update.mockClear();
         verifySpy.mockImplementationOnce(
           async () =>
             ({
@@ -4461,8 +4562,8 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
               }),
             }) as any,
         );
-        prisma.customer.findUnique.mockResolvedValueOnce(null);
-        prisma.customer.findFirst
+        tx.customer.findUnique.mockResolvedValueOnce(null);
+        tx.customer.findFirst
           .mockResolvedValueOnce(null) // no password+null-googleId record
           .mockResolvedValueOnce(null) // no passwordless+null-googleId record
           .mockResolvedValueOnce({
@@ -4474,10 +4575,12 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
             isActive: true,
           });
 
-        await expect(service.loginGoogle({ idToken: 'tok-3' })).rejects.toThrow(
+        await expect(
+          authService.loginGoogle({ idToken: 'tok-3' }),
+        ).rejects.toThrow(
           new ConflictException(GOOGLE_EMAIL_LINKED_TO_OTHER_ACCOUNT_MESSAGE),
         );
-        expect(prisma.customer.update).not.toHaveBeenCalled();
+        expect(tx.customer.update).not.toHaveBeenCalled();
 
         // 4) Race condition P2002 while linking googleId -> 409 ConflictException (not 500)
         verifySpy.mockImplementationOnce(
@@ -4492,8 +4595,8 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
               }),
             }) as any,
         );
-        prisma.customer.findUnique.mockResolvedValueOnce(null);
-        prisma.customer.findFirst.mockResolvedValueOnce({
+        tx.customer.findUnique.mockResolvedValueOnce(null);
+        tx.customer.findFirst.mockResolvedValueOnce({
           id: 'cust-race',
           email: 'race@example.com',
           password: 'hash',
@@ -4501,14 +4604,16 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
           kvkkAcknowledgedAt: new Date(),
           isActive: true,
         });
-        prisma.customer.update.mockRejectedValueOnce(
+        tx.customer.update.mockRejectedValueOnce(
           new Prisma.PrismaClientKnownRequestError('Unique constraint failed', {
             code: 'P2002',
             clientVersion: '5.22.0',
           }),
         );
 
-        await expect(service.loginGoogle({ idToken: 'tok-4' })).rejects.toThrow(
+        await expect(
+          authService.loginGoogle({ idToken: 'tok-4' }),
+        ).rejects.toThrow(
           new ConflictException(GOOGLE_ACCOUNT_ALREADY_LINKED_MESSAGE),
         );
       } finally {
@@ -4516,7 +4621,7 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
       }
     });
 
-    it('QA L3: loginCustomer uses deterministic createdAt asc ordering and prioritizes password-bearing accounts', async () => {
+    it('QA L3: login uses deterministic createdAt asc ordering, prioritizes password-bearing accounts, and returns uniform error message for passwordless accounts', async () => {
       prisma.customer.findFirst
         .mockResolvedValueOnce(null)
         .mockResolvedValueOnce({
@@ -4527,14 +4632,12 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
         });
 
       await expect(
-        service.loginCustomer({
+        authService.login({
           email: 'GUEST@Example.com',
           password: 'Password123!',
         }),
       ).rejects.toThrow(
-        new UnauthorizedException(
-          'Bu hesap için şifre tanımlanmamış. Lütfen şifremi unuttum adımını kullanın veya yeni kayıt olun.',
-        ),
+        new UnauthorizedException(CUSTOMER_LOGIN_INVALID_MESSAGE),
       );
 
       expect(prisma.customer.findFirst).toHaveBeenNthCalledWith(1, {
@@ -5020,11 +5123,10 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
       expect(updated.phone).toBe('+905321234567');
     });
 
-    it('QA F3d-3: registerCustomer normalizes phone to E.164, rejects invalid phone with 400 Turkish message, and checks phone conflicts only among registered accounts with candidate variants', async () => {
+    it('QA F3d-3: register normalizes phone to E.164, rejects invalid phone with 400 Turkish message, and checks phone conflicts only among registered accounts with candidate variants', async () => {
       // 1) Invalid phone -> 400 Turkish BadRequestException
-      prisma.customer.findFirst.mockResolvedValueOnce(null); // email check
       await expect(
-        service.registerCustomer({
+        authService.register({
           firstName: 'Elif',
           lastName: 'Demir',
           email: 'elif@example.com',
@@ -5037,14 +5139,14 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
           'Geçerli bir telefon numarası giriniz (ör. 05XX XXX XX XX)',
         ),
       );
-      expect(prisma.customer.create).not.toHaveBeenCalled();
+      expect(tx.customer.create).not.toHaveBeenCalled();
 
       // 2) Conflict with an existing registered account -> generic 400 (numaranın kayıtlı olduğu ele verilmez)
-      prisma.customer.findFirst
-        .mockResolvedValueOnce(null) // email check
+      tx.customer.findFirst
+        .mockResolvedValueOnce(null) // registered email check
         .mockResolvedValueOnce({ id: 'cust-reg-owner' }); // phone conflict check
       await expect(
-        service.registerCustomer({
+        authService.register({
           firstName: 'Elif',
           lastName: 'Demir',
           email: 'elif@example.com',
@@ -5053,7 +5155,7 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
           kvkkAcknowledged: true,
         }),
       ).rejects.toThrow(new BadRequestException(REGISTER_FAILED_MESSAGE));
-      expect(prisma.customer.findFirst).toHaveBeenLastCalledWith({
+      expect(tx.customer.findFirst).toHaveBeenLastCalledWith({
         where: {
           phone: {
             in: expect.arrayContaining([
@@ -5068,12 +5170,21 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
       });
 
       // 3) Valid phone with no registered conflict (guest record ignored by OR filter) -> stores canonical E.164
-      prisma.customer.findFirst
-        .mockResolvedValueOnce(null) // email check
+      tx.customer.findFirst
+        .mockResolvedValueOnce(null) // registered email check
         .mockResolvedValueOnce(null); // phone conflict check
-      prisma.customer.create.mockResolvedValueOnce({ id: 'cust-reg-new' });
+      tx.customer.create.mockResolvedValueOnce({
+        id: 'cust-reg-new',
+        firstName: 'Elif',
+        lastName: 'Demir',
+        email: 'elif@example.com',
+        phone: '+905329876543',
+        password: 'hash',
+        emailVerifiedAt: null,
+        marketingConsent: false,
+      });
 
-      const res = await service.registerCustomer({
+      const res = await authService.register({
         firstName: 'Elif',
         lastName: 'Demir',
         email: 'elif@example.com',
@@ -5082,8 +5193,9 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
         kvkkAcknowledged: true,
       });
 
-      expect(res.success).toBe(true);
-      expect(prisma.customer.create).toHaveBeenCalledWith(
+      expect(res.accessToken).toBe('mock-jwt-token');
+      expect(res.customer.phone).toBe('+905329876543');
+      expect(tx.customer.create).toHaveBeenCalledWith(
         expect.objectContaining({
           data: expect.objectContaining({
             email: 'elif@example.com',
@@ -5109,8 +5221,8 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
               }),
             }) as any,
         );
-        prisma.customer.findUnique.mockResolvedValueOnce(null);
-        prisma.customer.findFirst
+        tx.customer.findUnique.mockResolvedValueOnce(null);
+        tx.customer.findFirst
           .mockResolvedValueOnce(null) // no password + googleId:null
           .mockResolvedValueOnce({
             id: 'cust-unlinked-guest',
@@ -5124,7 +5236,7 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
             kvkkAcknowledgedAt: null,
             marketingConsent: false,
           });
-        prisma.customer.update.mockResolvedValueOnce({
+        tx.customer.update.mockResolvedValueOnce({
           id: 'cust-unlinked-guest',
           email: 'shared@example.com',
           password: null,
@@ -5134,19 +5246,22 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
           phone: null,
           isActive: true,
           kvkkAcknowledgedAt: new Date(),
+          emailVerifiedAt: new Date(),
           marketingConsent: false,
         });
 
-        const linked = await service.loginGoogle({ idToken: 'tok-unlinked' });
-        expect(linked.user.id).toBe('cust-unlinked-guest');
-        expect(prisma.customer.findFirst).toHaveBeenNthCalledWith(2, {
+        const linked = await authService.loginGoogle({
+          idToken: 'tok-unlinked',
+        });
+        expect(linked.customer.id).toBe('cust-unlinked-guest');
+        expect(tx.customer.findFirst).toHaveBeenNthCalledWith(2, {
           where: {
             email: { equals: 'shared@example.com', mode: 'insensitive' },
             googleId: null,
           },
           orderBy: { createdAt: 'asc' },
         });
-        expect(prisma.customer.update).toHaveBeenCalledWith(
+        expect(tx.customer.update).toHaveBeenCalledWith(
           expect.objectContaining({
             where: { id: 'cust-unlinked-guest' },
             data: expect.objectContaining({ googleId: 'google-sub-fresh' }),
@@ -5154,8 +5269,8 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
         );
 
         // 2) No googleId: null record at all, only another googleId -> still 409 ConflictException
-        prisma.customer.findFirst.mockClear();
-        prisma.customer.update.mockClear();
+        tx.customer.findFirst.mockClear();
+        tx.customer.update.mockClear();
         verifySpy.mockImplementationOnce(
           async () =>
             ({
@@ -5168,8 +5283,8 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
               }),
             }) as any,
         );
-        prisma.customer.findUnique.mockResolvedValueOnce(null);
-        prisma.customer.findFirst
+        tx.customer.findUnique.mockResolvedValueOnce(null);
+        tx.customer.findFirst
           .mockResolvedValueOnce(null) // password + googleId:null
           .mockResolvedValueOnce(null) // googleId:null
           .mockResolvedValueOnce({
@@ -5183,18 +5298,18 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
           });
 
         await expect(
-          service.loginGoogle({ idToken: 'tok-conflict' }),
+          authService.loginGoogle({ idToken: 'tok-conflict' }),
         ).rejects.toThrow(
           new ConflictException(GOOGLE_EMAIL_LINKED_TO_OTHER_ACCOUNT_MESSAGE),
         );
-        expect(prisma.customer.findFirst).toHaveBeenNthCalledWith(3, {
+        expect(tx.customer.findFirst).toHaveBeenNthCalledWith(3, {
           where: {
             email: { equals: 'taken@example.com', mode: 'insensitive' },
             googleId: { not: null },
           },
           orderBy: { createdAt: 'asc' },
         });
-        expect(prisma.customer.update).not.toHaveBeenCalled();
+        expect(tx.customer.update).not.toHaveBeenCalled();
       } finally {
         verifySpy.mockRestore();
       }

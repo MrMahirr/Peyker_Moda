@@ -4,6 +4,7 @@ import { ValidationPipe } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
 import helmet from 'helmet';
+import cookieParser from 'cookie-parser';
 import { join } from 'path';
 import { WINSTON_MODULE_NEST_PROVIDER } from 'nest-winston';
 import { AppModule } from './app.module';
@@ -37,6 +38,7 @@ async function bootstrap() {
   app.setGlobalPrefix(apiPrefix);
 
   // Security - Helmet (HTTP security headers)
+  app.use(cookieParser());
   app.use(
     helmet({
       crossOriginEmbedderPolicy: false, // Disable for Swagger UI compatibility

@@ -11,17 +11,12 @@ import {
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
-import * as bcrypt from 'bcryptjs';
-import { OAuth2Client } from 'google-auth-library';
 import { PrismaService } from '../../prisma/prisma.service';
 import { RedisService } from '../../redis/redis.service';
 import {
   StoreProductQueryDto,
   CheckoutDto,
   CartItemDto,
-  CustomerLoginDto,
-  CustomerRegisterDto,
-  GoogleLoginDto,
   CreateCustomerAddressDto,
   UpdateCustomerAddressDto,
 } from './dto';
@@ -122,8 +117,6 @@ import {
   CART_ITEMS_UNAVAILABLE_CODE,
   CART_ITEMS_UNAVAILABLE_MESSAGE,
   CartUnavailableItem,
-  GOOGLE_ACCOUNT_ALREADY_LINKED_MESSAGE,
-  GOOGLE_EMAIL_LINKED_TO_OTHER_ACCOUNT_MESSAGE,
   IDEMPOTENCY_KEY_REUSED_CODE,
   IDEMPOTENCY_KEY_REUSED_MESSAGE,
   MAX_CART_LINE_QUANTITY,
@@ -133,7 +126,6 @@ import {
   PRODUCT_PRICE_RANGE_CACHE_MAX_ENTRIES,
   PRODUCT_PRICE_RANGE_CACHE_TTL_MS,
   PROFILE_PHONE_UPDATE_ERROR_MESSAGE,
-  REGISTER_FAILED_MESSAGE,
   TRACK_ORDER_NOT_FOUND_MESSAGE,
 } from './storefront.constants';
 
@@ -281,285 +273,6 @@ export class StorefrontService {
     return {
       ...companyInfo,
       legalVersion: LEGAL_CONTRACTS_VERSION,
-    };
-  }
-
-  // ========== AUTHENTICATION ==========
-
-  async loginGoogle(dto: GoogleLoginDto) {
-    const clientId = this.configService.get<string>('app.googleClientId');
-    if (!clientId) {
-      this.logger.error('Google Client ID configuration is missing.');
-      throw new BadRequestException('Google giriş sistemi şu an aktif değil.');
-    }
-
-    const client = new OAuth2Client(clientId);
-    let payload;
-
-    try {
-      const ticket = await client.verifyIdToken({
-        idToken: dto.idToken,
-        audience: clientId,
-      });
-      payload = ticket.getPayload();
-    } catch (error) {
-      this.logger.error('Failed to verify Google ID Token:', error);
-      throw new UnauthorizedException('Geçersiz Google kimlik doğrulaması.');
-    }
-
-    if (!payload || !payload.email) {
-      throw new BadRequestException(
-        'Google profilinden geçerli bir e-posta adresi alınamadı.',
-      );
-    }
-
-    if (payload.email_verified !== true) {
-      throw new UnauthorizedException(
-        'Google hesabınızın e-posta adresi doğrulanmamış.',
-      );
-    }
-
-    const email = normalizeEmail(payload.email);
-    if (!email) {
-      throw new BadRequestException(
-        'Google profilinden geçerli bir e-posta adresi alınamadı.',
-      );
-    }
-    const googleId = payload.sub;
-    const firstName = payload.given_name || 'Google';
-    const lastName = payload.family_name || 'Kullanıcısı';
-
-    // 1) Önce googleId ile benzersiz eşleşme ara (misafir çift kayıt çakışmalarını önler)
-    let customer = await this.prisma.customer.findUnique({
-      where: { googleId },
-    });
-
-    // 2) googleId eşleşmesi yoksa e-posta (case-insensitive) ile ara:
-    //    a) önce şifreli ve googleId'siz kayıt (en eski)
-    //    b) yoksa şifresiz ama googleId'siz kayıt (en eski)
-    //    c) hiç googleId'siz kayıt yoksa başka googleId'ye bağlı kayıt kontrolü (409)
-    if (!customer) {
-      customer =
-        (await this.prisma.customer.findFirst({
-          where: {
-            email: { equals: email, mode: 'insensitive' },
-            password: { not: null },
-            googleId: null,
-          },
-          orderBy: { createdAt: 'asc' },
-        })) ??
-        (await this.prisma.customer.findFirst({
-          where: {
-            email: { equals: email, mode: 'insensitive' },
-            googleId: null,
-          },
-          orderBy: { createdAt: 'asc' },
-        })) ??
-        (await this.prisma.customer.findFirst({
-          where: {
-            email: { equals: email, mode: 'insensitive' },
-            googleId: { not: null },
-          },
-          orderBy: { createdAt: 'asc' },
-        }));
-    }
-
-    if (customer) {
-      if (customer.googleId && customer.googleId !== googleId) {
-        throw new ConflictException(
-          GOOGLE_EMAIL_LINKED_TO_OTHER_ACCOUNT_MESSAGE,
-        );
-      }
-
-      // E-posta eşleşmesi olup henüz googleId bağlı değilse bağla
-      if (!customer.googleId) {
-        try {
-          customer = await this.prisma.customer.update({
-            where: { id: customer.id },
-            data: {
-              googleId,
-              ...(customer.kvkkAcknowledgedAt == null
-                ? { kvkkAcknowledgedAt: new Date() }
-                : {}),
-            },
-          });
-        } catch (error) {
-          if (this.isPrismaUniqueViolation(error)) {
-            throw new ConflictException(GOOGLE_ACCOUNT_ALREADY_LINKED_MESSAGE);
-          }
-          throw error;
-        }
-      }
-    } else {
-      // Create a new customer (Google butonunda KVKK aydınlatma bilgilendirmesi yapıldığından ilk kayıtta zaman damgası yazılır)
-      const now = new Date();
-      const marketingConsent = dto.marketingConsent === true;
-      try {
-        customer = await this.prisma.customer.create({
-          data: {
-            email,
-            googleId,
-            firstName,
-            lastName,
-            isActive: true,
-            kvkkAcknowledgedAt: now,
-            marketingConsent,
-            marketingConsentAt: marketingConsent ? now : null,
-            marketingConsentChannel: marketingConsent ? 'register' : null,
-          },
-        });
-      } catch (error) {
-        if (this.isPrismaUniqueViolation(error)) {
-          throw new ConflictException(GOOGLE_ACCOUNT_ALREADY_LINKED_MESSAGE);
-        }
-        throw error;
-      }
-    }
-
-    if (!customer.isActive) {
-      throw new UnauthorizedException('Bu hesap aktif değil.');
-    }
-
-    const jwtPayload = {
-      sub: customer.id,
-      email: customer.email,
-      type: 'CUSTOMER',
-    };
-    const accessToken = this.jwtService.sign(jwtPayload);
-
-    return {
-      accessToken,
-      user: toPublicCustomer(customer),
-    };
-  }
-
-  async loginCustomer(dto: CustomerLoginDto) {
-    const normalizedEmail = normalizeEmail(dto.email);
-    if (!normalizedEmail) {
-      throw new UnauthorizedException(
-        'Giriş başarısız. Bilgilerinizi kontrol edin.',
-      );
-    }
-
-    const customer =
-      (await this.prisma.customer.findFirst({
-        where: {
-          email: { equals: normalizedEmail, mode: 'insensitive' },
-          password: { not: null },
-        },
-        orderBy: { createdAt: 'asc' },
-      })) ??
-      (await this.prisma.customer.findFirst({
-        where: {
-          email: { equals: normalizedEmail, mode: 'insensitive' },
-        },
-        orderBy: { createdAt: 'asc' },
-      }));
-
-    if (!customer || !customer.isActive) {
-      throw new UnauthorizedException(
-        'Giriş başarısız. Bilgilerinizi kontrol edin.',
-      );
-    }
-
-    if (!customer.password) {
-      throw new UnauthorizedException(
-        'Bu hesap için şifre tanımlanmamış. Lütfen şifremi unuttum adımını kullanın veya yeni kayıt olun.',
-      );
-    }
-
-    const isPasswordValid = await bcrypt.compare(
-      dto.password,
-      customer.password,
-    );
-    if (!isPasswordValid) {
-      throw new UnauthorizedException(
-        'Giriş başarısız. Bilgilerinizi kontrol edin.',
-      );
-    }
-
-    const payload = {
-      sub: customer.id,
-      email: customer.email,
-      type: 'CUSTOMER',
-    };
-    const accessToken = this.jwtService.sign(payload);
-
-    return {
-      accessToken,
-      user: toPublicCustomer(customer),
-    };
-  }
-
-  async registerCustomer(dto: CustomerRegisterDto) {
-    if (dto.kvkkAcknowledged !== true) {
-      throw new BadRequestException(
-        'Kişisel verilerin işlenmesine ilişkin aydınlatma metnini okuduğunuzu onaylamalısınız.',
-      );
-    }
-
-    const normalizedEmail = normalizeEmail(dto.email);
-    if (!normalizedEmail) {
-      throw new BadRequestException('Geçerli bir e-posta adresi giriniz.');
-    }
-
-    const existingCustomer = await this.prisma.customer.findFirst({
-      where: { email: { equals: normalizedEmail, mode: 'insensitive' } },
-    });
-
-    if (existingCustomer) {
-      throw new ConflictException('Bu e-posta adresi zaten kullanılıyor.');
-    }
-
-    let normalizedPhone: string | undefined;
-    if (dto.phone !== undefined) {
-      const trimmedPhone = dto.phone.trim();
-      if (trimmedPhone) {
-        const canonicalPhone = normalizeTurkishPhone(trimmedPhone);
-        if (!canonicalPhone) {
-          throw new BadRequestException(
-            'Geçerli bir telefon numarası giriniz (ör. 05XX XXX XX XX)',
-          );
-        }
-
-        const candidatePhones = buildTurkishPhoneLookupVariants(trimmedPhone);
-        const phoneExists = await this.prisma.customer.findFirst({
-          where: {
-            phone: { in: candidatePhones },
-            OR: [{ password: { not: null } }, { googleId: { not: null } }],
-          },
-          select: { id: true },
-        });
-        if (phoneExists) {
-          // Numaranın kayıtlı olduğunu ele vermemek için genel hata
-          throw new BadRequestException(REGISTER_FAILED_MESSAGE);
-        }
-
-        normalizedPhone = canonicalPhone;
-      }
-    }
-
-    const hashedPassword = await bcrypt.hash(dto.password, 12);
-    const now = new Date();
-    const marketingConsent = dto.marketingConsent === true;
-
-    await this.prisma.customer.create({
-      data: {
-        firstName: dto.firstName.trim(),
-        lastName: dto.lastName.trim(),
-        email: normalizedEmail,
-        phone: normalizedPhone,
-        password: hashedPassword,
-        kvkkAcknowledgedAt: now,
-        marketingConsent,
-        marketingConsentAt: marketingConsent ? now : null,
-        marketingConsentChannel: marketingConsent ? 'register' : null,
-      },
-    });
-
-    return {
-      success: true,
-      message: 'Kayıt başarılı. Şimdi giriş yapabilirsiniz.',
     };
   }
 
@@ -1098,18 +811,6 @@ export class StorefrontService {
     const computed = this.computePriceRangeFromPricings(pricings);
     this.setCachedPriceRange(cacheKey, computed);
     return computed;
-  }
-
-  private isPrismaUniqueViolation(error: unknown): boolean {
-    if (error instanceof Prisma.PrismaClientKnownRequestError) {
-      return error.code === 'P2002';
-    }
-    return (
-      typeof error === 'object' &&
-      error !== null &&
-      'code' in error &&
-      (error as { code?: unknown }).code === 'P2002'
-    );
   }
 
   private async getProductSoldQuantities(

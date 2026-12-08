@@ -902,16 +902,17 @@ describe('PaymentService, PaymentController & IyzicoPaymentProvider (C1, L5, D2)
       });
     });
 
-    it('env validation allows empty strings for API_PUBLIC_URL and STOREFRONT_URL (docker-compose optional vars)', () => {
+    it('env validation allows empty strings for API_PUBLIC_URL and defaults empty STOREFRONT_URL in development', () => {
       const validated = validateEnv({
         NODE_ENV: 'development',
         JWT_SECRET: 'a'.repeat(64),
+        CUSTOMER_JWT_SECRET: 'b'.repeat(64),
         DATABASE_URL: 'postgresql://user:pass@localhost:5432/db',
         API_PUBLIC_URL: '',
         STOREFRONT_URL: '',
       });
       expect(validated.API_PUBLIC_URL).toBeUndefined();
-      expect(validated.STOREFRONT_URL).toBeUndefined();
+      expect(validated.STOREFRONT_URL).toBe('http://localhost:3500');
     });
 
     it('#5 - cannot revive concurrently cancelled order; logs and records manual refund needed payment row', async () => {

@@ -45,9 +45,11 @@ export interface StorefrontOrderPaymentStatus {
 // ========== CUSTOMER PROJECTIONS & MAPPERS ==========
 
 /**
- * CustomerJwtStrategy tarafından auth doğrulaması ve dahili fiyat listesi
- * (groupId) çözümlemesi için çekilen güvenli alanlar.
- * password, googleId, notes, totalSpent, loyaltyPoints gibi hassas/iç alanları ASLA çekmez.
+ * CustomerJwtStrategy ve CustomerSessionService tarafından auth doğrulaması
+ * ve dahili fiyat listesi (groupId) çözümlemesi için çekilen güvenli alanlar.
+ * password hash'i BU projeksiyonda ASLA okunmaz; hasPassword yalnızca gerektiğinde
+ * veritabanında password IS NOT NULL sayılarak (count) ayrıca türetilir.
+ * googleId, notes, totalSpent, loyaltyPoints çekilmez.
  */
 export const CUSTOMER_AUTH_SELECT = {
   id: true,
@@ -58,11 +60,22 @@ export const CUSTOMER_AUTH_SELECT = {
   isActive: true,
   groupId: true,
   marketingConsent: true,
+  emailVerifiedAt: true,
 } as const satisfies Prisma.CustomerSelect;
 
-export type AuthenticatedCustomer = Prisma.CustomerGetPayload<{
-  select: typeof CUSTOMER_AUTH_SELECT;
-}>;
+export interface AuthenticatedCustomer {
+  id: string;
+  email: string | null;
+  firstName: string;
+  lastName: string;
+  phone: string | null;
+  isActive: boolean;
+  groupId: string | null;
+  marketingConsent: boolean;
+  emailVerified: boolean;
+  hasPassword?: boolean;
+  sessionId: string;
+}
 
 export interface PublicCustomer {
   id: string;
@@ -70,6 +83,8 @@ export interface PublicCustomer {
   lastName: string;
   email: string | null;
   phone: string | null;
+  emailVerified: boolean;
+  hasPassword: boolean;
   marketingConsent: boolean;
 }
 
@@ -83,6 +98,10 @@ export function toPublicCustomer(customer: {
   lastName: string;
   email?: string | null;
   phone?: string | null;
+  emailVerified?: boolean;
+  emailVerifiedAt?: Date | string | null;
+  hasPassword?: boolean;
+  password?: string | null;
   marketingConsent?: boolean | null;
 }): PublicCustomer {
   return {
@@ -91,6 +110,14 @@ export function toPublicCustomer(customer: {
     lastName: customer.lastName,
     email: customer.email ?? null,
     phone: customer.phone ?? null,
+    emailVerified:
+      typeof customer.emailVerified === 'boolean'
+        ? customer.emailVerified
+        : Boolean(customer.emailVerifiedAt),
+    hasPassword:
+      typeof customer.hasPassword === 'boolean'
+        ? customer.hasPassword
+        : Boolean(customer.password),
     marketingConsent: Boolean(customer.marketingConsent),
   };
 }

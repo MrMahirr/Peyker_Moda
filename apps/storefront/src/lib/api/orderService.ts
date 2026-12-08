@@ -1,16 +1,16 @@
+import { redirectToLogin } from "@/lib/auth/navigation";
 import {
   ApiError,
   createApiErrorFromPayload,
   extractApiErrorMessage,
 } from "./apiError";
-import {
-  clearAuthSession,
-  getAccessToken,
-  getAuthHeaders,
-  redirectToLogin,
-} from "./authStorage";
 import { API_BASE_URL } from "./config";
-import { assertResponseOk, safeParseJson, unwrapApiData } from "./http";
+import {
+  assertResponseOk,
+  authFetch,
+  safeParseJson,
+  unwrapApiData,
+} from "./http";
 import { getOrderContract as fetchOrderContract } from "./legalService";
 import {
   CancelPendingOrderResult,
@@ -112,17 +112,11 @@ export const orderService = {
   },
 
   async getOrders(): Promise<Order[]> {
-    const token = getAccessToken();
-    if (!token) return [];
-
-    const response = await fetch(`${API_BASE_URL}/store/orders`, {
-      headers: getAuthHeaders(),
+    const response = await authFetch(`${API_BASE_URL}/store/orders`, {
       cache: "no-store",
     });
 
     if (response.status === 401) {
-      clearAuthSession();
-      redirectToLogin();
       return [];
     }
 
@@ -134,23 +128,15 @@ export const orderService = {
   },
 
   async getPaymentStatus(orderId: string): Promise<PaymentStatusInfo | null> {
-    const token = getAccessToken();
-    if (!token) {
-      return null;
-    }
-
-    const response = await fetch(
+    const response = await authFetch(
       `${API_BASE_URL}/store/orders/${encodeURIComponent(orderId)}/payment-status`,
       {
         method: "GET",
-        headers: getAuthHeaders(),
         cache: "no-store",
       },
     );
 
     if (response.status === 401) {
-      clearAuthSession();
-      redirectToLogin();
       return null;
     }
 
@@ -178,20 +164,12 @@ export const orderService = {
   async cancelPendingOrder(
     orderId: string,
   ): Promise<CancelPendingOrderResult | null> {
-    const token = getAccessToken();
-    if (!token) {
-      clearAuthSession();
-      redirectToLogin("/odeme");
-      return null;
-    }
-
     let response: Response;
     try {
-      response = await fetch(
+      response = await authFetch(
         `${API_BASE_URL}/store/orders/${encodeURIComponent(orderId)}/cancel-pending`,
         {
           method: "POST",
-          headers: getAuthHeaders(),
           cache: "no-store",
         },
       );
@@ -204,7 +182,6 @@ export const orderService = {
     }
 
     if (response.status === 401) {
-      clearAuthSession();
       redirectToLogin("/odeme");
       return null;
     }
@@ -225,25 +202,14 @@ export const orderService = {
     orderId: string,
     payload: ReturnRequestPayload,
   ): Promise<ReturnResponse> {
-    const token = getAccessToken();
-    if (!token) {
-      throw new Error("İade talebi oluşturmak için giriş yapmalısınız.");
-    }
-
-    const response = await fetch(
+    const response = await authFetch(
       `${API_BASE_URL}/store/orders/${encodeURIComponent(orderId)}/return`,
       {
         method: "POST",
-        headers: getAuthHeaders(true),
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       },
     );
-
-    if (response.status === 401) {
-      clearAuthSession();
-      redirectToLogin();
-      throw new Error("Oturumunuz sona erdi. Lütfen tekrar giriş yapın.");
-    }
 
     const raw = await safeParseJson(response);
     assertResponseOk(response, raw, "İade talebi oluşturulamadı.");
@@ -255,24 +221,14 @@ export const orderService = {
     orderId: string,
     orderNumber?: string,
   ): Promise<InvoiceDownloadResult | null> {
-    const token = getAccessToken();
-    if (!token) {
-      clearAuthSession();
-      redirectToLogin();
-      return null;
-    }
-
-    const response = await fetch(
+    const response = await authFetch(
       `${API_BASE_URL}/store/orders/${encodeURIComponent(orderId)}/invoice/pdf`,
       {
         method: "GET",
-        headers: getAuthHeaders(),
       },
     );
 
     if (response.status === 401) {
-      clearAuthSession();
-      redirectToLogin();
       return null;
     }
 

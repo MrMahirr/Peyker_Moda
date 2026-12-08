@@ -1,6 +1,10 @@
-import { getAuthHeaders } from "./authStorage";
 import { API_BASE_URL } from "./config";
-import { assertResponseOk, safeParseJson, unwrapApiData } from "./http";
+import {
+  assertResponseOk,
+  authFetch,
+  safeParseJson,
+  unwrapApiData,
+} from "./http";
 import { mapProduct } from "./productMapper";
 import {
   AttributeResponse,
@@ -65,8 +69,7 @@ const fetchProductList = async (
   fallbackError: string,
   options?: ProductRequestOptions,
 ): Promise<Product[]> => {
-  const response = await fetch(url, {
-    headers: getAuthHeaders(),
+  const response = await authFetch(url, {
     signal: options?.signal,
   });
   const raw = await safeParseJson(response);
@@ -82,10 +85,9 @@ export const productService = {
     options?: ProductRequestOptions,
   ): Promise<ProductListResult> {
     const searchParams = buildProductSearchParams(params);
-    const response = await fetch(
+    const response = await authFetch(
       `${API_BASE_URL}/store/products?${searchParams}`,
       {
-        headers: getAuthHeaders(),
         signal: options?.signal,
       },
     );
@@ -121,10 +123,9 @@ export const productService = {
     slug: string,
     options?: ProductRequestOptions,
   ): Promise<Product | null> {
-    const response = await fetch(
+    const response = await authFetch(
       `${API_BASE_URL}/store/products/${encodeURIComponent(slug)}`,
       {
-        headers: getAuthHeaders(),
         signal: options?.signal,
       },
     );
@@ -143,11 +144,10 @@ export const productService = {
   async recordProductView(slug: string): Promise<void> {
     if (!slug) return;
     try {
-      await fetch(
+      await authFetch(
         `${API_BASE_URL}/store/products/${encodeURIComponent(slug)}/view`,
         {
           method: "POST",
-          headers: getAuthHeaders(),
           cache: "no-store",
         },
       );
@@ -203,10 +203,9 @@ export const productService = {
     slug: string,
     options?: ProductRequestOptions,
   ): Promise<CollectionData | null> {
-    const response = await fetch(
+    const response = await authFetch(
       `${API_BASE_URL}/store/collections/${encodeURIComponent(slug)}`,
       {
-        headers: getAuthHeaders(),
         signal: options?.signal,
       },
     );

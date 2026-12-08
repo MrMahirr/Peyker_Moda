@@ -20,7 +20,7 @@ import {
   extractUnavailableItemsFromApiError,
 } from "@/components/checkout/utils/checkoutPayload";
 import { isApiError } from "@/lib/api/apiError";
-import { clearAuthSession, redirectToLogin } from "@/lib/api/authStorage";
+import { redirectToLogin } from "@/lib/auth/navigation";
 import type { CartUnavailableItem } from "@/lib/api/types";
 import {
   STORE_LEGAL_INFO_INCOMPLETE_CODE,
@@ -149,7 +149,6 @@ function CheckoutLegalModalBody({
         if (cancelled || controller.signal.aborted) return;
 
         if (isApiError(caught) && caught.status === 401) {
-          clearAuthSession();
           redirectToLogin("/odeme");
           return;
         }

@@ -12,6 +12,7 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { DEFAULT_STOREFRONT_URL } from '../../config/env.validation';
 import * as crypto from 'crypto';
 import {
   OrderStatus,
@@ -317,7 +318,7 @@ export class PaymentService {
     return (
       this.configService?.get<string>('app.storefrontUrl') ||
       process.env.STOREFRONT_URL ||
-      'http://localhost:3500'
+      DEFAULT_STOREFRONT_URL
     ).replace(/\/+$/, '');
   }
 

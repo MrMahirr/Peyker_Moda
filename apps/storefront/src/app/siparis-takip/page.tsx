@@ -17,9 +17,11 @@ import {
 } from "lucide-react";
 import Header from "@/components/layout/Header";
 import Footer from "@/components/layout/Footer";
+import { ProtectedRouteConnectionError } from "@/components/shared/protected-route/ProtectedRouteConnectionError";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { isApiError, storeApi, type TrackedOrder } from "@/lib/api";
+import { useAuth } from "@/lib/auth/AuthProvider";
 import {
   ORDER_PROGRESS_STEPS,
   getOrderStatusMeta,
@@ -51,32 +53,34 @@ const resultCardVariants: Variants = {
 
 export default function OrderTrackingPage() {
   const router = useRouter();
+  const {
+    status: authStatus,
+    connectionError,
+    isRetryingSession,
+    retrySessionCheck,
+  } = useAuth();
   const [orderNumber, setOrderNumber] = useState("");
   const [phone, setPhone] = useState("");
   const [loading, setLoading] = useState(false);
   const [order, setOrder] = useState<TrackedOrder | null>(null);
   const [error, setError] = useState("");
-  const [isPageLoading, setIsPageLoading] = useState(true);
 
   useEffect(() => {
-    if (storeApi.isLoggedIn()) {
-      router.push("/profil?tab=orders");
-      return;
+    if (authStatus === "authenticated") {
+      router.replace("/profil?tab=orders");
     }
+  }, [authStatus, router]);
 
-    let cancelled = false;
-    Promise.resolve().then(() => {
-      if (!cancelled) {
-        setIsPageLoading(false);
-      }
-    });
+  if (authStatus === "loading" && connectionError) {
+    return (
+      <ProtectedRouteConnectionError
+        isRetrying={isRetryingSession}
+        onRetry={retrySessionCheck}
+      />
+    );
+  }
 
-    return () => {
-      cancelled = true;
-    };
-  }, [router]);
-
-  if (isPageLoading) {
+  if (authStatus !== "anonymous") {
     return (
       <div className="flex min-h-screen items-center justify-center bg-stone-50">
         <Loader2 className="h-8 w-8 animate-spin text-amber-600" />

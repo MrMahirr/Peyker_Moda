@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import * as nodemailer from 'nodemailer';
 import { Transporter } from 'nodemailer';
 import { sanitizePdfFilenameSegment } from '../../common/utils';
+import { DEFAULT_STOREFRONT_URL } from '../../config/env.validation';
 import { LegalPdfService } from '../legal/legal-pdf.service';
 import type { LegalCheckoutDocuments } from '../legal/legal.types';
 import { CompanyInfoService } from '../settings/company-info.service';
@@ -53,7 +54,7 @@ export class EmailService {
       this.configService.get<string>('app.storefrontUrl') ||
       this.configService.get<string>('STOREFRONT_URL') ||
       process.env.STOREFRONT_URL ||
-      'http://localhost:3500';
+      DEFAULT_STOREFRONT_URL;
     return configured.trim().replace(/\/+$/, '');
   }
 
@@ -518,6 +519,198 @@ export class EmailService {
       to,
       subject: 'Şifre Sıfırlama Talebi - Peyker Moda',
       html,
+    });
+  }
+
+  async sendCustomerEmailVerification(
+    to: string,
+    data: {
+      firstName?: string | null;
+      verifyLink: string;
+    },
+  ): Promise<boolean> {
+    const greeting = data.firstName?.trim()
+      ? `Merhaba ${this.escapeHtml(data.firstName.trim())},`
+      : 'Merhaba,';
+    const safeLink = this.escapeHtml(data.verifyLink);
+    const year = new Date().getFullYear();
+
+    const html = `
+      <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; color: #1c1917;">
+        <div style="background: #1c1917; padding: 24px; text-align: center;">
+          <h1 style="color: #fbbf24; margin: 0; font-size: 24px;">Peyker Moda</h1>
+        </div>
+        <div style="padding: 28px; background: #fafaf9;">
+          <h2 style="margin-top: 0; font-size: 20px; color: #1c1917;">E-posta Adresinizi Doğrulayın</h2>
+          <p style="color: #57534e; line-height: 1.6;">${greeting}</p>
+          <p style="color: #57534e; line-height: 1.6;">
+            Peyker Moda hesabınızın e-posta adresini doğrulamak için aşağıdaki bağlantıya tıklayın.
+            Bu bağlantı 24 saat boyunca geçerlidir ve tek kullanımlıktır.
+          </p>
+          <div style="margin: 24px 0;">
+            <a href="${safeLink}" style="display: inline-block; background: #1c1917; color: #ffffff; padding: 12px 24px; text-decoration: none; border-radius: 6px; font-weight: bold;">
+              E-posta Adresimi Doğrula
+            </a>
+          </div>
+          <p style="color: #78716c; font-size: 12px; line-height: 1.5; word-break: break-all;">
+            Buton çalışmazsa bu bağlantıyı tarayıcınıza yapıştırın:<br />${safeLink}
+          </p>
+          <p style="color: #a8a29e; font-size: 12px; margin-top: 20px;">
+            Bu işlemi siz yapmadıysanız bu e-postayı görmezden gelebilirsiniz.
+          </p>
+        </div>
+        <div style="padding: 16px; text-align: center; color: #a8a29e; font-size: 12px;">
+          © ${year} Peyker Moda. Tüm hakları saklıdır.
+        </div>
+      </div>
+    `;
+
+    const text = [
+      data.firstName?.trim() ? `Merhaba ${data.firstName.trim()},` : 'Merhaba,',
+      '',
+      'Peyker Moda hesabınızın e-posta adresini doğrulamak için aşağıdaki bağlantıyı açın (24 saat geçerlidir):',
+      data.verifyLink,
+      '',
+      'Bu işlemi siz yapmadıysanız bu e-postayı görmezden gelebilirsiniz.',
+    ].join('\n');
+
+    return this.sendEmail({
+      to,
+      subject: 'E-posta Adresinizi Doğrulayın - Peyker Moda',
+      html,
+      text,
+    });
+  }
+
+  async sendCustomerPasswordReset(
+    to: string,
+    data: {
+      firstName?: string | null;
+      resetLink: string;
+      isActivation?: boolean;
+    },
+  ): Promise<boolean> {
+    const isActivation = data.isActivation === true;
+    const greeting = data.firstName?.trim()
+      ? `Merhaba ${this.escapeHtml(data.firstName.trim())},`
+      : 'Merhaba,';
+    const safeLink = this.escapeHtml(data.resetLink);
+    const year = new Date().getFullYear();
+
+    const subject = isActivation
+      ? 'Hesabınızı Etkinleştirin - Peyker Moda'
+      : 'Şifre Sıfırlama Talebi - Peyker Moda';
+    const heading = isActivation
+      ? 'Hesabınızı Etkinleştirin ve Şifre Oluşturun'
+      : 'Şifre Sıfırlama';
+    const description = isActivation
+      ? 'Hesabınızı etkinleştirin ve yeni bir şifre oluşturun. Aşağıdaki bağlantıya tıklayarak şifrenizi belirleyebilirsiniz. Bu bağlantı 30 dakika boyunca geçerlidir ve tek kullanımlıktır.'
+      : 'Şifrenizi sıfırlamak için aşağıdaki bağlantıya tıklayın. Bu bağlantı 30 dakika boyunca geçerlidir ve tek kullanımlıktır.';
+    const buttonText = isActivation ? 'Şifre Oluştur' : 'Şifremi Sıfırla';
+
+    const html = `
+      <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; color: #1c1917;">
+        <div style="background: #1c1917; padding: 24px; text-align: center;">
+          <h1 style="color: #fbbf24; margin: 0; font-size: 24px;">Peyker Moda</h1>
+        </div>
+        <div style="padding: 28px; background: #fafaf9;">
+          <h2 style="margin-top: 0; font-size: 20px; color: #1c1917;">${heading}</h2>
+          <p style="color: #57534e; line-height: 1.6;">${greeting}</p>
+          <p style="color: #57534e; line-height: 1.6;">${description}</p>
+          <div style="margin: 24px 0;">
+            <a href="${safeLink}" style="display: inline-block; background: #1c1917; color: #ffffff; padding: 12px 24px; text-decoration: none; border-radius: 6px; font-weight: bold;">
+              ${buttonText}
+            </a>
+          </div>
+          <p style="color: #78716c; font-size: 12px; line-height: 1.5; word-break: break-all;">
+            Buton çalışmazsa bu bağlantıyı tarayıcınıza yapıştırın:<br />${safeLink}
+          </p>
+          <p style="color: #a8a29e; font-size: 12px; margin-top: 20px;">
+            Bu isteği siz yapmadıysanız bu e-postayı görmezden gelebilirsiniz.
+          </p>
+        </div>
+        <div style="padding: 16px; text-align: center; color: #a8a29e; font-size: 12px;">
+          © ${year} Peyker Moda. Tüm hakları saklıdır.
+        </div>
+      </div>
+    `;
+
+    const text = [
+      data.firstName?.trim() ? `Merhaba ${data.firstName.trim()},` : 'Merhaba,',
+      '',
+      description,
+      data.resetLink,
+      '',
+      'Bu isteği siz yapmadıysanız bu e-postayı görmezden gelebilirsiniz.',
+    ].join('\n');
+
+    return this.sendEmail({
+      to,
+      subject,
+      html,
+      text,
+    });
+  }
+
+  async sendCustomerSecurityPasswordResetNotice(
+    to: string,
+    data: {
+      firstName?: string | null;
+      resetLink: string;
+    },
+  ): Promise<boolean> {
+    const greeting = data.firstName?.trim()
+      ? `Merhaba ${this.escapeHtml(data.firstName.trim())},`
+      : 'Merhaba,';
+    const safeLink = this.escapeHtml(data.resetLink);
+    const year = new Date().getFullYear();
+
+    const subject = 'Güvenlik Bildirimi: Şifreniz Sıfırlandı - Peyker Moda';
+    const heading = 'Güvenlik Nedeniyle Şifreniz Sıfırlandı';
+    const reason =
+      'Google hesabınızla giriş yaptığınız için, daha önce e-posta doğrulaması yapılmamış hesabınızdaki mevcut şifre güvenliğiniz amacıyla sıfırlandı ve önceki oturumlarınız sonlandırıldı.';
+    const instruction =
+      'Google ile giriş yapmaya devam edebilir veya e-posta ve şifre ile de giriş yapmak isterseniz aşağıdaki bağlantıyı kullanarak yeni bir şifre belirleyebilirsiniz. Bu bağlantı 30 dakika boyunca geçerlidir ve tek kullanımlıktır.';
+
+    const html = `
+      <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; color: #1c1917;">
+        <div style="background: #1c1917; padding: 24px; text-align: center;">
+          <h1 style="color: #fbbf24; margin: 0; font-size: 24px;">Peyker Moda</h1>
+        </div>
+        <div style="padding: 28px; background: #fafaf9;">
+          <h2 style="margin-top: 0; font-size: 20px; color: #1c1917;">${heading}</h2>
+          <p style="color: #57534e; line-height: 1.6;">${greeting}</p>
+          <p style="color: #57534e; line-height: 1.6;">${reason}</p>
+          <p style="color: #57534e; line-height: 1.6;">${instruction}</p>
+          <div style="margin: 24px 0;">
+            <a href="${safeLink}" style="display: inline-block; background: #1c1917; color: #ffffff; padding: 12px 24px; text-decoration: none; border-radius: 6px; font-weight: bold;">
+              Yeni Şifre Belirle
+            </a>
+          </div>
+          <p style="color: #78716c; font-size: 12px; line-height: 1.5; word-break: break-all;">
+            Buton çalışmazsa bu bağlantıyı tarayıcınıza yapıştırın:<br />${safeLink}
+          </p>
+        </div>
+        <div style="padding: 16px; text-align: center; color: #a8a29e; font-size: 12px;">
+          © ${year} Peyker Moda. Tüm hakları saklıdır.
+        </div>
+      </div>
+    `;
+
+    const text = [
+      data.firstName?.trim() ? `Merhaba ${data.firstName.trim()},` : 'Merhaba,',
+      '',
+      reason,
+      '',
+      instruction,
+      data.resetLink,
+    ].join('\n');
+
+    return this.sendEmail({
+      to,
+      subject,
+      html,
+      text,
     });
   }
 }

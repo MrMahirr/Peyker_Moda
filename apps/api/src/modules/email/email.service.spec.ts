@@ -244,21 +244,32 @@ describe('EmailService - sendOrderConfirmation legal link & company info', () =>
     resilientSendSpy.mockRestore();
   });
 
-  it('logs error with orderNumber when email has attachments and SMTP is not configured (mock or EmailJS mode)', async () => {
+  it('logs error with orderNumber in mock mode when email has attachments and SMTP is missing, and never calls EmailJS', async () => {
     const errorSpy = jest
       .spyOn(Logger.prototype, 'error')
       .mockImplementation(() => undefined);
     const warnSpy = jest
       .spyOn(Logger.prototype, 'warn')
       .mockImplementation(() => undefined);
+    const logSpy = jest
+      .spyOn(Logger.prototype, 'log')
+      .mockImplementation(() => undefined);
     const originalFetch = global.fetch;
+    const fetchMock = jest.fn();
+    global.fetch = fetchMock as unknown as typeof fetch;
 
     try {
-      // 1) Mock mode (no SMTP, no EmailJS)
+      // Non-production without SMTP (even if stale EMAILJS_* vars exist) -> mock log, no fetch
       const mockModeService = new EmailService({
-        get: jest.fn(() => undefined),
+        get: jest.fn((key: string) => {
+          if (key === 'NODE_ENV') return 'development';
+          if (key === 'EMAILJS_SERVICE_ID') return 'svc_legacy';
+          if (key === 'EMAILJS_TEMPLATE_ID') return 'tpl_legacy';
+          if (key === 'EMAILJS_PUBLIC_KEY') return 'pub_legacy';
+          return undefined;
+        }),
       } as unknown as ConfigService);
-      await mockModeService.sendEmail({
+      const sent = await mockModeService.sendEmail({
         to: 'musteri@example.com',
         subject: 'Sipariş Onayı',
         html: '<p>Test</p>',
@@ -272,62 +283,50 @@ describe('EmailService - sendOrderConfirmation legal link & company info', () =>
         ],
       });
 
+      expect(sent).toBe(true);
+      expect(fetchMock).not.toHaveBeenCalled();
       expect(errorSpy).toHaveBeenCalledWith(
         expect.stringContaining(
-          'Sözleşme ekleri gönderilemedi: SMTP yapılandırılmamış (EmailJS ek desteklemiyor).',
+          'Sözleşme ekleri gönderilemedi: SMTP yapılandırılmamış.',
         ),
       );
       expect(errorSpy).toHaveBeenCalledWith(
         expect.stringContaining('PM-2026-NO-SMTP'),
       );
+      expect(logSpy).toHaveBeenCalledWith(
+        expect.stringContaining('[MOCK EMAIL]'),
+      );
 
-      // 2) EmailJS configured, SMTP not configured
+      // Production without SMTP -> logs error and returns false (no mock log)
       errorSpy.mockClear();
-      warnSpy.mockClear();
-      global.fetch = jest.fn().mockResolvedValue({
-        ok: true,
-        text: async () => 'OK',
-      }) as unknown as typeof fetch;
-
-      const emailJsService = new EmailService({
-        get: jest.fn((key: string) => {
-          if (key === 'EMAILJS_SERVICE_ID') return 'svc_1';
-          if (key === 'EMAILJS_TEMPLATE_ID') return 'tpl_1';
-          if (key === 'EMAILJS_PUBLIC_KEY') return 'pub_1';
-          return undefined;
-        }),
+      logSpy.mockClear();
+      const prodNoSmtpService = new EmailService({
+        get: jest.fn((key: string) =>
+          key === 'NODE_ENV' ? 'production' : undefined,
+        ),
       } as unknown as ConfigService);
+      errorSpy.mockClear();
 
-      const sent = await emailJsService.sendEmail({
+      const prodSent = await prodNoSmtpService.sendEmail({
         to: 'musteri@example.com',
         subject: 'Sipariş Onayı',
         html: '<p>Test</p>',
-        orderNumber: 'PM-2026-EMAILJS',
-        attachments: [
-          {
-            filename: 'Mesafeli-Satis-Sozlesmesi-PM-2026-EMAILJS.pdf',
-            content: Buffer.from('%PDF-1.4'),
-            contentType: 'application/pdf',
-          },
-        ],
+        orderNumber: 'PM-2026-PROD-NO-SMTP',
       });
 
-      expect(sent).toBe(true);
+      expect(prodSent).toBe(false);
+      expect(fetchMock).not.toHaveBeenCalled();
       expect(errorSpy).toHaveBeenCalledWith(
-        expect.stringContaining(
-          'Sözleşme ekleri gönderilemedi: SMTP yapılandırılmamış (EmailJS ek desteklemiyor).',
-        ),
+        expect.stringContaining('SMTP yapılandırması eksik'),
       );
-      expect(errorSpy).toHaveBeenCalledWith(
-        expect.stringContaining('PM-2026-EMAILJS'),
-      );
-      expect(warnSpy).not.toHaveBeenCalledWith(
-        expect.stringContaining('EmailJS PDF eklerini desteklemez'),
+      expect(logSpy).not.toHaveBeenCalledWith(
+        expect.stringContaining('[MOCK EMAIL]'),
       );
     } finally {
       global.fetch = originalFetch;
       errorSpy.mockRestore();
       warnSpy.mockRestore();
+      logSpy.mockRestore();
     }
   });
 
@@ -371,5 +370,26 @@ describe('EmailService - sendOrderConfirmation legal link & company info', () =>
       errorSpy.mockRestore();
       warnSpy.mockRestore();
     }
+  });
+
+  it('sendOrderTrackingOtp sends HTML-escaped Turkish OTP email with only orderNumber and code (no order details)', async () => {
+    await service.sendOrderTrackingOtp('misafir@example.com', {
+      orderNumber: 'PM-20260824-14907<script>',
+      code: '042819',
+      ttlMinutes: 10,
+    });
+
+    expect(sendEmailSpy).toHaveBeenCalledTimes(1);
+    const payload = sendEmailSpy.mock.calls[0][0];
+    expect(payload.to).toBe('misafir@example.com');
+    expect(payload.subject).toContain('PM-20260824-14907<script>');
+    expect(payload.html).toContain('Sipariş Takip Doğrulama Kodu');
+    expect(payload.html).toContain('PM-20260824-14907&lt;script&gt;');
+    expect(payload.html).not.toContain('<script>');
+    expect(payload.html).toContain('042819');
+    expect(payload.html).toContain('10 dakika');
+    expect(payload.text).toContain('042819');
+    expect(payload.text).toContain('PM-20260824-14907<script>');
+    expect(payload.orderNumber).toBe('PM-20260824-14907<script>');
   });
 });

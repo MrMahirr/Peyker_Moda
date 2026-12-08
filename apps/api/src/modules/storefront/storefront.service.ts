@@ -95,6 +95,11 @@ import {
 import { CollectionsService } from '../collections/collections.service';
 import { NOT_DELETED } from '../products/products.constants';
 import { PaymentService } from '../payment/payment.service';
+import {
+  isPaymentSessionActor,
+  PaymentSessionTokenService,
+  type PaymentSessionActor,
+} from '../payment/payment-session-token.service';
 import { OrdersService } from '../orders/orders.service';
 import { ORDER_RESERVATION_HOURS } from '../../config/env.validation';
 import {
@@ -105,13 +110,11 @@ import {
   STOREFRONT_PRODUCT_LIST_SELECT,
   STOREFRONT_PRODUCT_PRICE_RANGE_SELECT,
   STOREFRONT_RELATED_PRODUCT_SELECT,
-  STOREFRONT_TRACK_ORDER_SELECT,
   StorefrontOrderPaymentStatus,
   toPublicCustomer,
   toStorefrontCustomerOrder,
   toStorefrontCustomerReturn,
   toStorefrontOrderPaymentStatus,
-  toTrackedOrder,
 } from './storefront.mappers';
 import {
   CART_ITEMS_UNAVAILABLE_CODE,
@@ -126,7 +129,6 @@ import {
   PRODUCT_PRICE_RANGE_CACHE_MAX_ENTRIES,
   PRODUCT_PRICE_RANGE_CACHE_TTL_MS,
   PROFILE_PHONE_UPDATE_ERROR_MESSAGE,
-  TRACK_ORDER_NOT_FOUND_MESSAGE,
 } from './storefront.constants';
 
 export { ORDER_RESERVATION_HOURS };
@@ -141,6 +143,17 @@ export interface CheckoutResponse {
     reservationExpiresAt: Date | string | null;
   };
   message: string;
+  /**
+   * Yalnızca misafir checkout isteğinde e-posta kayıtlı (şifreli veya Google bağlı)
+   * bir hesapla eşleştiğinde döner. Hız sınırlı ve Turnstile korumalı kabul edilmiş
+   * bilgilendirme bayrağıdır; arayüzün giriş önerisi göstermesini sağlar.
+   */
+  accountExists?: true;
+  /**
+   * Yalnızca kartla ödeme gerektiren misafir siparişleri için imzalanmış
+   * 30 dakikalık ödeme oturumu belirteci (`X-Payment-Session`).
+   */
+  paymentSessionToken?: string;
 }
 
 export interface NormalizedGuestIdentity {
@@ -186,6 +199,7 @@ export class StorefrontService {
     private returnsService: ReturnsService,
     private priceListsService: PriceListsService,
     private collectionsService: CollectionsService,
+    private paymentSessionTokenService: PaymentSessionTokenService,
     @Optional()
     private paymentService?: PaymentService,
     @Optional()
@@ -1428,6 +1442,8 @@ export class StorefrontService {
       throwOnCouponError?: boolean;
       strictAvailability?: boolean;
       shippingSettings?: ShippingSettings;
+      customerEmail?: string | null;
+      customerPhone?: string | null;
     },
   ) {
     let subtotalCents = 0;
@@ -1557,6 +1573,12 @@ export class StorefrontService {
           code: couponCode,
           cartTotal: subtotal,
           ...(customerId ? { customerId } : {}),
+          ...(options?.customerEmail
+            ? { customerEmail: options.customerEmail }
+            : {}),
+          ...(options?.customerPhone
+            ? { customerPhone: options.customerPhone }
+            : {}),
           items: cartItems.map((ci) => ({
             productId: ci.product.id,
             categoryId: ci.product.categoryId ?? null,
@@ -1618,6 +1640,8 @@ export class StorefrontService {
     couponCode?: string;
     customerId?: string;
     customerGroupId?: string | null;
+    customerEmail?: string | null;
+    customerPhone?: string | null;
     throwOnCouponError?: boolean;
     strictAvailability?: boolean;
   }) {
@@ -1636,6 +1660,8 @@ export class StorefrontService {
         throwOnCouponError: params.throwOnCouponError,
         strictAvailability: params.strictAvailability ?? true,
         shippingSettings,
+        customerEmail: params.customerEmail,
+        customerPhone: params.customerPhone,
       },
     );
 
@@ -1734,6 +1760,13 @@ export class StorefrontService {
     return null;
   }
 
+  private shouldIssuePaymentSessionToken(
+    customerId: string | undefined,
+    paymentMethod: PaymentMethod,
+  ): boolean {
+    return !customerId && !OFFLINE_CHECKOUT_PAYMENT_METHODS.has(paymentMethod);
+  }
+
   private isRedisAvailableForIdempotency(): boolean {
     if (!this.redisService) {
       return false;
@@ -1799,7 +1832,8 @@ export class StorefrontService {
       : null;
 
     let lockAcquired = false;
-    const requestBodyHash = stableSha256(checkoutDto);
+    const { turnstileToken: _turnstileToken, ...idempotencyBody } = checkoutDto;
+    const requestBodyHash = stableSha256(idempotencyBody);
 
     if (idempotencyRedisKey) {
       if (!this.isRedisAvailableForIdempotency()) {
@@ -1875,7 +1909,19 @@ export class StorefrontService {
           }
 
           if (parsed?.status === 'COMPLETED' && parsed.response) {
-            return parsed.response;
+            const { paymentSessionToken: _cachedToken, ...baseResponse } =
+              parsed.response;
+            const freshToken =
+              this.shouldIssuePaymentSessionToken(
+                customerId,
+                checkoutDto.paymentMethod,
+              ) && baseResponse.order?.id
+                ? this.paymentSessionTokenService.sign(baseResponse.order.id)
+                : undefined;
+            return {
+              ...baseResponse,
+              ...(freshToken ? { paymentSessionToken: freshToken } : {}),
+            };
           }
 
           throw new ConflictException({
@@ -1897,10 +1943,12 @@ export class StorefrontService {
       );
 
       if (lockAcquired && idempotencyRedisKey && this.redisService) {
+        const { paymentSessionToken: _omittedToken, ...cacheableResponse } =
+          result;
         const completedPayload = JSON.stringify({
           status: 'COMPLETED',
           bodyHash: requestBodyHash,
-          response: result,
+          response: cacheableResponse,
         });
         try {
           await this.redisService.set(
@@ -2010,6 +2058,12 @@ export class StorefrontService {
       couponCode: checkoutDto.couponCode,
       customerId: resolvedCustomerIdForCart,
       customerGroupId: effectiveGroupId,
+      ...(!customerId && guestIdentity
+        ? {
+            customerEmail: guestIdentity.email,
+            customerPhone: guestIdentity.phone,
+          }
+        : {}),
       throwOnCouponError: true,
       strictAvailability: true,
     });
@@ -2248,6 +2302,27 @@ export class StorefrontService {
       }
     }
 
+    // Misafir checkout'ta e-posta kayıtlı (şifreli veya Google bağlı) bir hesaba aitse
+    // siparişi o hesaba BAĞLAMADAN (yukarıda ayrı misafir kaydı kullanıldı) yalnızca
+    // hız sınırlı / Turnstile korumalı bilgilendirme bayrağı döndür.
+    const existingCredentialedAccount =
+      !customerId && guestIdentity?.email && this.prisma.customer?.findFirst
+        ? await this.prisma.customer.findFirst({
+            where: {
+              email: { equals: guestIdentity.email, mode: 'insensitive' },
+              OR: [{ password: { not: null } }, { googleId: { not: null } }],
+            },
+            select: { id: true },
+          })
+        : null;
+
+    const paymentSessionToken = this.shouldIssuePaymentSessionToken(
+      customerId,
+      checkoutDto.paymentMethod,
+    )
+      ? this.paymentSessionTokenService.sign(order.id)
+      : undefined;
+
     return {
       success: true,
       order: {
@@ -2258,6 +2333,8 @@ export class StorefrontService {
         reservationExpiresAt: order.reservationExpiresAt ?? null,
       },
       message: 'Siparişiniz başarıyla oluşturuldu',
+      ...(existingCredentialedAccount ? { accountExists: true as const } : {}),
+      ...(paymentSessionToken ? { paymentSessionToken } : {}),
     };
   }
 
@@ -2281,17 +2358,28 @@ export class StorefrontService {
   }
 
   /**
-   * Müşteri sipariş ödeme durumunu getir (id veya orderNumber, sahiplik kontrollü)
+   * Sipariş ödeme durumunu getir (id veya orderNumber, müşteri veya misafir payment-session sahiplik kontrollü)
    */
   async getOrderPaymentStatus(
-    customerId: string,
+    customerOrActor: string | PaymentSessionActor,
     orderId: string,
   ): Promise<StorefrontOrderPaymentStatus> {
+    const where: Prisma.OrderWhereInput = isPaymentSessionActor(customerOrActor)
+      ? {
+          id: customerOrActor.orderId,
+          OR: [{ id: orderId }, { orderNumber: orderId }],
+          customer: {
+            password: null,
+            googleId: null,
+          },
+        }
+      : {
+          customerId: customerOrActor,
+          OR: [{ id: orderId }, { orderNumber: orderId }],
+        };
+
     const order = await this.prisma.order.findFirst({
-      where: {
-        customerId,
-        OR: [{ id: orderId }, { orderNumber: orderId }],
-      },
+      where,
       select: STOREFRONT_ORDER_PAYMENT_STATUS_SELECT,
     });
 
@@ -2402,56 +2490,6 @@ export class StorefrontService {
       acceptedAt: frozen.acceptedAt,
       documents: frozen.documents,
     };
-  }
-
-  /**
-   * Sipariş takibi: orderNumber ile sorgular, teslimat adresi veya müşteri telefonunu
-   * normalize (E.164 +90XXXXXXXXXX) ederek bellekte karşılaştırır.
-   */
-  async trackOrder(orderNumber: string, phone: string) {
-    const normalizedOrderNumber = orderNumber.trim().toUpperCase();
-    const normalizedInputPhone = normalizeTurkishPhone(phone);
-
-    if (!normalizedOrderNumber || !normalizedInputPhone) {
-      throw new NotFoundException(TRACK_ORDER_NOT_FOUND_MESSAGE);
-    }
-
-    const order = await this.prisma.order.findFirst({
-      where: {
-        orderNumber: normalizedOrderNumber,
-      },
-      select: STOREFRONT_TRACK_ORDER_SELECT,
-    });
-
-    if (!order) {
-      throw new NotFoundException(TRACK_ORDER_NOT_FOUND_MESSAGE);
-    }
-
-    const shippingPhone =
-      order.shippingAddress &&
-      typeof order.shippingAddress === 'object' &&
-      !Array.isArray(order.shippingAddress) &&
-      typeof (order.shippingAddress as Record<string, unknown>).phone ===
-        'string'
-        ? ((order.shippingAddress as Record<string, unknown>).phone as string)
-        : null;
-    const customerPhone = order.customer?.phone ?? null;
-
-    const normalizedShippingPhone = normalizeTurkishPhone(shippingPhone);
-    const normalizedCustomerPhone = normalizeTurkishPhone(customerPhone);
-
-    const phoneMatches =
-      normalizedShippingPhone === normalizedInputPhone ||
-      normalizedCustomerPhone === normalizedInputPhone;
-
-    if (!phoneMatches) {
-      throw new NotFoundException(TRACK_ORDER_NOT_FOUND_MESSAGE);
-    }
-
-    const returnInfo = await this.returnsService.getOrderReturnSummary(
-      order.id,
-    );
-    return toTrackedOrder(order, returnInfo);
   }
 
   async createReturn(

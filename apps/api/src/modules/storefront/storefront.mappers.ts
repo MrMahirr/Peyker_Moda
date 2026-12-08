@@ -306,9 +306,11 @@ export const STOREFRONT_ORDER_PAYMENT_STATUS_SELECT = {
 export const STOREFRONT_TRACK_ORDER_SELECT = {
   id: true,
   orderNumber: true,
+  customerId: true,
   status: true,
   paymentStatus: true,
   totalAmount: true,
+  paidAmount: true,
   reservationExpiresAt: true,
   cargoTrackingCode: true,
   cargoProvider: true,
@@ -316,8 +318,25 @@ export const STOREFRONT_TRACK_ORDER_SELECT = {
   createdAt: true,
   customer: {
     select: {
-      phone: true,
+      id: true,
+      email: true,
     },
+  },
+  payments: {
+    select: {
+      method: true,
+      kind: true,
+      status: true,
+    },
+    orderBy: { createdAt: 'asc' },
+  },
+  paymentAttempts: {
+    select: {
+      status: true,
+      expiresAt: true,
+      createdAt: true,
+    },
+    orderBy: { createdAt: 'desc' },
   },
   items: {
     select: {
@@ -681,6 +700,7 @@ export function toTrackedOrder(
     }>;
   },
   returnInfo?: unknown,
+  paymentSessionToken?: string,
 ) {
   return {
     id: order.id,
@@ -705,5 +725,6 @@ export function toTrackedOrder(
       quantity: item.quantity,
       price: item.total,
     })),
+    ...(paymentSessionToken ? { paymentSessionToken } : {}),
   };
 }

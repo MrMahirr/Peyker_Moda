@@ -21,9 +21,7 @@ export function buildKvkkNotice(company: CompanyInfoFields): LegalDocument {
 
   const applicationRows: Array<{ label: string; value: LegalInline[] }> = [
     { label: 'E-posta ile Başvuru', value: [email] },
-    ...(kepTrimmed
-      ? [{ label: 'KEP Adresi', value: [text(kepTrimmed)] }]
-      : []),
+    ...(kepTrimmed ? [{ label: 'KEP Adresi', value: [text(kepTrimmed)] }] : []),
     { label: 'Yazılı Başvuru Adresi', value: [fullAddress] },
   ];
 
@@ -234,6 +232,14 @@ export function buildKvkkNotice(company: CompanyInfoFields): LegalDocument {
                   'Yetkili Kamu Kurum ve Kuruluşları ile Hukuk/Mali Müşavirler: Yasal yükümlülüklerin yerine getirilmesi veya hukuki süreçlerin yürütülmesi gerektiğinde.',
                 ),
               ],
+            ],
+          },
+          {
+            type: 'paragraph',
+            content: [
+              text(
+                "İşlemsel e-postaların (sipariş onayı ve sözleşme ekleri, üyelik, e-posta doğrulama, şifre sıfırlama, sipariş takip kodu ve kargo bildirimleri) iletilmesi, veri işleyen sıfatıyla hizmet aldığımız Avrupa Birliği'nde yerleşik e-posta hizmet sağlayıcısı (Brevo) aracılığıyla gerçekleştirilmektedir. Bu kapsamda kimlik (ad, soyad), iletişim (e-posta adresi, telefon, teslimat adresi) ve müşteri işlem (sipariş numarası, sipariş içeriği, tutar ve e-posta eklerindeki sözleşme bilgileri) verileriniz, KVKK'nın 9. maddesi uyarınca Kişisel Verileri Koruma Kurulu tarafından ilan edilen standart sözleşmenin imzalanması ve Kişisel Verileri Koruma Kurumu'na bildirilmesi suretiyle yurt dışına aktarılmaktadır.",
+              ),
             ],
           },
         ],

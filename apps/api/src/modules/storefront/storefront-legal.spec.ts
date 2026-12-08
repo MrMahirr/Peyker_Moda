@@ -35,6 +35,9 @@ import {
 } from '../settings/company-info.service';
 import { LegalDocumentBuilderService } from '../legal/legal-document-builder.service';
 import { StorefrontController } from './storefront.controller';
+import { OrderTrackingOtpService } from './order-tracking-otp.service';
+import { PaymentSessionTokenService } from '../payment/payment-session-token.service';
+import { TurnstileService } from '../../common/turnstile';
 import { StorefrontService } from './storefront.service';
 import { CustomerAuthService } from './auth/customer-auth.service';
 import { toPublicCustomer } from './storefront.mappers';
@@ -292,6 +295,20 @@ describe('F2 Legal Consents, Company Info, Contract Snapshot & Customer Permissi
         controllers: [StorefrontController],
         providers: [
           { provide: StorefrontService, useValue: mockStorefrontService },
+          {
+            provide: OrderTrackingOtpService,
+            useValue: { requestCode: jest.fn(), verifyCode: jest.fn() },
+          },
+          {
+            provide: TurnstileService,
+            useValue: {
+              verify: jest.fn().mockResolvedValue({ success: true }),
+            },
+          },
+          {
+            provide: PaymentSessionTokenService,
+            useValue: { verify: jest.fn() },
+          },
         ],
       }).compile();
 
@@ -466,6 +483,9 @@ describe('F2 Legal Consents, Company Info, Contract Snapshot & Customer Permissi
           findAll: jest.fn().mockResolvedValue([]),
         } as unknown as PriceListsService,
         {} as any,
+        {
+          sign: jest.fn((orderId: string) => `ps-token:${orderId}`),
+        } as unknown as PaymentSessionTokenService,
         {
           getPaymentConfig: jest
             .fn()

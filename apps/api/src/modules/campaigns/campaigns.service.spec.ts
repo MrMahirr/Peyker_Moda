@@ -679,6 +679,149 @@ describe('CampaignsService', () => {
         'campaign.findUnique',
       ]);
     });
+
+    it('counts prior coupon usage across ALL customer rows sharing normalized email or phone (guest + registered) in validateCoupon and useCoupon', async () => {
+      const now = new Date();
+      const couponRow = {
+        id: 'cp-guest-shared',
+        code: 'ONCE100',
+        isActive: true,
+        startDate: new Date(now.getTime() - 60_000),
+        endDate: new Date(now.getTime() + 60_000),
+        usageLimit: 100,
+        usageCount: 1,
+        usageLimitPerCustomer: 1,
+        discountType: DiscountType.FIXED_AMOUNT,
+        discountValue: 100,
+        minPurchase: null,
+        maxDiscount: null,
+      };
+
+      const callOrder: string[] = [];
+      const txMock = {
+        $queryRaw: jest.fn(() => {
+          callOrder.push('lock');
+          return Promise.resolve([{ id: 'cp-guest-shared' }]);
+        }),
+        coupon: {
+          findUnique: jest.fn(() => {
+            callOrder.push('coupon.findUnique');
+            return Promise.resolve(couponRow);
+          }),
+          updateMany: jest.fn(() => {
+            callOrder.push('coupon.updateMany');
+            return Promise.resolve({ count: 1 });
+          }),
+        },
+        campaign: {
+          findUnique: jest.fn(),
+        },
+        customer: {
+          findUnique: jest.fn(({ where }: { where: { id: string } }) => {
+            callOrder.push('customer.findUnique');
+            if (where.id === 'guest-row-1') {
+              return Promise.resolve({
+                email: '  Ayse.Yilmaz@Example.COM ',
+                phone: '05321234567',
+              });
+            }
+            return Promise.resolve({
+              email: 'ayse.yilmaz@example.com',
+              phone: '+905321234567',
+            });
+          }),
+          findMany: jest.fn(() => {
+            callOrder.push('customer.findMany');
+            return Promise.resolve([
+              { id: 'reg-row-1' },
+              { id: 'guest-row-1' },
+            ]);
+          }),
+        },
+        order: {
+          count: jest.fn(() => {
+            callOrder.push('order.count');
+            return Promise.resolve(1);
+          }),
+        },
+      };
+
+      // 1) In-transaction useCoupon: guest ordering customer blocked because registered row already used coupon
+      await expect(
+        service.useCoupon(
+          'once100',
+          txMock as unknown as PrismaService,
+          'guest-row-1',
+        ),
+      ).rejects.toThrow(
+        new BadRequestException('Bu kuponu daha fazla kullanamazsınız'),
+      );
+
+      // FOR UPDATE lock acquired BEFORE reading coupon, resolving sibling customers, and counting orders
+      expect(callOrder).toEqual([
+        'lock',
+        'coupon.findUnique',
+        'customer.findUnique',
+        'customer.findMany',
+        'order.count',
+      ]);
+      expect(txMock.coupon.updateMany).not.toHaveBeenCalled();
+
+      expect(txMock.customer.findMany).toHaveBeenCalledWith({
+        where: {
+          OR: expect.arrayContaining([
+            {
+              email: {
+                equals: 'ayse.yilmaz@example.com',
+                mode: 'insensitive',
+              },
+            },
+            {
+              phone: {
+                in: expect.arrayContaining(['+905321234567', '05321234567']),
+              },
+            },
+          ]),
+        },
+        select: { id: true },
+      });
+
+      expect(txMock.order.count).toHaveBeenCalledWith({
+        where: {
+          customerId: { in: ['guest-row-1', 'reg-row-1'] },
+          couponCode: 'ONCE100',
+          status: { not: OrderStatus.CANCELLED },
+        },
+      });
+
+      // 2) Pre-checkout validateCoupon for a brand-new guest (no customerId yet, only email/phone)
+      txMock.customer.findMany.mockClear();
+      txMock.order.count.mockClear();
+      txMock.customer.findMany.mockResolvedValueOnce([{ id: 'reg-row-1' }]);
+      txMock.order.count.mockResolvedValueOnce(1);
+
+      await expect(
+        service.validateCoupon(
+          {
+            code: 'ONCE100',
+            cartTotal: 500,
+            customerEmail: 'AYSE.YILMAZ@EXAMPLE.COM',
+            customerPhone: '0532 123 45 67',
+          },
+          txMock as unknown as PrismaService,
+        ),
+      ).rejects.toThrow(
+        new BadRequestException('Bu kuponu daha fazla kullanamazsınız'),
+      );
+
+      expect(txMock.order.count).toHaveBeenCalledWith({
+        where: {
+          customerId: 'reg-row-1',
+          couponCode: 'ONCE100',
+          status: { not: OrderStatus.CANCELLED },
+        },
+      });
+    });
   });
 
   describe('A6 - POST /coupons/validate hardening', () => {

@@ -85,6 +85,14 @@ export class EmailService {
     return { tradeName: 'Peyker Moda' };
   }
 
+  private isProductionEnv(): boolean {
+    const nodeEnv =
+      this.configService.get<string>('NODE_ENV') ??
+      this.configService.get<string>('app.nodeEnv') ??
+      process.env.NODE_ENV;
+    return nodeEnv === 'production';
+  }
+
   private initializeTransporter() {
     const host = this.configService.get<string>('SMTP_HOST')?.trim();
     const rawPort = this.configService.get<number | string>('SMTP_PORT');
@@ -103,17 +111,13 @@ export class EmailService {
       return;
     }
 
-    const nodeEnv =
-      this.configService.get<string>('NODE_ENV') ??
-      this.configService.get<string>('app.nodeEnv') ??
-      process.env.NODE_ENV;
     const missingKeys = [
       !host ? 'SMTP_HOST' : null,
       !user ? 'SMTP_USER' : null,
       !pass ? 'SMTP_PASS' : null,
     ].filter((key): key is string => Boolean(key));
 
-    if (nodeEnv === 'production') {
+    if (this.isProductionEnv()) {
       this.logger.error(
         `Production ortamında SMTP yapılandırması eksik (${missingKeys.join(', ')}). Sipariş onayı ve sözleşme PDF ekleri gönderilemeyecek.`,
       );
@@ -127,83 +131,11 @@ export class EmailService {
   async sendEmail(options: EmailOptions): Promise<boolean> {
     const fromEmail =
       this.configService.get<string>('SMTP_FROM') || 'noreply@peykermoda.com';
-    const emailJsServiceId =
-      this.configService.get<string>('EMAILJS_SERVICE_ID');
-    const emailJsTemplateId = this.configService.get<string>(
-      'EMAILJS_TEMPLATE_ID',
-    );
-    const emailJsPublicKey =
-      this.configService.get<string>('EMAILJS_PUBLIC_KEY');
-
     const hasAttachments = Boolean(
       options.attachments && options.attachments.length > 0,
     );
 
-    // 1. Eğer ek varsa ve SMTP tanımlıysa eklerin iletilmesi için doğrudan SMTP kullan
-    if (hasAttachments && this.transporter) {
-      try {
-        await this.transporter.sendMail({
-          from: `"Peyker Moda" <${fromEmail}>`,
-          to: options.to,
-          subject: options.subject,
-          html: options.html,
-          text: options.text,
-          attachments: options.attachments,
-        });
-        this.logger.log(
-          `SMTP ile (${options.attachments!.length} ek ile) gönderildi: ${options.to}`,
-        );
-        return true;
-      } catch (error) {
-        this.logger.error(`SMTP Hatası: ${error.message}`);
-        return false;
-      }
-    }
-
-    if (hasAttachments && !this.transporter) {
-      const orderInfo = options.orderNumber
-        ? ` Sipariş No: ${options.orderNumber}`
-        : '';
-      this.logger.error(
-        `Sözleşme ekleri gönderilemedi: SMTP yapılandırılmamış (EmailJS ek desteklemiyor).${orderInfo}`,
-      );
-    }
-
-    // 2. Eğer EmailJS tanımlıysa onu kullan
-    if (emailJsServiceId && emailJsTemplateId && emailJsPublicKey) {
-      try {
-        const response = await fetch(
-          'https://api.emailjs.com/api/v1.0/email/send',
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              service_id: emailJsServiceId,
-              template_id: emailJsTemplateId,
-              user_id: emailJsPublicKey,
-              template_params: {
-                to_email: options.to,
-                subject: options.subject,
-                message: options.html, // EmailJS panelinde {{{message}}} kullanılması gerekir
-              },
-            }),
-          },
-        );
-
-        if (response.ok) {
-          this.logger.log(`EmailJS ile gönderildi: ${options.to}`);
-          return true;
-        } else {
-          const errText = await response.text();
-          this.logger.error(`EmailJS Hatası: ${errText}`);
-        }
-      } catch (error) {
-        this.logger.error(`EmailJS Fetch Hatası: ${error.message}`);
-      }
-      // Hata olursa (fallback) SMTP denemesi yapması için aşağıya devam eder.
-    }
-
-    // 3. SMTP Transporter varsa onu kullan
+    // 1. SMTP Transporter varsa doğrudan onu kullan (Brevo SMTP)
     if (this.transporter) {
       try {
         await this.transporter.sendMail({
@@ -214,15 +146,39 @@ export class EmailService {
           text: options.text,
           ...(hasAttachments ? { attachments: options.attachments } : {}),
         });
-        this.logger.log(`SMTP ile gönderildi: ${options.to}`);
+        const attachmentSuffix = hasAttachments
+          ? ` (${options.attachments!.length} ek ile)`
+          : '';
+        this.logger.log(
+          `SMTP ile${attachmentSuffix} gönderildi: ${options.to}`,
+        );
         return true;
-      } catch (error) {
-        this.logger.error(`SMTP Hatası: ${error.message}`);
+      } catch (error: unknown) {
+        const message = error instanceof Error ? error.message : String(error);
+        this.logger.error(`SMTP Hatası: ${message}`);
         return false;
       }
     }
 
-    // 4. İkisi de yoksa Mock (Fake) gönderim yap
+    const orderInfo = options.orderNumber
+      ? ` Sipariş No: ${options.orderNumber}`
+      : '';
+
+    // 2. Production ortamında SMTP eksikse hata logla ve başarısız dön
+    if (this.isProductionEnv()) {
+      this.logger.error(
+        `Production ortamında SMTP yapılandırması eksik olduğu için e-posta gönderilemedi: ${options.to}.${orderInfo}`,
+      );
+      return false;
+    }
+
+    if (hasAttachments) {
+      this.logger.error(
+        `Sözleşme ekleri gönderilemedi: SMTP yapılandırılmamış.${orderInfo}`,
+      );
+    }
+
+    // 3. Production dışı ortamda SMTP yoksa Mock (Fake) gönderim logla
     const attachmentNote = hasAttachments
       ? `, Attachments: [${options.attachments!.map((a) => a.filename).join(', ')}]`
       : '';
@@ -711,6 +667,62 @@ export class EmailService {
       subject,
       html,
       text,
+    });
+  }
+
+  async sendOrderTrackingOtp(
+    to: string,
+    data: {
+      orderNumber: string;
+      code: string;
+      ttlMinutes?: number;
+    },
+  ): Promise<boolean> {
+    const ttlMinutes = data.ttlMinutes ?? 10;
+    const safeOrderNumber = this.escapeHtml(data.orderNumber);
+    const safeCode = this.escapeHtml(data.code);
+    const year = new Date().getFullYear();
+
+    const html = `
+      <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; color: #1c1917;">
+        <div style="background: #1c1917; padding: 24px; text-align: center;">
+          <h1 style="color: #fbbf24; margin: 0; font-size: 24px;">Peyker Moda</h1>
+        </div>
+        <div style="padding: 28px; background: #fafaf9;">
+          <h2 style="margin-top: 0; font-size: 20px; color: #1c1917;">Sipariş Takip Doğrulama Kodu</h2>
+          <p style="color: #57534e; line-height: 1.6;">
+            <strong>#${safeOrderNumber}</strong> numaralı siparişinizi görüntülemek için doğrulama kodunuz aşağıdadır:
+          </p>
+          <div style="background: #ffffff; border: 1px solid #e7e5e4; border-radius: 8px; padding: 20px; margin: 24px 0; text-align: center;">
+            <p style="margin: 0; font-size: 32px; font-weight: bold; letter-spacing: 6px; color: #1c1917; font-family: monospace;">${safeCode}</p>
+          </div>
+          <p style="color: #57534e; line-height: 1.6; font-size: 14px;">
+            Bu kod ${ttlMinutes} dakika boyunca geçerlidir ve tek kullanımlıktır.
+          </p>
+          <p style="color: #a8a29e; font-size: 12px; margin-top: 20px;">
+            Bu işlemi siz yapmadıysanız bu e-postayı görmezden gelebilirsiniz.
+          </p>
+        </div>
+        <div style="padding: 16px; text-align: center; color: #a8a29e; font-size: 12px;">
+          © ${year} Peyker Moda. Tüm hakları saklıdır.
+        </div>
+      </div>
+    `;
+
+    const text = [
+      `#${data.orderNumber} numaralı siparişinizi görüntülemek için doğrulama kodunuz: ${data.code}`,
+      '',
+      `Bu kod ${ttlMinutes} dakika boyunca geçerlidir ve tek kullanımlıktır.`,
+      '',
+      'Bu işlemi siz yapmadıysanız bu e-postayı görmezden gelebilirsiniz.',
+    ].join('\n');
+
+    return this.sendEmail({
+      to,
+      subject: `Sipariş Takip Doğrulama Kodu - #${data.orderNumber}`,
+      html,
+      text,
+      orderNumber: data.orderNumber,
     });
   }
 }

@@ -262,6 +262,26 @@ describe('Legal Module (builders, content rules, PDF service, controller)', () =
       expect(plain).not.toContain('Google ile devam etmeyi tercih ettiğinizde');
     });
 
+    it('discloses EU-based Brevo transactional e-mail transfer under KVKK md. 9 in KVKK notice', () => {
+      const doc = builder.buildBySlug(
+        'kvkk-aydinlatma-metni',
+        fullCompany,
+        shippingSummary,
+      );
+      const transferSection = doc.sections.find(
+        (s) => s.id === 'veri-aktarimi',
+      );
+      expect(transferSection).toBeDefined();
+      const plain = documentToPlainText({
+        ...doc,
+        sections: transferSection ? [transferSection] : [],
+      });
+      expect(plain).toContain('Brevo');
+      expect(plain).toContain('Avrupa Birliği');
+      expect(plain).toContain("KVKK'nın 9. maddesi");
+      expect(plain).toContain('yurt dışına aktarılmaktadır');
+    });
+
     it('uses DEFAULT_DELIVERY_ESTIMATE and dynamic shipping settings in shipping policy and FAQ', () => {
       const shippingDoc = builder.buildBySlug(
         'teslimat-ve-kargo',

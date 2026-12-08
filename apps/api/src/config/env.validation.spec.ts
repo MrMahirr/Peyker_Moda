@@ -37,6 +37,7 @@ describe('Environment Validation', () => {
       ...validConfig,
       NODE_ENV: 'production',
       STOREFRONT_URL: 'https://peykermoda.com',
+      TURNSTILE_SECRET_KEY: 'turnstile-prod-secret',
       ADMIN_PASSWORD: 'Admin123!',
     };
     expect(() => validate(invalidConfig)).toThrow(
@@ -49,6 +50,7 @@ describe('Environment Validation', () => {
       ...validConfig,
       NODE_ENV: 'production',
       STOREFRONT_URL: 'https://peykermoda.com',
+      TURNSTILE_SECRET_KEY: 'turnstile-prod-secret',
       JWT_SECRET: 'super-secret-key-change-in-production',
     };
     expect(() => validate(invalidConfig)).toThrow(
@@ -121,6 +123,7 @@ describe('Environment Validation', () => {
         ...validConfig,
         NODE_ENV: 'production',
         STOREFRONT_URL: 'https://peykermoda.com',
+        TURNSTILE_SECRET_KEY: 'turnstile-prod-secret',
         CUSTOMER_JWT_SECRET: 'super-secret-key-change-in-production',
       }),
     ).toThrow('Insecure JWT secret in production');
@@ -162,13 +165,73 @@ describe('Environment Validation', () => {
       }),
     ).toThrow('Invalid environment variables');
 
-    // Production: valid https URL accepted
+    // Production: valid https URL accepted (with TURNSTILE_SECRET_KEY)
     const prod = validate({
       ...validConfig,
       NODE_ENV: 'production',
       STOREFRONT_URL: 'https://peykermoda.com',
+      TURNSTILE_SECRET_KEY: 'turnstile-prod-secret',
     });
     expect(prod.STOREFRONT_URL).toBe('https://peykermoda.com');
+  });
+
+  it('requires TURNSTILE_SECRET_KEY in production and allows omitting it outside production', () => {
+    expect(validate(validConfig).TURNSTILE_SECRET_KEY).toBeUndefined();
+    expect(
+      validate({ ...validConfig, TURNSTILE_SECRET_KEY: '' })
+        .TURNSTILE_SECRET_KEY,
+    ).toBeUndefined();
+
+    expect(() =>
+      validate({
+        ...validConfig,
+        NODE_ENV: 'production',
+        STOREFRONT_URL: 'https://peykermoda.com',
+      }),
+    ).toThrow('Invalid environment variables');
+
+    expect(() =>
+      validate({
+        ...validConfig,
+        NODE_ENV: 'production',
+        STOREFRONT_URL: 'https://peykermoda.com',
+        TURNSTILE_SECRET_KEY: '   ',
+      }),
+    ).toThrow('Invalid environment variables');
+
+    const prod = validate({
+      ...validConfig,
+      NODE_ENV: 'production',
+      STOREFRONT_URL: 'https://peykermoda.com',
+      TURNSTILE_SECRET_KEY: 'cf-turnstile-secret-123',
+    });
+    expect(prod.TURNSTILE_SECRET_KEY).toBe('cf-turnstile-secret-123');
+  });
+
+  it('defaults TRUST_CLOUDFLARE_IP to false, parses true/false strictly, and accepts optional TURNSTILE_ALLOWED_HOSTNAMES', () => {
+    expect(validate(validConfig).TRUST_CLOUDFLARE_IP).toBe(false);
+    expect(
+      validate({ ...validConfig, TRUST_CLOUDFLARE_IP: '' }).TRUST_CLOUDFLARE_IP,
+    ).toBe(false);
+    expect(
+      validate({ ...validConfig, TRUST_CLOUDFLARE_IP: 'false' })
+        .TRUST_CLOUDFLARE_IP,
+    ).toBe(false);
+    expect(
+      validate({ ...validConfig, TRUST_CLOUDFLARE_IP: 'true' })
+        .TRUST_CLOUDFLARE_IP,
+    ).toBe(true);
+    expect(() =>
+      validate({ ...validConfig, TRUST_CLOUDFLARE_IP: 'yes' }),
+    ).toThrow('Invalid environment variables');
+
+    expect(validate(validConfig).TURNSTILE_ALLOWED_HOSTNAMES).toBeUndefined();
+    expect(
+      validate({
+        ...validConfig,
+        TURNSTILE_ALLOWED_HOSTNAMES: 'peykermoda.com,www.peykermoda.com',
+      }).TURNSTILE_ALLOWED_HOSTNAMES,
+    ).toBe('peykermoda.com,www.peykermoda.com');
   });
 
   it('derives customer refresh cookie path from configured API prefix', () => {

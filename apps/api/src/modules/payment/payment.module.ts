@@ -1,8 +1,10 @@
 import { Global, Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { JwtModule } from '@nestjs/jwt';
 import { PaymentController } from './payment.controller';
 import { PaymentWebhookController } from './payment-webhook.controller';
 import { PaymentService } from './payment.service';
+import { PaymentSessionTokenService } from './payment-session-token.service';
 import { PaymentReconciliationJob } from './payment-reconciliation.job';
 import { PAYMENT_PROVIDER } from './providers/payment.provider.interface';
 import {
@@ -15,10 +17,11 @@ import { SettingsModule } from '../settings/settings.module';
 
 @Global()
 @Module({
-  imports: [SettingsModule],
+  imports: [SettingsModule, JwtModule.register({})],
   controllers: [PaymentController, PaymentWebhookController],
   providers: [
     PaymentService,
+    PaymentSessionTokenService,
     PaymentReconciliationJob,
     PaymentAuthGuard,
     PaymentCallbackExceptionFilter,
@@ -50,6 +53,6 @@ import { SettingsModule } from '../settings/settings.module';
       },
     },
   ],
-  exports: [PaymentService, PAYMENT_PROVIDER],
+  exports: [PaymentService, PaymentSessionTokenService, PAYMENT_PROVIDER],
 })
 export class PaymentModule {}

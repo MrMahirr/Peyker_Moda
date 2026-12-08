@@ -17,6 +17,7 @@ export interface CustomerJwtPayload {
   sub?: string;
   typ?: string;
   sid?: string;
+  aud?: unknown;
 }
 
 @Injectable()
@@ -44,6 +45,7 @@ export class CustomerJwtStrategy extends PassportStrategy(
     if (
       !payload ||
       payload.typ !== CUSTOMER_JWT_TYPE ||
+      payload.aud !== undefined ||
       typeof payload.sub !== 'string' ||
       payload.sub.length === 0 ||
       typeof payload.sid !== 'string' ||

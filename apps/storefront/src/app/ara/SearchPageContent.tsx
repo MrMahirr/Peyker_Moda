@@ -82,29 +82,40 @@ export default function SearchPageContent() {
     <div className="min-h-screen bg-stone-50 font-sans text-stone-900">
       <Header />
 
-      <main className="container mx-auto px-4 py-24 md:py-32">
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="container mx-auto px-4 py-24 outline-none md:py-32"
+      >
         <div className="mx-auto mb-12 max-w-2xl">
           <h1 className="mb-8 text-center font-serif text-3xl font-bold md:text-4xl">
             Ürün Ara
           </h1>
 
-          <form onSubmit={handleSearch} className="relative">
-            <Search className="absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-stone-400" />
+          <form onSubmit={handleSearch} role="search" className="relative">
+            <label htmlFor="search-page-input" className="sr-only">
+              Ürün adı, kategori veya özellik ara
+            </label>
+            <Search
+              className="pointer-events-none absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-stone-400"
+              aria-hidden="true"
+            />
             <Input
-              type="text"
+              id="search-page-input"
+              type="search"
               placeholder="Ürün adı, kategori veya özellik ara..."
               value={query}
               onChange={(event) => setQuery(event.target.value)}
-              className="h-14 rounded-full border-stone-200 bg-white pl-12 pr-12 text-lg shadow-sm focus-visible:ring-amber-500"
+              className="h-14 rounded-full border-stone-200 bg-white pl-12 pr-14 text-lg shadow-sm focus-visible:ring-amber-500"
             />
             {query && (
               <button
                 type="button"
                 onClick={clearSearch}
-                className="absolute right-4 top-1/2 -translate-y-1/2 text-stone-400 hover:text-stone-600"
+                className="absolute right-1.5 top-1/2 inline-flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full text-stone-500 transition-colors hover:bg-stone-100 hover:text-stone-700"
                 aria-label="Aramayı temizle"
               >
-                <X className="h-5 w-5" />
+                <X className="h-5 w-5" aria-hidden="true" />
               </button>
             )}
           </form>

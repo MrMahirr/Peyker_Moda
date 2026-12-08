@@ -312,7 +312,11 @@ export default function CheckoutPage() {
     return (
       <div className="min-h-screen bg-stone-50 font-sans text-stone-900">
         <Header />
-        <main className="container mx-auto px-4 py-32">
+        <main
+          id="main-content"
+          tabIndex={-1}
+          className="container mx-auto px-4 py-32 outline-none"
+        >
           <PendingOrderPanel
             pendingOrder={pending.pendingCardOrder}
             isGuest={isGuest}
@@ -349,7 +353,11 @@ export default function CheckoutPage() {
     return (
       <div className="min-h-screen bg-stone-50 font-sans text-stone-900">
         <Header />
-        <main className="container mx-auto px-4 py-32">
+        <main
+          id="main-content"
+          tabIndex={-1}
+          className="container mx-auto px-4 py-32 outline-none"
+        >
           <CheckoutOrderSuccess
             orderNumber={orderNumber}
             reservationExpiresAt={orderReservationExpiresAt}
@@ -378,7 +386,11 @@ export default function CheckoutPage() {
   return (
     <div className="min-h-screen bg-stone-50 font-sans text-stone-900">
       <Header />
-      <main className="container mx-auto px-4 py-24 md:px-8 md:py-32">
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="container mx-auto px-4 py-24 outline-none md:px-8 md:py-32"
+      >
         <div className="mb-8">
           <Link
             href="/sepet"

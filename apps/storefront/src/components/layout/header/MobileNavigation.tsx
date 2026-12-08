@@ -51,7 +51,7 @@ export function MobileNavigation({
           </SheetHeader>
 
           <div className="flex flex-col p-4 overflow-y-auto flex-1">
-            <nav className="flex flex-col gap-2">
+            <nav aria-label="Mobil menü" className="flex flex-col gap-2">
               <Link
                 href="/"
                 className="py-3 px-4 text-base font-medium text-stone-800 rounded-md hover:bg-stone-900/5 transition-colors"
@@ -63,14 +63,16 @@ export function MobileNavigation({
               {/* Koleksiyonlar Akordiyonu */}
               <div className="flex flex-col">
                 <button
+                  type="button"
+                  aria-expanded={isCollectionsOpen}
                   className="py-3 px-4 text-base font-medium text-stone-800 rounded-md hover:bg-stone-900/5 transition-colors flex justify-between items-center"
                   onClick={() => setIsCollectionsOpen(!isCollectionsOpen)}
                 >
                   Koleksiyonlar
                   {isCollectionsOpen ? (
-                    <ChevronUp className="w-4 h-4 opacity-70" />
+                    <ChevronUp className="w-4 h-4 opacity-70" aria-hidden="true" />
                   ) : (
-                    <ChevronDown className="w-4 h-4 opacity-70" />
+                    <ChevronDown className="w-4 h-4 opacity-70" aria-hidden="true" />
                   )}
                 </button>
 

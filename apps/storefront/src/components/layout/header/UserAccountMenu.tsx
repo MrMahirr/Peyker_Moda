@@ -100,7 +100,7 @@ function LoggedInMenu({
         onClick={onLogout}
         className="cursor-pointer text-rose-600 focus:text-rose-600"
       >
-        <LogOut className="mr-2 h-4 w-4" />
+        <LogOut className="mr-2 h-4 w-4" aria-hidden="true" />
         Çıkış Yap
       </DropdownMenuItem>
     </>

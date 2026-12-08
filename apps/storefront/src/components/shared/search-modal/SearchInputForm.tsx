@@ -19,15 +19,23 @@ export function SearchInputForm({
   onSubmit,
 }: SearchInputFormProps) {
   return (
-    <form onSubmit={onSubmit} className="border-b border-stone-100 p-4">
+    <form
+      onSubmit={onSubmit}
+      role="search"
+      className="border-b border-stone-100 p-4"
+    >
       <div className="relative">
+        <label htmlFor="search-modal-input" className="sr-only">
+          Ürün ara
+        </label>
         <Search
-          className="absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-stone-400"
+          className="pointer-events-none absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-stone-400"
           aria-hidden="true"
         />
         <Input
+          id="search-modal-input"
           ref={inputRef}
-          type="text"
+          type="search"
           placeholder="Ürün ara..."
           value={query}
           onChange={(event) => onQueryChange(event.target.value)}
@@ -37,7 +45,7 @@ export function SearchInputForm({
           <button
             type="button"
             onClick={onClear}
-            className="absolute right-1.5 top-1/2 inline-flex h-11 w-11 -translate-y-1/2 cursor-pointer items-center justify-center rounded-lg text-stone-400 transition-colors hover:text-stone-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500"
+            className="absolute right-1.5 top-1/2 inline-flex h-11 w-11 -translate-y-1/2 cursor-pointer items-center justify-center rounded-lg text-stone-500 transition-colors hover:text-stone-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500"
             aria-label="Aramayı temizle"
           >
             <X className="h-5 w-5" aria-hidden="true" />

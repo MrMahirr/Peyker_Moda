@@ -52,12 +52,15 @@ export default function GlobalError({ error, reset }: GlobalErrorProps) {
         </header>
 
         <main
+          id="main-content"
+          tabIndex={-1}
           style={{
             flex: 1,
             display: "flex",
             alignItems: "center",
             justifyContent: "center",
             padding: "48px 16px",
+            outline: "none",
           }}
         >
           <div
@@ -174,7 +177,7 @@ export default function GlobalError({ error, reset }: GlobalErrorProps) {
                   paddingTop: "20px",
                   borderTop: "1px solid #f5f5f4",
                   fontSize: "12px",
-                  color: "#a8a29e",
+                  color: "#78716c",
                 }}
               >
                 Referans kodu:{" "}

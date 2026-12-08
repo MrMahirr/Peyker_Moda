@@ -62,6 +62,7 @@ export function PriceFilterSection({
             step={step}
             value={value}
             disabled={isDisabled}
+            thumbLabels={["En düşük fiyat", "En yüksek fiyat"]}
             onValueChange={handleValueChange}
             onValueCommit={handleValueCommit}
             className="mb-4"

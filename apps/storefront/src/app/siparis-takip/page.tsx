@@ -88,7 +88,11 @@ export default function OrderTrackingPage() {
     <div className="min-h-screen bg-stone-50 font-sans text-stone-900">
       <Header />
 
-      <main className="container mx-auto px-4 py-24 md:px-8 md:py-32">
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="container mx-auto px-4 py-24 outline-none md:px-8 md:py-32"
+      >
         <div className="mx-auto max-w-2xl">
           <div className="mb-8 text-center">
             <p className="mb-2 inline-flex items-center gap-1.5 rounded-full border border-amber-200 bg-amber-50 px-3 py-1 text-xs font-semibold uppercase tracking-[0.14em] text-amber-800">
@@ -136,7 +140,7 @@ export default function OrderTrackingPage() {
                 className={`flex items-center gap-2.5 rounded-xl border px-4 py-3 text-xs font-semibold transition-colors sm:text-sm ${
                   step === "verify"
                     ? "border-stone-900 bg-stone-900 text-white"
-                    : "border-stone-200 bg-white text-stone-400"
+                    : "border-stone-200 bg-white text-stone-500"
                 }`}
               >
                 <span

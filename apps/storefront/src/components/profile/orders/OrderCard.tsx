@@ -92,13 +92,13 @@ export function OrderCard({ order, onOrderUpdated }: OrderCardProps) {
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-stone-100 bg-stone-50/80 p-4">
           <div className="flex flex-wrap gap-x-8 gap-y-2 text-sm">
             <div>
-              <span className="mb-0.5 block text-xs text-stone-400">
+              <span className="mb-0.5 block text-xs text-stone-500">
                 Sipariş Tarihi
               </span>
               <span className="font-medium text-stone-700">{order.date}</span>
             </div>
             <div>
-              <span className="mb-0.5 block text-xs text-stone-400">
+              <span className="mb-0.5 block text-xs text-stone-500">
                 Sipariş Özeti
               </span>
               <span className="font-medium text-stone-700">
@@ -107,7 +107,7 @@ export function OrderCard({ order, onOrderUpdated }: OrderCardProps) {
             </div>
           </div>
           <div className="flex items-center gap-2">
-            <span className="text-xs font-bold tracking-wider text-stone-400">
+            <span className="text-xs font-bold tracking-wider text-stone-500">
               #{order.orderNumber}
             </span>
             <InvoiceButton loading={invoiceLoading} onClick={downloadInvoice} />
@@ -156,11 +156,17 @@ export function OrderCard({ order, onOrderUpdated }: OrderCardProps) {
           <div className="flex flex-col items-start justify-between gap-6 md:flex-row md:items-center">
             <div className="flex gap-8 text-sm text-stone-500">
               <div className="flex max-w-[200px] items-start gap-2">
-                <MapPin className="mt-0.5 h-4 w-4 flex-shrink-0" />
+                <MapPin
+                  className="mt-0.5 h-4 w-4 flex-shrink-0"
+                  aria-hidden="true"
+                />
                 <span className="line-clamp-2">{order.address}</span>
               </div>
               <div className="flex items-center gap-2">
-                <CreditCard className="h-4 w-4 flex-shrink-0" />
+                <CreditCard
+                  className="h-4 w-4 flex-shrink-0"
+                  aria-hidden="true"
+                />
                 <span>{order.paymentMethod}</span>
               </div>
             </div>

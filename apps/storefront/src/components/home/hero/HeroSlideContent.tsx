@@ -48,14 +48,13 @@ export function HeroSlideContent({
         )}
 
         <motion.div variants={fadeInUp}>
-          <Link href={slide.link || "/giyim"}>
-            <Button
-              size="lg"
-              className="h-14 rounded-sm bg-white px-10 text-md font-medium tracking-wide text-stone-900 transition-transform hover:scale-105 hover:bg-amber-50"
-            >
-              {slide.cta}
-            </Button>
-          </Link>
+          <Button
+            asChild
+            size="lg"
+            className="h-14 rounded-sm bg-white px-10 text-md font-medium tracking-wide text-stone-900 transition-transform hover:scale-105 hover:bg-amber-50"
+          >
+            <Link href={slide.link || "/giyim"}>{slide.cta}</Link>
+          </Button>
         </motion.div>
       </motion.div>
     </div>

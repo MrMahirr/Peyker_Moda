@@ -195,8 +195,8 @@ function CarouselPrevious({
       onClick={scrollPrev}
       {...props}
     >
-      <ArrowLeft />
-      <span className="sr-only">Previous slide</span>
+      <ArrowLeft aria-hidden="true" />
+      <span className="sr-only">Önceki slayt</span>
     </Button>
   )
 }
@@ -225,8 +225,8 @@ function CarouselNext({
       onClick={scrollNext}
       {...props}
     >
-      <ArrowRight />
-      <span className="sr-only">Next slide</span>
+      <ArrowRight aria-hidden="true" />
+      <span className="sr-only">Sonraki slayt</span>
     </Button>
   )
 }

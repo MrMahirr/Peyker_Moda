@@ -1,6 +1,6 @@
 "use client";
 
-import { ReactNode, useRef } from "react";
+import { ReactNode } from "react";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { AnimatePresence, motion } from "framer-motion";
 import { X } from "lucide-react";
@@ -12,6 +12,7 @@ import {
   DialogPortal,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { useRestoreFocus } from "@/hooks/useRestoreFocus";
 
 type SearchModalPanelProps = {
   isOpen: boolean;
@@ -26,7 +27,10 @@ export function SearchModalPanel({
   onOpenAutoFocus,
   children,
 }: SearchModalPanelProps) {
-  const previousFocusRef = useRef<HTMLElement | null>(null);
+  const { onOpenAutoFocus: handleOpenAutoFocus, onCloseAutoFocus } =
+    useRestoreFocus({
+      onOpenAutoFocus,
+    });
 
   return (
     <Dialog
@@ -53,28 +57,8 @@ export function SearchModalPanel({
               asChild
               forceMount
               aria-modal="true"
-              onOpenAutoFocus={(event) => {
-                const activeElement = document.activeElement;
-                if (
-                  activeElement instanceof HTMLElement &&
-                  activeElement !== document.body
-                ) {
-                  previousFocusRef.current = activeElement;
-                }
-                event.preventDefault();
-                onOpenAutoFocus?.();
-              }}
-              // Controlled Dialog without DialogTrigger: Radix DialogContentModal calls
-              // event.preventDefault() and triggerRef.current?.focus() (null), suppressing
-              // FocusScope's built-in focus return. Restore previous focus explicitly.
-              onCloseAutoFocus={(event) => {
-                event.preventDefault();
-                const target = previousFocusRef.current;
-                previousFocusRef.current = null;
-                if (target && target.isConnected) {
-                  target.focus();
-                }
-              }}
+              onOpenAutoFocus={handleOpenAutoFocus}
+              onCloseAutoFocus={onCloseAutoFocus}
             >
               <motion.div
                 initial={{ opacity: 0, y: -16 }}

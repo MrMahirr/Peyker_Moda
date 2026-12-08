@@ -15,7 +15,7 @@ export function ProductInfo({ product, isSale }: ProductInfoProps) {
       </h3>
       <div className="flex items-center gap-2">
         {isSale && (
-          <span className="text-sm text-stone-400 line-through">
+          <span className="text-sm text-stone-500 line-through">
             {formatPrice(product.oldPrice!)}
           </span>
         )}

@@ -48,7 +48,7 @@ export function HeaderActions({
 
       <HeaderIconLink
         href="/favoriler"
-        icon={<Heart className="w-5 h-5" />}
+        icon={<Heart className="w-5 h-5" aria-hidden="true" />}
         count={favoriteCount}
         countClassName="bg-rose-500"
         mounted={mounted}
@@ -57,7 +57,7 @@ export function HeaderActions({
 
       <HeaderIconLink
         href="/sepet"
-        icon={<ShoppingBag className="w-5 h-5" />}
+        icon={<ShoppingBag className="w-5 h-5" aria-hidden="true" />}
         count={itemCount}
         countClassName="bg-amber-500"
         mounted={mounted}

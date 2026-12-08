@@ -22,6 +22,7 @@ interface CheckoutLegalConsentProps {
   ) => void;
   resetHint?: string | null;
   hasError?: boolean;
+  errorMessage?: string;
 }
 
 export function CheckoutLegalConsent({
@@ -34,6 +35,7 @@ export function CheckoutLegalConsent({
   onCartItemsUnavailable,
   resetHint = null,
   hasError = false,
+  errorMessage,
 }: CheckoutLegalConsentProps) {
   const [modalOpen, setModalOpen] = useState(false);
   const [activeTab, setActiveTab] =
@@ -66,10 +68,17 @@ export function CheckoutLegalConsent({
             <Checkbox
               id="checkout-legal-consent"
               checked={accepted}
+              required
+              aria-required="true"
+              aria-invalid={Boolean(hasError && !accepted)}
               onCheckedChange={(checked) =>
                 onAcceptedChange(checked === true)
               }
-              aria-describedby="checkout-legal-consent-hint"
+              aria-describedby={
+                hasError && !accepted && errorMessage
+                  ? "checkout-legal-consent-error checkout-legal-consent-hint"
+                  : "checkout-legal-consent-hint"
+              }
               className="h-5 w-5 border-stone-400 focus-visible:ring-amber-500 data-[state=checked]:border-stone-900 data-[state=checked]:bg-stone-900"
             />
           </div>
@@ -100,8 +109,21 @@ export function CheckoutLegalConsent({
               >
                 Mesafeli Satış Sözleşmesi&apos;ni
               </button>{" "}
-              okudum, onaylıyorum.
+              okudum, onaylıyorum.{" "}
+              <span className="text-rose-600" aria-hidden="true">
+                *
+              </span>
             </label>
+
+            {hasError && !accepted && errorMessage && (
+              <p
+                id="checkout-legal-consent-error"
+                role="alert"
+                className="text-xs font-medium text-rose-600"
+              >
+                {errorMessage}
+              </p>
+            )}
 
             {resetHint && !accepted ? (
               <p

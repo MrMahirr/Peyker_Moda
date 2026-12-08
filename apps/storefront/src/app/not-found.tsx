@@ -21,7 +21,11 @@ export default function NotFound() {
     <div className="flex min-h-screen flex-col bg-stone-50 font-sans text-stone-900 selection:bg-amber-200">
       <Header />
 
-      <main className="container mx-auto flex flex-1 items-center justify-center px-4 pb-20 pt-32 md:px-8 md:pt-36">
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="container mx-auto flex flex-1 items-center justify-center px-4 pb-20 pt-32 outline-none md:px-8 md:pt-36"
+      >
         <div className="w-full max-w-2xl rounded-3xl border border-stone-200/80 bg-white px-6 py-12 text-center shadow-sm sm:px-12 sm:py-16">
           <div className="mb-5 inline-flex items-center gap-3 text-xs font-semibold tracking-[0.28em] text-amber-700 uppercase">
             <span className="h-px w-8 bg-amber-400" aria-hidden="true" />
@@ -58,7 +62,7 @@ export default function NotFound() {
                 name="q"
                 type="search"
                 placeholder="Elbise, kaban, aksesuar ara..."
-                className="h-12 w-full rounded-xl border border-stone-200 bg-stone-50 pl-11 pr-4 text-sm text-stone-900 placeholder:text-stone-400 transition-colors focus:border-amber-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-amber-500/25"
+                className="h-12 w-full rounded-xl border border-stone-200 bg-stone-50 pl-11 pr-4 text-sm text-stone-900 placeholder:text-stone-500 transition-colors focus:border-amber-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-amber-500/25"
               />
             </div>
             <Button

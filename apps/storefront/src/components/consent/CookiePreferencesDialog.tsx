@@ -5,6 +5,7 @@ import Link from "next/link";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { ShieldCheck, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { useRestoreFocus } from "@/hooks/useRestoreFocus";
 import { LEGAL_LINKS } from "@/lib/site/siteConfig";
 import { useConsent } from "./ConsentProvider";
 import type {
@@ -183,6 +184,7 @@ function CookiePreferencesForm({
 }
 
 export function CookiePreferencesDialog() {
+  const { onOpenAutoFocus, onCloseAutoFocus } = useRestoreFocus();
   const {
     consent,
     isPreferencesOpen,
@@ -201,7 +203,11 @@ export function CookiePreferencesDialog() {
     >
       <DialogPrimitive.Portal>
         <DialogPrimitive.Overlay className="no-print fixed inset-0 z-50 bg-stone-950/60 backdrop-blur-[2px] data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0" />
-        <DialogPrimitive.Content className="no-print fixed top-1/2 left-1/2 z-50 w-[calc(100%-2rem)] max-w-xl -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-2xl focus:outline-none">
+        <DialogPrimitive.Content
+          onOpenAutoFocus={onOpenAutoFocus}
+          onCloseAutoFocus={onCloseAutoFocus}
+          className="no-print fixed top-1/2 left-1/2 z-50 w-full max-w-[min(36rem,calc(100%-2rem))] -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-2xl focus:outline-none"
+        >
           <div className="flex items-start justify-between gap-4 border-b border-stone-200 px-6 py-5">
             <div className="space-y-1">
               <div className="flex items-center gap-2 text-amber-700">

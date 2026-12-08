@@ -18,7 +18,7 @@ export function ProductPriceDisplay({
           {formatPrice(price)}
         </span>
         {showListPrice && (
-          <span className="text-xl text-stone-400 line-through">
+          <span className="text-xl text-stone-500 line-through">
             {formatPrice(listPrice)}
           </span>
         )}

@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { AnimatePresence, motion } from "framer-motion";
+import { motion } from "framer-motion";
 
 import { useFavorites } from "@/lib/FavoritesContext";
 import { slideInUp } from "@/lib/utils";
@@ -49,31 +49,28 @@ export default function ProductCard({ product }: ProductCardProps) {
         onAddToCart={picker.handleAddToCart}
       />
 
-      <AnimatePresence>
-        {picker.isPickerOpen && (
-          <VariantPickerModal
-            product={product}
-            selectedSize={picker.selectedSize}
-            selectedColor={picker.selectedColor}
-            quantity={picker.quantity}
-            availableSizes={picker.availableSizes}
-            availableColors={picker.availableColors}
-            currentPrice={picker.currentPrice}
-            currentStock={picker.currentStock}
-            maxQuantity={picker.maxOrderableQuantity}
-            canAddToCart={picker.canAddToCart}
-            statusMessage={picker.statusMessage}
-            onClose={picker.closeVariantPicker}
-            onSizeSelect={picker.setSelectedSize}
-            onColorSelect={picker.setSelectedColor}
-            isSizeAvailable={picker.isSizeAvailable}
-            isColorAvailable={picker.isColorAvailable}
-            onDecreaseQuantity={picker.decreaseQuantity}
-            onIncreaseQuantity={picker.increaseQuantity}
-            onAddToCart={picker.addSelectedItemToCart}
-          />
-        )}
-      </AnimatePresence>
+      <VariantPickerModal
+        isOpen={picker.isPickerOpen}
+        product={product}
+        selectedSize={picker.selectedSize}
+        selectedColor={picker.selectedColor}
+        quantity={picker.quantity}
+        availableSizes={picker.availableSizes}
+        availableColors={picker.availableColors}
+        currentPrice={picker.currentPrice}
+        currentStock={picker.currentStock}
+        maxQuantity={picker.maxOrderableQuantity}
+        canAddToCart={picker.canAddToCart}
+        statusMessage={picker.statusMessage}
+        onClose={picker.closeVariantPicker}
+        onSizeSelect={picker.setSelectedSize}
+        onColorSelect={picker.setSelectedColor}
+        isSizeAvailable={picker.isSizeAvailable}
+        isColorAvailable={picker.isColorAvailable}
+        onDecreaseQuantity={picker.decreaseQuantity}
+        onIncreaseQuantity={picker.increaseQuantity}
+        onAddToCart={picker.addSelectedItemToCart}
+      />
     </motion.div>
   );
 }

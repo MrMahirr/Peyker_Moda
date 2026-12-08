@@ -94,7 +94,7 @@ function SummaryMetric({
 }) {
   return (
     <div>
-      <span className="block text-xs text-stone-400">{label}</span>
+      <span className="block text-xs text-stone-500">{label}</span>
       <span className={`font-medium ${valueClassName}`}>{value}</span>
     </div>
   );

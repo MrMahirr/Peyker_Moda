@@ -6,6 +6,7 @@ import { cn } from "@/lib/utils";
 type AuthAlertVariant = "error" | "success" | "info";
 
 interface AuthAlertProps {
+  id?: string;
   variant?: AuthAlertVariant;
   children: ReactNode;
   className?: string;
@@ -18,12 +19,14 @@ const VARIANT_CLASSES: Record<AuthAlertVariant, string> = {
 };
 
 export function AuthAlert({
+  id,
   variant = "error",
   children,
   className,
 }: AuthAlertProps) {
   return (
     <div
+      id={id}
       role={variant === "error" ? "alert" : "status"}
       aria-live={variant === "error" ? "assertive" : "polite"}
       className={cn(

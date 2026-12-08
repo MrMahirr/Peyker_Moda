@@ -70,7 +70,7 @@ export function FavoriteCard({
             {formatPrice(item.price)}
           </span>
           {hasDiscount && (
-            <span className="text-sm text-stone-400 line-through">
+            <span className="text-sm text-stone-500 line-through">
               {formatPrice(item.compareAtPrice!)}
             </span>
           )}
@@ -78,11 +78,11 @@ export function FavoriteCard({
 
         <div className="flex gap-2">
           <Button
-            className="flex-1 bg-stone-900 hover:bg-amber-600 text-white"
+            className="min-h-11 flex-1 bg-stone-900 hover:bg-amber-600 text-white"
             onClick={() => onAddToCart(item)}
             disabled={!item.inStock}
           >
-            <ShoppingBag className="w-4 h-4 mr-2" />
+            <ShoppingBag className="w-4 h-4 mr-2" aria-hidden="true" />
             Sepete Ekle
           </Button>
           <Button
@@ -90,11 +90,11 @@ export function FavoriteCard({
             type="button"
             variant="outline"
             size="icon"
-            className="border-stone-200 text-rose-500 hover:bg-rose-50 hover:border-rose-200"
+            className="h-11 w-11 border-stone-200 text-rose-600 hover:bg-rose-50 hover:border-rose-200"
             onClick={() => onRemove(item)}
             aria-label={`${item.name} favorilerden kaldır`}
           >
-            <Trash2 className="w-4 h-4" />
+            <Trash2 className="w-4 h-4" aria-hidden="true" />
           </Button>
         </div>
       </div>

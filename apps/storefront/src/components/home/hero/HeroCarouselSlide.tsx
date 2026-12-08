@@ -7,17 +7,24 @@ import { HeroSlide } from "./types";
 
 type HeroCarouselSlideProps = {
   slide: HeroSlide;
+  slideIndex: number;
+  totalSlides: number;
   priority: boolean;
   isInitialSlide?: boolean;
 };
 
 export function HeroCarouselSlide({
   slide,
+  slideIndex,
+  totalSlides,
   priority,
   isInitialSlide = false,
 }: HeroCarouselSlideProps) {
   return (
-    <CarouselItem className="relative h-screen w-full">
+    <CarouselItem
+      aria-label={`${slideIndex + 1} / ${totalSlides}`}
+      className="relative h-screen w-full"
+    >
       <Image
         src={slide.image}
         alt={slide.title}

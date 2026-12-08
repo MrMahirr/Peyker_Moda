@@ -51,22 +51,31 @@ export function AddressCard({
             variant="outline"
             size="sm"
             onClick={() => onSetDefault(address.id)}
-            className="flex-1 text-amber-600 border-amber-200 hover:bg-amber-50"
+            className="min-h-11 flex-1 text-amber-700 border-amber-200 hover:bg-amber-50"
           >
-            <Check className="w-4 h-4 mr-1" />
+            <Check className="w-4 h-4 mr-1" aria-hidden="true" />
             Varsayılan Yap
           </Button>
         )}
-        <Button variant="outline" size="sm" onClick={() => onEdit(address)}>
-          <Pencil className="w-4 h-4" />
+        <Button
+          type="button"
+          variant="outline"
+          size="icon"
+          onClick={() => onEdit(address)}
+          aria-label={`${address.title} adresini düzenle`}
+          className="h-11 w-11"
+        >
+          <Pencil className="w-4 h-4" aria-hidden="true" />
         </Button>
         <Button
+          type="button"
           variant="outline"
-          size="sm"
+          size="icon"
           onClick={() => onDelete(address.id)}
-          className="text-rose-500 hover:bg-rose-50 border-rose-200"
+          aria-label={`${address.title} adresini sil`}
+          className="h-11 w-11 text-rose-600 hover:bg-rose-50 border-rose-200"
         >
-          <Trash2 className="w-4 h-4" />
+          <Trash2 className="w-4 h-4" aria-hidden="true" />
         </Button>
       </div>
     </motion.div>
@@ -79,9 +88,9 @@ function AddressTypeIcon({ type }: { type: Address["type"] }) {
   return (
     <div className={`p-2 rounded-lg ${isHome ? "bg-blue-50" : "bg-purple-50"}`}>
       {isHome ? (
-        <Home className="w-5 h-5 text-blue-600" />
+        <Home className="w-5 h-5 text-blue-600" aria-hidden="true" />
       ) : (
-        <Building2 className="w-5 h-5 text-purple-600" />
+        <Building2 className="w-5 h-5 text-purple-600" aria-hidden="true" />
       )}
     </div>
   );

@@ -1,5 +1,6 @@
 "use client";
 
+import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   CheckCircle,
@@ -13,6 +14,14 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogClose,
+  DialogDescription,
+  DialogPortal,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { useRestoreFocus } from "@/hooks/useRestoreFocus";
 import { getOrderStepIndex } from "@/lib/orders/orderStatus";
 import { OrderStatus } from "./types";
 
@@ -110,6 +119,7 @@ export function OrderTrackingModal({
   isOpen,
   onClose,
 }: OrderTrackingModalProps) {
+  const { onOpenAutoFocus, onCloseAutoFocus } = useRestoreFocus();
   const trackingUrl = getTrackingUrl(
     order.cargoProvider,
     order.cargoTrackingCode,
@@ -128,159 +138,195 @@ export function OrderTrackingModal({
   };
 
   return (
-    <AnimatePresence>
-      {isOpen && (
-        <motion.div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-stone-950/55 p-4 backdrop-blur-sm"
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          onClick={onClose}
-        >
-          <motion.div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby={`order-tracking-${order.id}`}
-            className="max-h-[90vh] w-full max-w-3xl overflow-hidden rounded-xl bg-white shadow-2xl"
-            initial={{ opacity: 0, y: 24, scale: 0.98 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 16, scale: 0.98 }}
-            onClick={(event) => event.stopPropagation()}
-          >
-            <div className="flex items-start justify-between gap-4 border-b border-stone-100 bg-stone-50 px-6 py-5">
-              <div>
-                <p className="text-xs font-semibold uppercase tracking-wide text-stone-400">
-                  Kargo Takip
-                </p>
-                <h3
-                  id={`order-tracking-${order.id}`}
-                  className="mt-1 font-serif text-2xl font-bold text-stone-900"
-                >
-                  #{order.orderNumber}
-                </h3>
-                <p className="mt-1 text-sm text-stone-500">{order.date}</p>
-              </div>
-              <button
-                type="button"
-                onClick={onClose}
-                className="rounded-full p-2 text-stone-400 transition-colors hover:bg-white hover:text-stone-900"
-                aria-label="Kargo takip penceresini kapat"
+    <Dialog
+      open={isOpen}
+      onOpenChange={(open) => {
+        if (!open) {
+          onClose();
+        }
+      }}
+    >
+      <AnimatePresence>
+        {isOpen && (
+          <DialogPortal key={`order-tracking-portal-${order.id}`} forceMount>
+            <DialogPrimitive.Overlay asChild forceMount>
+              <motion.div
+                className="fixed inset-0 z-50 bg-stone-950/55 backdrop-blur-sm"
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+              />
+            </DialogPrimitive.Overlay>
+            <DialogPrimitive.Content
+              forceMount
+              aria-modal="true"
+              onOpenAutoFocus={onOpenAutoFocus}
+              onCloseAutoFocus={onCloseAutoFocus}
+              className="fixed top-1/2 left-1/2 z-50 w-full max-w-[min(48rem,calc(100%-2rem))] -translate-x-1/2 -translate-y-1/2 focus:outline-none"
+            >
+              <motion.div
+                className="max-h-[90vh] w-full overflow-hidden rounded-xl bg-white shadow-2xl"
+                initial={{ opacity: 0, y: 24, scale: 0.98 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: 16, scale: 0.98 }}
               >
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-
-            <div className="max-h-[calc(90vh-96px)] overflow-y-auto p-6">
-              <div className="grid gap-4 md:grid-cols-3">
-                <div className="rounded-lg border border-stone-100 p-4">
-                  <span className="text-xs text-stone-400">Kargo Firması</span>
-                  <div className="mt-2 flex items-center gap-2">
-                    <Truck className="h-4 w-4 text-stone-500" />
-                    <span className="font-medium text-stone-900">
-                      {order.cargoProvider || "Firma bilgisi yok"}
-                    </span>
+                <div className="flex items-start justify-between gap-4 border-b border-stone-100 bg-stone-50 px-6 py-5">
+                  <div>
+                    <p className="text-xs font-semibold uppercase tracking-wide text-stone-500">
+                      Kargo Takip
+                    </p>
+                    <DialogTitle className="mt-1 font-serif text-2xl font-bold text-stone-900">
+                      #{order.orderNumber}
+                    </DialogTitle>
+                    <DialogDescription className="mt-1 text-sm text-stone-500">
+                      {order.date}
+                    </DialogDescription>
                   </div>
+                  <DialogClose asChild>
+                    <button
+                      type="button"
+                      className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-stone-500 transition-colors hover:bg-white hover:text-stone-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500"
+                      aria-label="Kargo takip penceresini kapat"
+                    >
+                      <X className="h-5 w-5" aria-hidden="true" />
+                    </button>
+                  </DialogClose>
                 </div>
-                <div className="rounded-lg border border-stone-100 p-4 md:col-span-2">
-                  <span className="text-xs text-stone-400">Takip Numarası</span>
-                  <div className="mt-2 flex flex-wrap items-center gap-2">
-                    <Package className="h-4 w-4 text-stone-500" />
-                    <span className="font-mono font-semibold text-stone-900">
-                      {order.cargoTrackingCode ||
-                        "Takip numarası henüz eklenmedi"}
-                    </span>
-                    {order.cargoTrackingCode && (
-                      <button
-                        type="button"
-                        onClick={handleCopyTrackingCode}
-                        className="rounded-md p-1.5 text-stone-400 transition-colors hover:bg-stone-100 hover:text-stone-900"
-                        aria-label="Takip numarasını kopyala"
-                      >
-                        <Clipboard className="h-4 w-4" />
-                      </button>
-                    )}
-                  </div>
-                </div>
-              </div>
 
-              <div className="mt-6 rounded-lg border border-stone-100 p-5">
-                <h4 className="font-semibold text-stone-900">Gönderi Durumu</h4>
-                <div className="mt-5 space-y-4">
-                  {TRACKING_STEPS.map((step) => {
-                    const state = getStepState(step.key, order.statusCode);
-                    const isCompleted = state === "completed";
-                    const isCurrent = state === "current";
-
-                    return (
-                      <div key={step.key} className="flex gap-3">
-                        <div
-                          className={`mt-0.5 flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full border ${
-                            isCompleted
-                              ? "border-emerald-600 bg-emerald-600 text-white"
-                              : isCurrent
-                                ? "border-stone-900 bg-stone-900 text-white"
-                                : "border-stone-200 bg-white text-stone-300"
-                          }`}
-                        >
-                          {isCompleted ? (
-                            <CheckCircle className="h-4 w-4" />
-                          ) : (
-                            <Clock className="h-4 w-4" />
-                          )}
-                        </div>
-                        <div>
-                          <p
-                            className={`font-semibold ${
-                              isCurrent || isCompleted
-                                ? "text-stone-900"
-                                : "text-stone-400"
-                            }`}
-                          >
-                            {step.label}
-                          </p>
-                          <p className="text-sm text-stone-500">
-                            {step.description}
-                          </p>
-                        </div>
+                <div className="max-h-[calc(90vh-96px)] overflow-y-auto p-6">
+                  <div className="grid gap-4 md:grid-cols-3">
+                    <div className="rounded-lg border border-stone-100 p-4">
+                      <span className="text-xs text-stone-500">
+                        Kargo Firması
+                      </span>
+                      <div className="mt-2 flex items-center gap-2">
+                        <Truck
+                          className="h-4 w-4 text-stone-500"
+                          aria-hidden="true"
+                        />
+                        <span className="font-medium text-stone-900">
+                          {order.cargoProvider || "Firma bilgisi yok"}
+                        </span>
                       </div>
-                    );
-                  })}
-                </div>
-              </div>
+                    </div>
+                    <div className="rounded-lg border border-stone-100 p-4 md:col-span-2">
+                      <span className="text-xs text-stone-500">
+                        Takip Numarası
+                      </span>
+                      <div className="mt-2 flex flex-wrap items-center gap-2">
+                        <Package
+                          className="h-4 w-4 text-stone-500"
+                          aria-hidden="true"
+                        />
+                        <span className="font-mono font-semibold text-stone-900">
+                          {order.cargoTrackingCode ||
+                            "Takip numarası henüz eklenmedi"}
+                        </span>
+                        {order.cargoTrackingCode && (
+                          <button
+                            type="button"
+                            onClick={handleCopyTrackingCode}
+                            className="inline-flex h-11 w-11 items-center justify-center rounded-md text-stone-500 transition-colors hover:bg-stone-100 hover:text-stone-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500"
+                            aria-label="Takip numarasını kopyala"
+                          >
+                            <Clipboard className="h-4 w-4" aria-hidden="true" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
 
-              <div className="mt-6 rounded-lg border border-stone-100 p-5">
-                <h4 className="mb-3 font-semibold text-stone-900">
-                  Teslimat Adresi
-                </h4>
-                <div className="flex gap-2 text-sm text-stone-600">
-                  <MapPin className="mt-0.5 h-4 w-4 flex-shrink-0" />
-                  <span>{order.address}</span>
-                </div>
-              </div>
-            </div>
+                  <div className="mt-6 rounded-lg border border-stone-100 p-5">
+                    <h4 className="font-semibold text-stone-900">
+                      Gönderi Durumu
+                    </h4>
+                    <div className="mt-5 space-y-4">
+                      {TRACKING_STEPS.map((step) => {
+                        const state = getStepState(step.key, order.statusCode);
+                        const isCompleted = state === "completed";
+                        const isCurrent = state === "current";
 
-            <div className="flex flex-col gap-3 border-t border-stone-100 px-6 py-4 sm:flex-row sm:justify-end">
-              <Button
-                variant="outline"
-                className="border-stone-200"
-                onClick={onClose}
-              >
-                Kapat
-              </Button>
-              <Button
-                className="bg-stone-900 text-white hover:bg-amber-600"
-                disabled={!trackingUrl}
-                onClick={() =>
-                  trackingUrl && window.open(trackingUrl, "_blank")
-                }
-              >
-                <ExternalLink className="h-4 w-4" />
-                Kargo Sitesinde Aç
-              </Button>
-            </div>
-          </motion.div>
-        </motion.div>
-      )}
-    </AnimatePresence>
+                        return (
+                          <div key={step.key} className="flex gap-3">
+                            <div
+                              className={`mt-0.5 flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full border ${
+                                isCompleted
+                                  ? "border-emerald-600 bg-emerald-600 text-white"
+                                  : isCurrent
+                                    ? "border-stone-900 bg-stone-900 text-white"
+                                    : "border-stone-200 bg-white text-stone-400"
+                              }`}
+                            >
+                              {isCompleted ? (
+                                <CheckCircle
+                                  className="h-4 w-4"
+                                  aria-hidden="true"
+                                />
+                              ) : (
+                                <Clock
+                                  className="h-4 w-4"
+                                  aria-hidden="true"
+                                />
+                              )}
+                            </div>
+                            <div>
+                              <p
+                                className={`font-semibold ${
+                                  isCurrent || isCompleted
+                                    ? "text-stone-900"
+                                    : "text-stone-500"
+                                }`}
+                              >
+                                {step.label}
+                              </p>
+                              <p className="text-sm text-stone-500">
+                                {step.description}
+                              </p>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="mt-6 rounded-lg border border-stone-100 p-5">
+                    <h4 className="mb-3 font-semibold text-stone-900">
+                      Teslimat Adresi
+                    </h4>
+                    <div className="flex gap-2 text-sm text-stone-600">
+                      <MapPin
+                        className="mt-0.5 h-4 w-4 flex-shrink-0"
+                        aria-hidden="true"
+                      />
+                      <span>{order.address}</span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex flex-col gap-3 border-t border-stone-100 px-6 py-4 sm:flex-row sm:justify-end">
+                  <Button
+                    variant="outline"
+                    className="min-h-11 border-stone-200"
+                    onClick={onClose}
+                  >
+                    Kapat
+                  </Button>
+                  <Button
+                    className="min-h-11 bg-stone-900 text-white hover:bg-amber-600"
+                    disabled={!trackingUrl}
+                    onClick={() =>
+                      trackingUrl && window.open(trackingUrl, "_blank")
+                    }
+                  >
+                    <ExternalLink className="h-4 w-4" aria-hidden="true" />
+                    Kargo Sitesinde Aç
+                  </Button>
+                </div>
+              </motion.div>
+            </DialogPrimitive.Content>
+          </DialogPortal>
+        )}
+      </AnimatePresence>
+    </Dialog>
   );
 }

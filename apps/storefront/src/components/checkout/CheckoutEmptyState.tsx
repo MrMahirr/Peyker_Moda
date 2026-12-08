@@ -24,7 +24,11 @@ export function CheckoutEmptyState({
   return (
     <div className="min-h-screen bg-stone-50 font-sans text-stone-900">
       <Header />
-      <main className="container mx-auto px-4 py-32 text-center">
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="container mx-auto px-4 py-32 text-center outline-none"
+      >
         {paidPreviousOrder && (
           <div className="mx-auto mb-8 max-w-2xl">
             <PaidPreviousOrderBanner

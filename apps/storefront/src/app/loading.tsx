@@ -10,7 +10,11 @@ export default function StorefrontLoading() {
       <StorefrontHeaderSkeleton />
 
       {/* Minimal neutral content skeleton suitable for any storefront route */}
-      <main className="container mx-auto max-w-4xl px-4 pb-20 pt-28 md:px-8 md:pt-32">
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="container mx-auto max-w-4xl px-4 pb-20 pt-28 outline-none md:px-8 md:pt-32"
+      >
         <div
           aria-hidden="true"
           className="space-y-6 rounded-2xl border border-stone-200/70 bg-white p-6 sm:p-10"

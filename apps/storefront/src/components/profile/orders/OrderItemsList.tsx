@@ -49,7 +49,7 @@ export function OrderItemsList({
               <p className="font-semibold text-stone-900">
                 {formatPrice(item.price * item.quantity)}
               </p>
-              <p className="text-xs text-stone-400">
+              <p className="text-xs text-stone-500">
                 {formatPrice(item.price)} / adet
               </p>
             </div>
@@ -86,7 +86,7 @@ export function OrderItemsList({
             <Button
               variant="ghost"
               size="sm"
-              className="text-stone-400 hover:text-stone-900 hidden sm:flex"
+              className="text-stone-500 hover:text-stone-900 hidden sm:flex"
               onClick={onReviewClick}
             >
               Ürünü Değerlendir

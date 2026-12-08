@@ -22,7 +22,11 @@ export function CatalogPageSkeleton({
     >
       <StorefrontHeaderSkeleton />
 
-      <main className="container mx-auto px-4 pb-20 pt-28 md:px-8">
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="container mx-auto px-4 pb-20 pt-28 outline-none md:px-8"
+      >
         <div
           aria-hidden="true"
           className="mb-10 rounded-2xl border border-stone-200/60 bg-white p-8 sm:p-12"

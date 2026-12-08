@@ -127,6 +127,8 @@ export function CheckoutAddressSection({
             value={form.street}
             onChange={onChange}
             disabled={isAddressLocked}
+            required
+            aria-required="true"
             aria-invalid={Boolean(validationErrors.street)}
             aria-describedby={
               validationErrors.street ? "checkout-street-error" : undefined
@@ -158,6 +160,8 @@ export function CheckoutAddressSection({
               value={form.district}
               onChange={onChange}
               disabled={isAddressLocked}
+              required
+              aria-required="true"
               aria-invalid={Boolean(validationErrors.district)}
               aria-describedby={
                 validationErrors.district ? "checkout-district-error" : undefined
@@ -188,6 +192,8 @@ export function CheckoutAddressSection({
               value={form.city}
               onChange={onChange}
               disabled={isAddressLocked}
+              required
+              aria-required="true"
               aria-invalid={Boolean(validationErrors.city)}
               aria-describedby={
                 validationErrors.city ? "checkout-city-error" : undefined

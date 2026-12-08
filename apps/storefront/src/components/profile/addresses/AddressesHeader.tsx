@@ -20,7 +20,7 @@ export function AddressesHeader({
           onClick={onAddClick}
           className="bg-stone-900 hover:bg-amber-600 text-white"
         >
-          <Plus className="w-4 h-4 mr-2" />
+          <Plus className="w-4 h-4 mr-2" aria-hidden="true" />
           Yeni Adres
         </Button>
       )}

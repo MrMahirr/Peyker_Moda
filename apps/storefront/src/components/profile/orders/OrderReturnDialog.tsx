@@ -528,7 +528,7 @@ function OrderReturnForm({
             aria-invalid={Boolean(reasonError)}
             aria-describedby={reasonError ? reasonErrorId : undefined}
             className={cn(
-              "w-full resize-none rounded-xl border bg-stone-50 px-3.5 py-3 text-sm leading-relaxed text-stone-900 placeholder:text-stone-400 transition-colors focus:bg-white focus:outline-none focus:ring-2 disabled:cursor-not-allowed disabled:opacity-60",
+              "w-full resize-none rounded-xl border bg-stone-50 px-3.5 py-3 text-sm leading-relaxed text-stone-900 placeholder:text-stone-500 transition-colors focus:bg-white focus:outline-none focus:ring-2 disabled:cursor-not-allowed disabled:opacity-60",
               reasonError
                 ? "border-rose-400 focus:border-rose-500 focus:ring-rose-500/20"
                 : "border-stone-200 focus:border-amber-500 focus:ring-amber-500/25",

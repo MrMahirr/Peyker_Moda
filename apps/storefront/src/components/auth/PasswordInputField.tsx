@@ -20,6 +20,9 @@ interface PasswordInputFieldProps {
   rightHeaderSlot?: ReactNode;
   inputClassName?: string;
   compact?: boolean;
+  error?: string;
+  ariaInvalid?: boolean;
+  ariaDescribedBy?: string;
 }
 
 export function PasswordInputField({
@@ -36,13 +39,27 @@ export function PasswordInputField({
   rightHeaderSlot,
   inputClassName,
   compact = false,
+  error,
+  ariaInvalid,
+  ariaDescribedBy,
 }: PasswordInputFieldProps) {
   const [showPassword, setShowPassword] = useState(false);
+  const errorId = `${id}-error`;
+  const isInvalid = Boolean(error) || Boolean(ariaInvalid);
+  const describedBy = error ? errorId : ariaDescribedBy;
 
   return (
     <div className="space-y-2">
       <div className="flex items-center justify-between gap-2">
-        <Label htmlFor={id}>{label}</Label>
+        <Label htmlFor={id}>
+          {label}
+          {required && (
+            <span className="text-rose-600" aria-hidden="true">
+              {" "}
+              *
+            </span>
+          )}
+        </Label>
         {rightHeaderSlot}
       </div>
       <div className="relative">
@@ -60,9 +77,13 @@ export function PasswordInputField({
           minLength={minLength}
           autoComplete={autoComplete}
           disabled={disabled}
+          aria-required={required || undefined}
+          aria-invalid={isInvalid || undefined}
+          aria-describedby={describedBy}
           className={cn(
-            "border-stone-200 bg-stone-50 pr-10 pl-10",
+            "border-stone-200 bg-stone-50 pr-12 pl-10",
             compact ? "h-11" : "h-12",
+            error && "border-rose-500 focus-visible:ring-rose-500",
             inputClassName,
           )}
           required={required}
@@ -73,7 +94,7 @@ export function PasswordInputField({
           aria-pressed={showPassword}
           onClick={() => setShowPassword((prev) => !prev)}
           disabled={disabled}
-          className="absolute top-1/2 right-3 -translate-y-1/2 rounded-sm p-0.5 text-stone-400 transition-colors hover:text-stone-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 disabled:pointer-events-none disabled:opacity-50"
+          className="absolute top-1/2 right-0.5 inline-flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-md text-stone-500 transition-colors hover:text-stone-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 disabled:pointer-events-none disabled:opacity-50"
         >
           {showPassword ? (
             <EyeOff className="h-5 w-5" aria-hidden="true" />
@@ -82,6 +103,11 @@ export function PasswordInputField({
           )}
         </button>
       </div>
+      {error && (
+        <p id={errorId} className="text-xs text-rose-600">
+          {error}
+        </p>
+      )}
     </div>
   );
 }

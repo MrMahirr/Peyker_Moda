@@ -80,6 +80,7 @@ export default function NewArrivalsPage() {
     <div className="min-h-screen bg-stone-50 font-sans text-stone-900 selection:bg-amber-200">
       <Header />
 
+      <main id="main-content" tabIndex={-1} className="outline-none">
       {/* --- EDITORIAL HERO SECTION --- */}
       <div className="relative w-full h-screen flex flex-col md:flex-row bg-[#FDFBF7] overflow-hidden">
 
@@ -97,7 +98,7 @@ export default function NewArrivalsPage() {
 
             <h1 className="text-6xl md:text-8xl font-serif font-bold leading-[0.9] mb-6 text-stone-900">
               YENİ <br />
-              <span className="italic font-light text-stone-400">GELENLER</span>
+              <span className="italic font-light text-stone-500">GELENLER</span>
             </h1>
 
             <p className="text-stone-600 text-lg max-w-md font-light leading-relaxed mb-8">
@@ -132,10 +133,10 @@ export default function NewArrivalsPage() {
           initial={{ opacity: 0 }}
           animate={{ opacity: 1, y: [0, 10, 0] }}
           transition={{ delay: 1, duration: 2, repeat: Infinity }}
-          className="absolute bottom-8 left-1/2 -translate-x-1/2 z-20 md:left-20 md:translate-x-0 hidden md:flex flex-col items-center gap-2 text-stone-400"
+          className="absolute bottom-8 left-1/2 -translate-x-1/2 z-20 md:left-20 md:translate-x-0 hidden md:flex flex-col items-center gap-2 text-stone-500"
         >
           <span className="text-xs tracking-widest uppercase writing-mode-vertical">Aşağı Kaydır</span>
-          <ArrowDown className="w-4 h-4" />
+          <ArrowDown className="w-4 h-4" aria-hidden="true" />
         </motion.div>
       </div>
 
@@ -170,7 +171,7 @@ export default function NewArrivalsPage() {
         </motion.div>
       </div>
 
-      <main className="container mx-auto px-4 md:px-8 py-20">
+      <div className="container mx-auto px-4 md:px-8 py-20">
         {loading ? (
           <ProductGridSkeleton
             count={8}
@@ -225,6 +226,7 @@ export default function NewArrivalsPage() {
             )}
           </>
         )}
+      </div>
       </main>
 
       <Footer />

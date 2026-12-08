@@ -210,6 +210,7 @@ export function OtpCodeInput({
           value={digit}
           disabled={disabled}
           aria-label={`Doğrulama kodu ${index + 1}. hane`}
+          aria-required="true"
           aria-invalid={hasError}
           aria-describedby={describedBy}
           onChange={(e) => handleInputChange(index, e.target.value)}

@@ -143,7 +143,11 @@ function ClothingPageContent() {
         </motion.div>
       </div>
 
-      <main className="container mx-auto px-4 py-12 md:px-8">
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="container mx-auto px-4 py-12 outline-none md:px-8"
+      >
         {/* --- TOOLBAR --- */}
         <div className="sticky top-[80px] z-30 mb-8 flex flex-col items-center justify-between gap-4 rounded-lg bg-stone-50/95 p-4 backdrop-blur-sm md:static md:flex-row md:bg-transparent md:p-0">
           <div className="flex items-center gap-2 text-sm text-stone-500">

@@ -29,7 +29,11 @@ export default function StorefrontError({ error, reset }: ErrorPageProps) {
         </div>
       </header>
 
-      <main className="container mx-auto flex flex-1 items-center justify-center px-4 py-16 md:px-8">
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="container mx-auto flex flex-1 items-center justify-center px-4 py-16 outline-none md:px-8"
+      >
         <div
           role="alert"
           className="w-full max-w-lg rounded-3xl border border-stone-200/80 bg-white px-6 py-12 text-center shadow-sm sm:px-10 sm:py-14"
@@ -70,7 +74,7 @@ export default function StorefrontError({ error, reset }: ErrorPageProps) {
           </div>
 
           {error.digest && (
-            <p className="mt-8 border-t border-stone-100 pt-5 text-xs text-stone-400">
+            <p className="mt-8 border-t border-stone-100 pt-5 text-xs text-stone-500">
               Referans kodu:{" "}
               <code className="rounded bg-stone-100 px-2 py-0.5 font-mono text-stone-600">
                 {error.digest}

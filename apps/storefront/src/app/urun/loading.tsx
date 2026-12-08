@@ -9,7 +9,11 @@ export default function ProductDetailLoading() {
     >
       <StorefrontHeaderSkeleton />
 
-      <main className="container mx-auto px-4 pb-16 pt-28 md:px-8 md:pt-32">
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="container mx-auto px-4 pb-16 pt-28 outline-none md:px-8 md:pt-32"
+      >
         {/* Breadcrumb placeholder */}
         <div
           aria-hidden="true"

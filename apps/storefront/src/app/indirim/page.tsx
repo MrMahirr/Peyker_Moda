@@ -115,7 +115,11 @@ export default function SalePage() {
         </motion.div>
       </div>
 
-      <main className="container mx-auto px-4 py-12 md:px-8">
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="container mx-auto px-4 py-12 outline-none md:px-8"
+      >
         {/* --- TOOLBAR --- */}
         <div className="mb-8 flex items-center justify-between">
           <div className="flex items-center gap-2 text-sm text-stone-500">

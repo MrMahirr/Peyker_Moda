@@ -79,7 +79,11 @@ export default function BestSellersPage() {
     return (
       <div className="min-h-screen bg-stone-50 font-sans text-stone-900">
         <Header />
-        <main className="container mx-auto px-4 pb-16 pt-32 md:px-8">
+        <main
+          id="main-content"
+          tabIndex={-1}
+          className="container mx-auto px-4 pb-16 pt-32 outline-none md:px-8"
+        >
           <ProductGridSkeleton
             count={8}
             gridClassName="grid grid-cols-2 gap-x-6 gap-y-10 lg:grid-cols-4"
@@ -123,7 +127,11 @@ export default function BestSellersPage() {
         </motion.div>
       </div>
 
-      <main className="container mx-auto px-4 md:px-8 py-16">
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="container mx-auto px-4 md:px-8 py-16 outline-none"
+      >
         {products.length === 0 ? (
           <ProductSectionEmpty />
         ) : (

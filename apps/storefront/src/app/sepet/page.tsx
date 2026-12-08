@@ -218,7 +218,11 @@ export default function CartPage() {
     <div className="min-h-screen bg-stone-50 font-sans text-stone-900 selection:bg-amber-200">
       <Header />
 
-      <main className="container mx-auto px-4 py-24 md:px-8 md:py-32">
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="container mx-auto px-4 py-24 outline-none md:px-8 md:py-32"
+      >
         <h1
           ref={headingRef}
           tabIndex={-1}
@@ -292,7 +296,7 @@ export default function CartPage() {
                         </div>
 
                         {/* Ürün Bilgisi */}
-                        <div className="flex flex-1 flex-col justify-between">
+                        <div className="flex min-w-0 flex-1 flex-col justify-between">
                           <div>
                             <h3 className="mb-1 pr-8 font-serif text-lg font-bold">
                               {item.name}
@@ -305,7 +309,7 @@ export default function CartPage() {
                           </div>
 
                           {/* Miktar & Fiyat */}
-                          <div className="mt-4 flex items-center justify-between">
+                          <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
                             {/* Miktar Seçici */}
                             <div className="flex items-center overflow-hidden rounded-full border border-stone-200 shadow-sm">
                               <button
@@ -314,9 +318,9 @@ export default function CartPage() {
                                   updateQuantity(item.id, item.quantity - 1)
                                 }
                                 aria-label={`${item.name} miktarını azalt`}
-                                className="p-2 text-stone-600 transition-colors hover:bg-stone-50"
+                                className="flex h-11 w-11 items-center justify-center text-stone-600 transition-colors hover:bg-stone-50"
                               >
-                                <Minus className="h-4 w-4" />
+                                <Minus className="h-4 w-4" aria-hidden="true" />
                               </button>
                               <span className="w-10 text-center font-medium">
                                 {item.quantity}
@@ -332,9 +336,9 @@ export default function CartPage() {
                                     ? `${item.name} için maksimum adet sınırına ulaşıldı`
                                     : `${item.name} miktarını artır`
                                 }
-                                className="p-2 text-stone-600 transition-colors hover:bg-stone-50 disabled:cursor-not-allowed disabled:opacity-40"
+                                className="flex h-11 w-11 items-center justify-center text-stone-600 transition-colors hover:bg-stone-50 disabled:cursor-not-allowed disabled:opacity-40"
                               >
-                                <Plus className="h-4 w-4" />
+                                <Plus className="h-4 w-4" aria-hidden="true" />
                               </button>
                             </div>
 
@@ -356,7 +360,7 @@ export default function CartPage() {
                           type="button"
                           onClick={() => void handleRemoveItem(item.id, item.name)}
                           aria-label={`${item.name} ürününü sepetten sil`}
-                          className="absolute right-3 top-3 flex h-11 w-11 items-center justify-center rounded-full text-stone-400 transition-colors hover:bg-rose-50 hover:text-rose-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500"
+                          className="absolute right-3 top-3 flex h-11 w-11 items-center justify-center rounded-full text-stone-500 transition-colors hover:bg-rose-50 hover:text-rose-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500"
                         >
                           <Trash2 className="h-5 w-5" aria-hidden="true" />
                         </button>
@@ -436,7 +440,7 @@ export default function CartPage() {
                       onClick={refreshCartCalculation}
                       className="gap-2 border-rose-300 bg-white text-rose-700 hover:bg-rose-100"
                     >
-                      <RefreshCw className="h-3.5 w-3.5" />
+                      <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
                       Tekrar Dene
                     </Button>
                   </div>
@@ -452,7 +456,7 @@ export default function CartPage() {
                   {displayDiscount > 0 && (
                     <div className="flex justify-between text-green-600">
                       <span className="flex items-center gap-1">
-                        <Tag className="h-4 w-4" />
+                        <Tag className="h-4 w-4" aria-hidden="true" />
                         İndirim (
                         {coupon?.code || cartSummary?.coupon?.code || couponCode}
                         )
@@ -464,7 +468,7 @@ export default function CartPage() {
                   <div className="flex justify-between text-stone-600">
                     <span>Kargo</span>
                     {isCalculatingCart ? (
-                      <span className="text-sm text-stone-400">
+                      <span className="text-sm text-stone-500">
                         Hesaplanıyor...
                       </span>
                     ) : calculationError || displayShipping === null ? (
@@ -500,26 +504,36 @@ export default function CartPage() {
                 <div className="mb-6">
                   {!coupon?.valid ? (
                     <div className="flex gap-2">
+                      <label htmlFor="cart-coupon-input" className="sr-only">
+                        İndirim kodu
+                      </label>
                       <Input
+                        id="cart-coupon-input"
                         placeholder="İndirim kodu"
                         value={couponCode}
                         onChange={(e) => {
                           setCouponCode(e.target.value.toUpperCase());
                           if (couponError) setCouponError(null);
                         }}
-                        className="border-stone-200 bg-stone-50 uppercase"
+                        className="min-h-11 border-stone-200 bg-stone-50 uppercase"
                         disabled={isApplyingCoupon}
-                        aria-label="İndirim kodu"
+                        aria-invalid={Boolean(displayedCouponError)}
+                        aria-describedby={
+                          displayedCouponError ? "cart-coupon-error" : undefined
+                        }
                       />
                       <Button
                         type="button"
                         variant="outline"
-                        className="min-w-[80px] border-stone-300 text-stone-600"
+                        className="min-h-11 min-w-[80px] border-stone-300 text-stone-700"
                         onClick={handleApplyCoupon}
                         disabled={isApplyingCoupon || !couponCode.trim()}
                       >
                         {isApplyingCoupon ? (
-                          <Loader2 className="h-4 w-4 animate-spin" />
+                          <Loader2
+                            className="h-4 w-4 animate-spin"
+                            aria-hidden="true"
+                          />
                         ) : (
                           "Uygula"
                         )}
@@ -527,7 +541,7 @@ export default function CartPage() {
                     </div>
                   ) : (
                     <div
-                      className={`flex items-center justify-between rounded-lg border px-4 py-3 ${
+                      className={`flex items-center justify-between rounded-lg border px-4 py-2 ${
                         cartSummary?.couponError
                           ? "border-rose-200 bg-rose-50"
                           : "border-green-200 bg-green-50"
@@ -541,9 +555,9 @@ export default function CartPage() {
                         }`}
                       >
                         {cartSummary?.couponError ? (
-                          <XCircle className="h-4 w-4" />
+                          <XCircle className="h-4 w-4" aria-hidden="true" />
                         ) : (
-                          <CheckCircle className="h-4 w-4" />
+                          <CheckCircle className="h-4 w-4" aria-hidden="true" />
                         )}
                         {cartSummary?.couponError
                           ? `${coupon.code} geçersiz`
@@ -553,23 +567,24 @@ export default function CartPage() {
                         type="button"
                         onClick={handleRemoveCoupon}
                         aria-label="Kuponu kaldır"
-                        className={
+                        className={`-mr-2 inline-flex h-11 w-11 items-center justify-center rounded-full transition-colors ${
                           cartSummary?.couponError
-                            ? "text-rose-600 hover:text-rose-800"
-                            : "text-green-600 hover:text-green-800"
-                        }
+                            ? "text-rose-600 hover:bg-rose-100 hover:text-rose-800"
+                            : "text-green-700 hover:bg-green-100 hover:text-green-900"
+                        }`}
                       >
-                        <XCircle className="h-5 w-5" />
+                        <XCircle className="h-5 w-5" aria-hidden="true" />
                       </button>
                     </div>
                   )}
 
                   {displayedCouponError && (
                     <p
+                      id="cart-coupon-error"
                       role="alert"
-                      className="mt-2 flex items-center gap-1 text-sm text-rose-500"
+                      className="mt-2 flex items-center gap-1 text-sm text-rose-600"
                     >
-                      <XCircle className="h-4 w-4 shrink-0" />
+                      <XCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
                       {displayedCouponError}
                     </p>
                   )}
@@ -584,7 +599,8 @@ export default function CartPage() {
                   }}
                   className="mb-4 h-14 w-full bg-stone-900 text-lg font-medium text-white shadow-lg transition-all hover:bg-amber-600 hover:shadow-xl disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  Ödemeye Geç <ArrowRight className="ml-2 h-5 w-5" />
+                  Ödemeye Geç{" "}
+                  <ArrowRight className="ml-2 h-5 w-5" aria-hidden="true" />
                 </Button>
 
                 {hasUnavailableItems && (
@@ -607,8 +623,8 @@ export default function CartPage() {
                   </div>
                 )}
 
-                <div className="flex items-center justify-center gap-2 text-xs text-stone-400">
-                  <ShieldCheck className="h-4 w-4" />
+                <div className="flex items-center justify-center gap-2 text-xs text-stone-500">
+                  <ShieldCheck className="h-4 w-4" aria-hidden="true" />
                   <span>Güvenli Ödeme & Şifreli Alışveriş</span>
                 </div>
               </div>
@@ -621,8 +637,8 @@ export default function CartPage() {
             animate={{ opacity: 1, scale: 1 }}
             className="flex flex-col items-center justify-center py-20 text-center"
           >
-            <div className="mb-6 flex h-24 w-24 items-center justify-center rounded-full bg-stone-100 text-stone-300">
-              <ShoppingBag className="h-12 w-12" />
+            <div className="mb-6 flex h-24 w-24 items-center justify-center rounded-full bg-stone-100 text-stone-400">
+              <ShoppingBag className="h-12 w-12" aria-hidden="true" />
             </div>
             <h2 className="mb-2 font-serif text-2xl font-bold text-stone-800">
               Sepetinizde ürün bulunmuyor.
@@ -631,11 +647,15 @@ export default function CartPage() {
               Yeni sezonun en şık parçalarını keşfetmek için koleksiyonlarımıza
               göz atabilirsiniz.
             </p>
-            <Link href="/">
-              <Button className="h-auto gap-2 bg-stone-900 px-8 py-6 text-lg text-white hover:bg-amber-600">
-                <ArrowLeft className="h-5 w-5" /> Alışverişe Dön
-              </Button>
-            </Link>
+            <Button
+              asChild
+              className="h-auto gap-2 bg-stone-900 px-8 py-6 text-lg text-white hover:bg-amber-600"
+            >
+              <Link href="/">
+                <ArrowLeft className="h-5 w-5" aria-hidden="true" /> Alışverişe
+                Dön
+              </Link>
+            </Button>
           </motion.div>
         )}
       </main>

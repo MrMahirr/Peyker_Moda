@@ -62,6 +62,8 @@ export function CheckoutPersonalInfoSection({
             maxLength={fullNameMaxLength}
             value={form.firstName}
             onChange={onChange}
+            required
+            aria-required="true"
             aria-invalid={Boolean(validationErrors.firstName)}
             aria-describedby={
               validationErrors.firstName ? "checkout-first-name-error" : undefined
@@ -91,6 +93,8 @@ export function CheckoutPersonalInfoSection({
             maxLength={fullNameMaxLength}
             value={form.lastName}
             onChange={onChange}
+            required
+            aria-required="true"
             aria-invalid={Boolean(validationErrors.lastName)}
             aria-describedby={
               validationErrors.lastName ? "checkout-last-name-error" : undefined
@@ -127,6 +131,8 @@ export function CheckoutPersonalInfoSection({
               maxLength={ORDER_SHIPPING_LIMITS.email}
               value={form.email}
               onChange={onChange}
+              required
+              aria-required="true"
               aria-invalid={Boolean(validationErrors.email)}
               aria-describedby={
                 validationErrors.email
@@ -172,6 +178,8 @@ export function CheckoutPersonalInfoSection({
               maxLength={phoneMaxLength}
               value={form.phone}
               onChange={onChange}
+              required
+              aria-required="true"
               aria-invalid={Boolean(validationErrors.phone)}
               aria-describedby={
                 validationErrors.phone ? "checkout-phone-error" : undefined

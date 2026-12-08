@@ -76,6 +76,7 @@ export function LegalPageLayout({
     <div className="min-h-screen bg-stone-50 font-sans text-stone-900 selection:bg-amber-200/70">
       <Header />
 
+      <main id="main-content" tabIndex={-1} className="outline-none">
       {/* Editorial Header Band */}
       <div className="border-b border-stone-200/80 bg-white pt-28 pb-10 md:pt-32 md:pb-12">
         <div className="container mx-auto max-w-6xl px-4 md:px-8">
@@ -131,7 +132,7 @@ export function LegalPageLayout({
       </div>
 
       {/* Main Content */}
-      <main className="container mx-auto max-w-6xl px-4 py-10 md:px-8 md:py-14">
+      <div className="container mx-auto max-w-6xl px-4 py-10 md:px-8 md:py-14 print:max-w-full print:p-0">
         <div
           className={
             hasToc
@@ -168,6 +169,7 @@ export function LegalPageLayout({
             </section>
           </div>
         </div>
+      </div>
       </main>
 
       <Footer />

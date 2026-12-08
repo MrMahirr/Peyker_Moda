@@ -44,7 +44,11 @@ export default function DynamicCollectionPage() {
     return (
       <div className="min-h-screen bg-stone-50 font-sans text-stone-900">
         <Header />
-        <main className="container mx-auto px-4 pb-20 pt-32 md:px-8">
+        <main
+          id="main-content"
+          tabIndex={-1}
+          className="container mx-auto px-4 pb-20 pt-32 outline-none md:px-8"
+        >
           <div
             aria-hidden="true"
             className="mb-12 h-48 rounded-2xl bg-stone-200/70 motion-safe:animate-pulse md:h-64"
@@ -61,14 +65,18 @@ export default function DynamicCollectionPage() {
 
   if (!collection) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-stone-50 text-stone-900">
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="min-h-screen flex items-center justify-center bg-stone-50 text-stone-900 outline-none"
+      >
         <div className="text-center">
           <h1 className="text-4xl font-serif mb-4">Koleksiyon Bulunamadı</h1>
           <Link href="/">
             <Button>Anasayfaya Dön</Button>
           </Link>
         </div>
-      </div>
+      </main>
     );
   }
 
@@ -76,7 +84,8 @@ export default function DynamicCollectionPage() {
     <div className="min-h-screen bg-[#F8F5F2] font-sans text-stone-900 selection:bg-stone-300">
       <Header />
 
-      {/* --- DYNAMIC HERO SECTION --- */}
+      <main id="main-content" tabIndex={-1} className="outline-none">
+        {/* --- DYNAMIC HERO SECTION --- */}
       <div className="relative h-screen w-full flex items-center justify-center overflow-hidden">
         <div className="absolute inset-0">
           <Image
@@ -110,8 +119,7 @@ export default function DynamicCollectionPage() {
         </motion.div>
       </div>
 
-      <main>
-        {/* --- EDITORIAL INTRO --- */}
+      {/* --- EDITORIAL INTRO --- */}
         <section className="py-24 px-4 md:px-8 max-w-4xl mx-auto text-center">
           <motion.div
             initial={{ opacity: 0, y: 30 }}

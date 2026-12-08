@@ -298,6 +298,7 @@ model Order {
   legalConsentAcceptedAt DateTime?
   legalConsentIp         String?
   contractSnapshot       Json?
+  deliveredAt            DateTime?
   createdAt              DateTime      @default(now())
   updatedAt            DateTime      @updatedAt
   Installment          Installment[]

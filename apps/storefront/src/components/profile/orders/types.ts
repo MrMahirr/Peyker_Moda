@@ -16,6 +16,8 @@ export interface OrderItem {
 
 export interface OrderReturnInfo {
   hasReturn: boolean;
+  canReturn?: boolean;
+  returnDeadline?: string | null;
   latestStatus: string | null;
   returnCount: number;
   totalReturnableQuantity: number;
@@ -51,6 +53,8 @@ export interface Order {
   cargoProvider?: string;
   cargoLink?: string;
   canRetryPayment?: boolean;
+  canReturn?: boolean;
+  returnDeadline?: string | null;
   hasContract: boolean;
   reservationExpiresAt?: string | null;
   returnInfo?: OrderReturnInfo;

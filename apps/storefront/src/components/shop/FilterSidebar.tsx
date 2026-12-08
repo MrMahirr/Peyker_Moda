@@ -1,7 +1,7 @@
 "use client";
 
 import { Accordion } from "@/components/ui/accordion";
-import { Product } from "@/lib/api";
+import type { ProductPriceRange } from "@/lib/api";
 
 import { ColorFilterSection } from "./filters/ColorFilterSection";
 import { FilterHeader } from "./filters/FilterHeader";
@@ -14,15 +14,15 @@ import { Filters } from "./filters/types";
 interface FilterSidebarProps {
   onFilterChange?: (filters: Filters) => void;
   categorySlug?: string;
-  products?: Product[];
+  priceRange?: ProductPriceRange | null;
 }
 
 export default function FilterSidebar({
   onFilterChange,
   categorySlug,
-  products,
+  priceRange,
 }: FilterSidebarProps) {
-  const attributes = useFilterAttributes({ categorySlug, products });
+  const attributes = useFilterAttributes({ categorySlug, priceRange });
   const {
     selectedSizes,
     selectedColors,

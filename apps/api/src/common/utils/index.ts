@@ -11,4 +11,8 @@ export * from './order-lock.util';
 export * from './pdf-document.util';
 export * from './pdf-stream.util';
 export * from './phone.util';
+export * from './email.util';
+export * from './return-eligibility.util';
+export * from './order-delivery.util';
 export * from './media-order.util';
+export * from './stable-hash.util';

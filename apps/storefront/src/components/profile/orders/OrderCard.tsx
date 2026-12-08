@@ -7,7 +7,10 @@ import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
 import { useRetryPayment } from "@/hooks/useRetryPayment";
-import { isOrderReturnEligible } from "@/lib/orders/orderStatus";
+import {
+  getReturnRequestStatusLabel,
+  isOrderReturnEligible,
+} from "@/lib/orders/orderStatus";
 import { formatPrice } from "@/lib/utils";
 import { InvoiceButton, OrderActions } from "./OrderActions";
 import { OrderDetailModal } from "./OrderDetailModal";
@@ -21,14 +24,8 @@ import { Order } from "./types";
 
 interface OrderCardProps {
   order: Order;
+  onOrderUpdated?: () => void | Promise<void>;
 }
-
-const RETURN_STATUS_LABELS: Record<string, string> = {
-  PENDING: "İade İncelemede",
-  APPROVED: "İade Onaylandı",
-  REJECTED: "İade Reddedildi",
-  COMPLETED: "İade Tamamlandı",
-};
 
 const orderCardVariants: Variants = {
   hidden: { opacity: 0, y: 20 },
@@ -39,14 +36,14 @@ const orderCardVariants: Variants = {
   },
 };
 
-export function OrderCard({ order }: OrderCardProps) {
+export function OrderCard({ order, onOrderUpdated }: OrderCardProps) {
   const [detailOpen, setDetailOpen] = useState(false);
   const [trackingOpen, setTrackingOpen] = useState(false);
   const { loading: invoiceLoading, downloadInvoice } = useOrderInvoice(
     order.id,
     order.orderNumber,
   );
-  const { requestReturn } = useOrderReturn(order);
+  const { requestReturn } = useOrderReturn(order, onOrderUpdated);
   const { retryPayment, retryingOrderId, isRedirecting } = useRetryPayment({
     source: "profile",
   });
@@ -111,8 +108,7 @@ export function OrderCard({ order }: OrderCardProps) {
                 variant="outline"
                 className="mb-4 border-amber-200 bg-amber-50 text-amber-700"
               >
-                {RETURN_STATUS_LABELS[order.returnInfo.latestStatus || ""] ||
-                  "İade Talebi"}
+                {getReturnRequestStatusLabel(order.returnInfo.latestStatus)}
               </Badge>
             )}
             <OrderStatusStepper

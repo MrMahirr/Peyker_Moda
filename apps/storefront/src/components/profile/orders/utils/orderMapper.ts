@@ -85,11 +85,24 @@ export const transformOrder = (apiOrder: ApiOrder): Order => {
     cargoTrackingCode: apiOrder.cargoTrackingCode,
     cargoProvider: apiOrder.cargoProvider,
     canRetryPayment: Boolean(apiOrder.canRetryPayment),
+    canReturn:
+      typeof apiOrder.canReturn === "boolean"
+        ? apiOrder.canReturn
+        : typeof apiOrder.returnInfo?.canReturn === "boolean"
+          ? apiOrder.returnInfo.canReturn
+          : undefined,
+    returnDeadline:
+      apiOrder.returnDeadline ?? apiOrder.returnInfo?.returnDeadline ?? null,
     hasContract: Boolean(apiOrder.hasContract),
     reservationExpiresAt: apiOrder.reservationExpiresAt ?? null,
     returnInfo: apiOrder.returnInfo
       ? {
           hasReturn: apiOrder.returnInfo.hasReturn,
+          canReturn:
+            typeof apiOrder.returnInfo.canReturn === "boolean"
+              ? apiOrder.returnInfo.canReturn
+              : undefined,
+          returnDeadline: apiOrder.returnInfo.returnDeadline ?? null,
           latestStatus: apiOrder.returnInfo.latestStatus,
           returnCount: apiOrder.returnInfo.returnCount,
           totalReturnableQuantity: apiOrder.returnInfo.totalReturnableQuantity,

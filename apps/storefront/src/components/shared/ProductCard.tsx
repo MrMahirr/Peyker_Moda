@@ -37,6 +37,7 @@ export default function ProductCard({ product }: ProductCardProps) {
           product={product}
           isSale={isSale}
           favorited={favorited}
+          hasAnyStock={picker.hasAnyStock}
           onFavoriteToggle={handleToggleFavorite}
           onAddToCart={picker.handleAddToCart}
         />
@@ -54,7 +55,9 @@ export default function ProductCard({ product }: ProductCardProps) {
             availableColors={picker.availableColors}
             currentPrice={picker.currentPrice}
             currentStock={picker.currentStock}
+            maxQuantity={picker.maxOrderableQuantity}
             canAddToCart={picker.canAddToCart}
+            statusMessage={picker.statusMessage}
             onClose={picker.closeVariantPicker}
             onSizeSelect={picker.setSelectedSize}
             onColorSelect={picker.setSelectedColor}

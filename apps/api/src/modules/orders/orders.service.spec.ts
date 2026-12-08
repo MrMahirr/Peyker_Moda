@@ -54,6 +54,7 @@ describe('OrdersService (C2, H1, H2)', () => {
     };
     paymentAttempt: {
       findFirst: jest.Mock;
+      updateMany: jest.Mock;
     };
     transaction: {
       create: jest.Mock;
@@ -105,6 +106,7 @@ describe('OrdersService (C2, H1, H2)', () => {
       },
       paymentAttempt: {
         findFirst: jest.fn().mockResolvedValue(null),
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
       },
       transaction: {
         create: jest.fn().mockResolvedValue({ id: 'tx-refund-1' }),
@@ -327,10 +329,43 @@ describe('OrdersService (C2, H1, H2)', () => {
         status: OrderStatus.SHIPPED,
         paymentStatus: PaymentStatus.COMPLETED,
         paidAmount: 200,
+        deliveredAt: null,
       });
       await expect(
         service.updateStatus('ord-1', { status: OrderStatus.DELIVERED }, 'u-1'),
-      ).resolves.toMatchObject({ status: OrderStatus.DELIVERED });
+      ).resolves.toMatchObject({
+        status: OrderStatus.DELIVERED,
+        deliveredAt: expect.any(Date),
+      });
+      expect(tx.order.updateMany).toHaveBeenLastCalledWith({
+        where: { id: 'ord-1', status: OrderStatus.SHIPPED },
+        data: expect.objectContaining({
+          status: OrderStatus.DELIVERED,
+          deliveredAt: expect.any(Date),
+        }),
+      });
+    });
+
+    it('QA O1 - does NOT overwrite existing order.deliveredAt when transitioning to DELIVERED', async () => {
+      const existingDeliveredAt = new Date('2026-12-01T09:00:00.000Z');
+      tx.order.updateMany.mockResolvedValueOnce({ count: 1 });
+      tx.order.findUnique.mockResolvedValueOnce({
+        ...baseOrder,
+        status: OrderStatus.SHIPPED,
+        paymentStatus: PaymentStatus.COMPLETED,
+        paidAmount: 200,
+        deliveredAt: existingDeliveredAt,
+      });
+
+      const result = await service.updateStatus(
+        'ord-1',
+        { status: OrderStatus.DELIVERED },
+        'u-1',
+      );
+
+      const updateCallData = tx.order.updateMany.mock.calls[0][0].data;
+      expect(updateCallData).not.toHaveProperty('deliveredAt');
+      expect((result as any).deliveredAt).toEqual(existingDeliveredAt);
     });
 
     it('Round 4 #7 - throws 409 ConflictException when concurrent update causes conditional updateMany count === 0', async () => {
@@ -1537,6 +1572,8 @@ describe('OrdersService (C2, H1, H2)', () => {
           { variantId: 'var-1', quantity: 2 },
           { variantId: 'var-2', quantity: 1 },
         ],
+        payments: [],
+        paymentAttempts: [],
         returns: [],
       });
       tx.order.updateMany.mockResolvedValue({ count: 1 });
@@ -1544,6 +1581,7 @@ describe('OrdersService (C2, H1, H2)', () => {
       const cancelled = await service.cancelUnpaidExpired('ord-exp-1');
 
       expect(cancelled).toBe(true);
+      expect(tx.$queryRaw).toHaveBeenCalled();
       expect(tx.order.updateMany).toHaveBeenCalledWith({
         where: {
           id: 'ord-exp-1',
@@ -1591,6 +1629,8 @@ describe('OrdersService (C2, H1, H2)', () => {
         couponCode: 'WELCOME10',
         notes: null,
         items: [{ variantId: 'var-1', quantity: 3 }],
+        payments: [],
+        paymentAttempts: [],
         returns: [],
       });
       tx.order.updateMany.mockResolvedValue({ count: 0 });
@@ -1612,15 +1652,333 @@ describe('OrdersService (C2, H1, H2)', () => {
         couponCode: null,
         notes: null,
         items: [{ variantId: 'var-1', quantity: 1 }],
+        payments: [],
+        paymentAttempts: [
+          { id: 'att-open-1', status: PaymentAttemptStatus.INITIALIZED },
+        ],
         returns: [],
       });
-      tx.paymentAttempt.findFirst.mockResolvedValueOnce({ id: 'att-open-1' });
 
       const cancelled = await service.cancelUnpaidExpired('ord-exp-open-att');
 
       expect(cancelled).toBe(false);
       expect(tx.order.updateMany).not.toHaveBeenCalled();
       expect(tx.variant.update).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('F3e - cancelUnpaidPendingOrder (müşteri iptali, ortak akış)', () => {
+    const cardPendingOrder = (overrides: Record<string, unknown> = {}) => ({
+      id: 'ord-cus-1',
+      orderNumber: 'PM-CUS-1',
+      customerId: 'cust-1',
+      status: OrderStatus.PENDING,
+      paymentStatus: PaymentStatus.PENDING,
+      reservationExpiresAt: new Date(Date.now() + 30 * 60_000),
+      couponCode: 'WELCOME10',
+      notes: null,
+      items: [{ variantId: 'var-1', quantity: 2 }],
+      payments: [
+        {
+          id: 'pay-1',
+          method: PaymentMethod.CREDIT_CARD,
+          kind: PaymentKind.CHARGE,
+          status: PaymentStatus.PENDING,
+        },
+      ],
+      paymentAttempts: [],
+      returns: [],
+      ...overrides,
+    });
+
+    it('cancels under row lock, restocks, releases coupon, closes pending payment/attempt and writes audit', async () => {
+      const auditLogs = { log: jest.fn().mockResolvedValue(undefined) };
+      const svc = new OrdersService(
+        prisma as unknown as PrismaService,
+        {} as CargoService,
+        emailService as unknown as EmailService,
+        undefined,
+        undefined,
+        auditLogs as unknown as AuditLogsService,
+      );
+      tx.order.findUnique.mockResolvedValue(
+        cardPendingOrder({
+          paymentAttempts: [
+            { id: 'att-1', status: PaymentAttemptStatus.INITIALIZED },
+          ],
+        }),
+      );
+      tx.order.updateMany.mockResolvedValue({ count: 1 });
+
+      const result = await svc.cancelUnpaidPendingOrder('ord-cus-1', {
+        trigger: 'CUSTOMER_REQUEST',
+        customerId: 'cust-1',
+      });
+
+      expect(result).toEqual({
+        outcome: 'CANCELLED',
+        orderNumber: 'PM-CUS-1',
+      });
+      expect(tx.$queryRaw).toHaveBeenCalled();
+      const [strings] = tx.$queryRaw.mock.calls[0];
+      expect(strings.join('')).toMatch(/FOR UPDATE/);
+      expect(tx.order.updateMany).toHaveBeenCalledWith({
+        where: {
+          id: 'ord-cus-1',
+          status: OrderStatus.PENDING,
+          paymentStatus: PaymentStatus.PENDING,
+        },
+        data: expect.objectContaining({
+          status: OrderStatus.CANCELLED,
+          reservationExpiresAt: null,
+          notes: expect.stringMatching(/MÜŞTERİ İPTALİ/),
+        }),
+      });
+      expect(tx.variant.update).toHaveBeenCalledWith({
+        where: { id: 'var-1' },
+        data: { stock: { increment: 2 } },
+      });
+      expect(tx.coupon.updateMany).toHaveBeenCalledWith({
+        where: { code: 'WELCOME10', usageCount: { gt: 0 } },
+        data: { usageCount: { decrement: 1 } },
+      });
+      expect(tx.payment.updateMany).toHaveBeenCalledWith({
+        where: {
+          orderId: 'ord-cus-1',
+          status: PaymentStatus.PENDING,
+          kind: PaymentKind.CHARGE,
+        },
+        data: expect.objectContaining({ status: PaymentStatus.FAILED }),
+      });
+      expect(tx.paymentAttempt.updateMany).toHaveBeenCalledWith({
+        where: {
+          orderId: 'ord-cus-1',
+          status: PaymentAttemptStatus.INITIALIZED,
+        },
+        data: { status: PaymentAttemptStatus.EXPIRED },
+      });
+      expect(auditLogs.log).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: 'ORDER_CUSTOMER_CANCELLED_PENDING',
+          resource: 'Order',
+          resourceId: 'ord-cus-1',
+        }),
+      );
+    });
+
+    it("returns NOT_FOUND for another customer's order without touching anything", async () => {
+      tx.order.findUnique.mockResolvedValue(cardPendingOrder());
+
+      const result = await service.cancelUnpaidPendingOrder('ord-cus-1', {
+        trigger: 'CUSTOMER_REQUEST',
+        customerId: 'cust-other',
+      });
+
+      expect(result.outcome).toBe('NOT_FOUND');
+      expect(tx.order.updateMany).not.toHaveBeenCalled();
+      expect(tx.variant.update).not.toHaveBeenCalled();
+    });
+
+    it('is idempotent for an already CANCELLED order', async () => {
+      tx.order.findUnique.mockResolvedValue(
+        cardPendingOrder({ status: OrderStatus.CANCELLED }),
+      );
+
+      const result = await service.cancelUnpaidPendingOrder('ord-cus-1', {
+        trigger: 'CUSTOMER_REQUEST',
+        customerId: 'cust-1',
+      });
+
+      expect(result.outcome).toBe('ALREADY_CANCELLED');
+      expect(tx.order.updateMany).not.toHaveBeenCalled();
+      expect(tx.variant.update).not.toHaveBeenCalled();
+    });
+
+    it('re-reads status under lock: paid (webhook won) order => PAYMENT_IN_PROGRESS, no restock', async () => {
+      tx.order.findUnique.mockResolvedValue(
+        cardPendingOrder({
+          status: OrderStatus.CONFIRMED,
+          paymentStatus: PaymentStatus.COMPLETED,
+        }),
+      );
+
+      const result = await service.cancelUnpaidPendingOrder('ord-cus-1', {
+        trigger: 'CUSTOMER_REQUEST',
+        customerId: 'cust-1',
+      });
+
+      expect(result.outcome).toBe('PAYMENT_IN_PROGRESS');
+      expect(tx.order.updateMany).not.toHaveBeenCalled();
+      expect(tx.variant.update).not.toHaveBeenCalled();
+      expect(tx.coupon.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('treats a SUCCEEDED attempt as payment in progress even if order row is still PENDING', async () => {
+      tx.order.findUnique.mockResolvedValue(
+        cardPendingOrder({
+          paymentAttempts: [
+            { id: 'att-x', status: PaymentAttemptStatus.SUCCEEDED },
+          ],
+        }),
+      );
+
+      const result = await service.cancelUnpaidPendingOrder('ord-cus-1', {
+        trigger: 'CUSTOMER_REQUEST',
+        customerId: 'cust-1',
+      });
+
+      expect(result.outcome).toBe('PAYMENT_IN_PROGRESS');
+      expect(tx.order.updateMany).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      PaymentAttemptStatus.REFUND_REQUIRED,
+      PaymentAttemptStatus.REFUND_IN_PROGRESS,
+      PaymentAttemptStatus.REFUNDED,
+    ])(
+      'F3f - allows reservation expiry job to cancel expired PENDING order with %s attempt and restocks items',
+      async (attemptStatus) => {
+        tx.order.findUnique.mockResolvedValue(
+          cardPendingOrder({
+            id: 'ord-exp-refund',
+            orderNumber: 'PM-EXP-REFUND',
+            reservationExpiresAt: new Date(Date.now() - 60_000),
+            paymentAttempts: [{ id: 'att-ref-1', status: attemptStatus }],
+          }),
+        );
+        tx.order.updateMany.mockResolvedValue({ count: 1 });
+
+        const cancelled = await service.cancelUnpaidExpired('ord-exp-refund');
+
+        expect(cancelled).toBe(true);
+        expect(tx.order.updateMany).toHaveBeenCalledWith({
+          where: {
+            id: 'ord-exp-refund',
+            status: OrderStatus.PENDING,
+            paymentStatus: PaymentStatus.PENDING,
+            reservationExpiresAt: { lt: expect.any(Date) },
+          },
+          data: expect.objectContaining({
+            status: OrderStatus.CANCELLED,
+            reservationExpiresAt: null,
+          }),
+        });
+        expect(tx.variant.update).toHaveBeenCalledWith({
+          where: { id: 'var-1' },
+          data: { stock: { increment: 2 } },
+        });
+        expect(tx.coupon.updateMany).toHaveBeenCalledWith({
+          where: { code: 'WELCOME10', usageCount: { gt: 0 } },
+          data: { usageCount: { decrement: 1 } },
+        });
+      },
+    );
+
+    it.each([
+      PaymentAttemptStatus.REFUND_REQUIRED,
+      PaymentAttemptStatus.REFUND_IN_PROGRESS,
+      PaymentAttemptStatus.REFUNDED,
+    ])(
+      'F3f - allows customer cancellation on PENDING card order with %s attempt and restocks items',
+      async (attemptStatus) => {
+        tx.order.findUnique.mockResolvedValue(
+          cardPendingOrder({
+            paymentAttempts: [{ id: 'att-ref-2', status: attemptStatus }],
+          }),
+        );
+        tx.order.updateMany.mockResolvedValue({ count: 1 });
+
+        const result = await service.cancelUnpaidPendingOrder('ord-cus-1', {
+          trigger: 'CUSTOMER_REQUEST',
+          customerId: 'cust-1',
+        });
+
+        expect(result).toEqual({
+          outcome: 'CANCELLED',
+          orderNumber: 'PM-CUS-1',
+        });
+        expect(tx.order.updateMany).toHaveBeenCalledTimes(1);
+        expect(tx.variant.update).toHaveBeenCalledWith({
+          where: { id: 'var-1' },
+          data: { stock: { increment: 2 } },
+        });
+      },
+    );
+
+    it('treats a COMPLETED charge payment as payment completed', async () => {
+      tx.order.findUnique.mockResolvedValue(
+        cardPendingOrder({
+          payments: [
+            {
+              id: 'pay-1',
+              method: PaymentMethod.CREDIT_CARD,
+              kind: PaymentKind.CHARGE,
+              status: PaymentStatus.COMPLETED,
+            },
+          ],
+        }),
+      );
+
+      const result = await service.cancelUnpaidPendingOrder('ord-cus-1', {
+        trigger: 'CUSTOMER_REQUEST',
+        customerId: 'cust-1',
+      });
+
+      expect(result.outcome).toBe('PAYMENT_IN_PROGRESS');
+    });
+
+    it('rejects non-card (cash on delivery) pending orders as NOT_CANCELLABLE', async () => {
+      tx.order.findUnique.mockResolvedValue(
+        cardPendingOrder({
+          payments: [
+            {
+              id: 'pay-1',
+              method: PaymentMethod.CASH,
+              kind: PaymentKind.CHARGE,
+              status: PaymentStatus.PENDING,
+            },
+          ],
+        }),
+      );
+
+      const result = await service.cancelUnpaidPendingOrder('ord-cus-1', {
+        trigger: 'CUSTOMER_REQUEST',
+        customerId: 'cust-1',
+      });
+
+      expect(result.outcome).toBe('NOT_CANCELLABLE');
+      expect(tx.order.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('maps a lost race on the conditional updateMany (count 0) to PAYMENT_IN_PROGRESS without restock', async () => {
+      tx.order.findUnique.mockResolvedValue(cardPendingOrder());
+      tx.order.updateMany.mockResolvedValue({ count: 0 });
+
+      const result = await service.cancelUnpaidPendingOrder('ord-cus-1', {
+        trigger: 'CUSTOMER_REQUEST',
+        customerId: 'cust-1',
+      });
+
+      expect(result.outcome).toBe('PAYMENT_IN_PROGRESS');
+      expect(tx.variant.update).not.toHaveBeenCalled();
+      expect(tx.coupon.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('expiry trigger still skips orders with an open payment attempt', async () => {
+      tx.order.findUnique.mockResolvedValue(
+        cardPendingOrder({
+          paymentAttempts: [
+            { id: 'att-1', status: PaymentAttemptStatus.INITIALIZED },
+          ],
+        }),
+      );
+
+      const result = await service.cancelUnpaidPendingOrder('ord-cus-1', {
+        trigger: 'RESERVATION_EXPIRED',
+      });
+
+      expect(result.outcome).toBe('SKIPPED');
+      expect(tx.order.updateMany).not.toHaveBeenCalled();
     });
   });
 

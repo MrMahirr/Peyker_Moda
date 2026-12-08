@@ -1742,6 +1742,7 @@ describe('PaymentService, PaymentController & IyzicoPaymentProvider (C1, L5, D2)
         confirmed: 1,
         failed: 1,
         pending: 0,
+        lateChargesReversed: 0,
       });
       expect(tx.order.updateMany).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -2181,6 +2182,122 @@ describe('PaymentService, PaymentController & IyzicoPaymentProvider (C1, L5, D2)
       expect(provider.cancelPayment).toHaveBeenCalledTimes(1);
     });
 
+    it('F3f - late SUCCESS callback after customer cancellation (attempt EXPIRED, order CANCELLED) triggers provider.cancelPayment and refund fallback', async () => {
+      const customerCancelledAttempt = {
+        id: 'att-f3f-cust-cancel',
+        orderId: 'order-f3f-cancel',
+        provider: 'iyzico',
+        token: 'tok-f3f-cancel',
+        conversationId: 'order-f3f-cancel:att-f3f-cust-cancel',
+        status: PaymentAttemptStatus.EXPIRED,
+        price: 420,
+        currency: 'TRY',
+        // Müşteri iptali rezervasyon süresi dolmadan gerçekleşebilir
+        expiresAt: new Date(Date.now() + 20 * 60_000),
+      };
+      const cancelledOrder = {
+        id: 'order-f3f-cancel',
+        status: OrderStatus.CANCELLED,
+        paymentStatus: PaymentStatus.PENDING,
+        totalAmount: 420,
+        paidAmount: 0,
+      };
+      const lateSuccessVerification = {
+        status: 'SUCCESS' as const,
+        paymentStatus: 'SUCCESS',
+        orderId: 'order-f3f-cancel',
+        basketId: 'order-f3f-cancel',
+        conversationId: 'order-f3f-cancel:att-f3f-cust-cancel',
+        transactionId: 'iyz-pay-f3f-1',
+        price: 420,
+        paidPrice: 420,
+        currency: 'TRY',
+        itemTransactions: [
+          { itemId: 'item-1', paymentTransactionId: 'ptx-f3f-1', price: 420 },
+        ],
+      };
+
+      // 1) Aynı gün iptal başarılı: provider.cancelPayment çağrılır ve deneme CANCELLED yapılır
+      prisma.paymentAttempt.findUnique.mockResolvedValueOnce(
+        customerCancelledAttempt,
+      );
+      prisma.order.findUnique.mockResolvedValueOnce(cancelledOrder);
+      provider.handleCallback.mockResolvedValueOnce(lateSuccessVerification);
+      provider.cancelPayment.mockResolvedValueOnce({
+        status: 'SUCCESS',
+        providerRefId: 'cancel-f3f-1',
+      });
+
+      const cancelRes = await service.processCallback({
+        token: 'tok-f3f-cancel',
+      });
+
+      expect(cancelRes.status).toBe('failure');
+      expect(prisma.paymentAttempt.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            id: 'att-f3f-cust-cancel',
+            status: {
+              in: [
+                PaymentAttemptStatus.INITIALIZED,
+                PaymentAttemptStatus.FAILED,
+                PaymentAttemptStatus.EXPIRED,
+              ],
+            },
+          },
+          data: expect.objectContaining({
+            status: PaymentAttemptStatus.REFUND_REQUIRED,
+          }),
+        }),
+      );
+      expect(provider.cancelPayment).toHaveBeenCalledWith(
+        expect.objectContaining({
+          paymentId: 'iyz-pay-f3f-1',
+        }),
+      );
+      expect(prisma.paymentAttempt.update).toHaveBeenCalledWith({
+        where: { id: 'att-f3f-cust-cancel' },
+        data: { status: PaymentAttemptStatus.CANCELLED },
+      });
+
+      // 2) cancelPayment başarısızsa provider.refundPayment fallback'i devreye girer
+      provider.cancelPayment.mockClear();
+      provider.refundPayment.mockClear();
+      prisma.paymentAttempt.update.mockClear();
+      prisma.paymentAttempt.findUnique.mockResolvedValueOnce(
+        customerCancelledAttempt,
+      );
+      prisma.order.findUnique.mockResolvedValueOnce(cancelledOrder);
+      provider.handleCallback.mockResolvedValueOnce(lateSuccessVerification);
+      provider.cancelPayment.mockResolvedValueOnce({
+        status: 'FAILURE',
+        errorMessage: 'Gün sonu geçti',
+      });
+      provider.refundPayment.mockResolvedValueOnce({
+        status: 'SUCCESS',
+        providerRefId: 'refund-f3f-1',
+      });
+
+      const refundRes = await service.processCallback({
+        token: 'tok-f3f-cancel',
+      });
+
+      expect(refundRes.status).toBe('failure');
+      expect(provider.cancelPayment).toHaveBeenCalledTimes(1);
+      expect(provider.refundPayment).toHaveBeenCalledWith(
+        expect.objectContaining({
+          paymentTransactionId: 'ptx-f3f-1',
+          amount: 420,
+        }),
+      );
+      expect(prisma.paymentAttempt.update).toHaveBeenCalledWith({
+        where: { id: 'att-f3f-cust-cancel' },
+        data: expect.objectContaining({
+          status: PaymentAttemptStatus.REFUNDED,
+        }),
+      });
+    });
+
     it('Y1 - re-reads attempt when claim count === 0 and records manual refund when status is unhandled or providerPaymentId differs', async () => {
       const attempt = {
         id: 'att-y1-race',
@@ -2287,6 +2404,7 @@ describe('PaymentService, PaymentController & IyzicoPaymentProvider (C1, L5, D2)
         confirmed: 0,
         failed: 0,
         pending: 1,
+        lateChargesReversed: 0,
       });
       expect(prisma.paymentAttempt.updateMany).not.toHaveBeenCalled();
 
@@ -2648,12 +2766,13 @@ describe('PaymentService, PaymentController & IyzicoPaymentProvider (C1, L5, D2)
 
       const summary = await service.reconcileOpenAttempts();
 
-      expect(prisma.paymentAttempt.findMany).toHaveBeenCalledTimes(2);
+      expect(prisma.paymentAttempt.findMany).toHaveBeenCalledTimes(3);
       expect(summary).toEqual({
         scanned: 3,
         confirmed: 1,
         failed: 2,
         pending: 0,
+        lateChargesReversed: 0,
       });
       expect(prisma.paymentAttempt.updateMany).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -3025,6 +3144,7 @@ describe('PaymentService, PaymentController & IyzicoPaymentProvider (C1, L5, D2)
         confirmed: 0,
         failed: 1,
         pending: 0,
+        lateChargesReversed: 0,
       });
       expect(prisma.payment.create).toHaveBeenCalledWith({
         data: expect.objectContaining({
@@ -3594,6 +3714,663 @@ describe('PaymentService, PaymentController & IyzicoPaymentProvider (C1, L5, D2)
       expect(rolesGuard.canActivate(makeCtx('admin'))).toBe(true);
       expect(rolesGuard.canActivate(makeCtx('manager'))).toBe(true);
       expect(rolesGuard.canActivate(makeCtx('staff'))).toBe(false);
+    });
+  });
+
+  describe('F3g/F3h - reconcileOpenAttempts late charge recovery for CANCELLED orders with EXPIRED attempts', () => {
+    it('(1) CANCELLED order + EXPIRED attempt + provider SUCCESS triggers reversal flow (cancelPayment -> refundPayment -> manual refund fallback) and tracks lateChargesReversed', async () => {
+      const warnSpy = jest
+        .spyOn((service as any).logger, 'warn')
+        .mockImplementation(() => undefined);
+      const recentUpdatedAt = new Date(Date.now() - 30 * 60_000);
+      const expiredAttempt = {
+        id: 'att-f3g-1',
+        orderId: 'order-f3g-1',
+        provider: 'iyzico',
+        token: 'tok-f3g-1',
+        conversationId: 'order-f3g-1:att-f3g-1',
+        status: PaymentAttemptStatus.EXPIRED,
+        price: 520,
+        currency: 'TRY',
+        expiresAt: new Date(Date.now() - 60_000),
+        updatedAt: recentUpdatedAt,
+      };
+      const cancelledOrder = {
+        id: 'order-f3g-1',
+        orderNumber: 'PK-F3G-001',
+        status: OrderStatus.CANCELLED,
+        paymentStatus: PaymentStatus.PENDING,
+        totalAmount: 520,
+        paidAmount: 0,
+      };
+      const successVerification = {
+        status: 'SUCCESS' as const,
+        paymentStatus: 'SUCCESS',
+        orderId: 'order-f3g-1',
+        basketId: 'order-f3g-1',
+        conversationId: 'order-f3g-1:att-f3g-1',
+        transactionId: 'iyz-pay-f3g-1',
+        price: 520,
+        paidPrice: 520,
+        currency: 'TRY',
+        itemTransactions: [
+          {
+            itemId: 'item-f3g-1',
+            paymentTransactionId: 'ptx-f3g-1',
+            price: 520,
+          },
+        ],
+      };
+
+      // 1a) Aynı gün iptal (cancelPayment) başarılı
+      prisma.paymentAttempt.findMany
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([expiredAttempt]);
+      provider.queryPayment.mockResolvedValueOnce(successVerification);
+      prisma.order.findUnique.mockResolvedValueOnce(cancelledOrder);
+      provider.cancelPayment.mockResolvedValueOnce({
+        status: 'SUCCESS',
+        providerRefId: 'cancel-ref-f3g-1',
+      });
+
+      const cancelSummary = await service.reconcileOpenAttempts();
+
+      expect(cancelSummary).toEqual({
+        scanned: 1,
+        confirmed: 0,
+        failed: 0,
+        pending: 0,
+        lateChargesReversed: 1,
+      });
+      expect(prisma.paymentAttempt.findMany).toHaveBeenNthCalledWith(3, {
+        where: {
+          status: PaymentAttemptStatus.EXPIRED,
+          token: { not: null },
+          conversationId: { not: '' },
+          expiresAt: { gte: expect.any(Date) },
+          order: {
+            status: OrderStatus.CANCELLED,
+          },
+        },
+        orderBy: { expiresAt: 'asc' },
+        take: 100,
+      });
+      expect(prisma.paymentAttempt.count).not.toHaveBeenCalled();
+      expect(warnSpy).toHaveBeenCalledWith(
+        expect.stringContaining('PK-F3G-001'),
+      );
+      expect(warnSpy).toHaveBeenCalledWith(
+        expect.stringContaining('att-f3g-1'),
+      );
+      expect(provider.queryPayment).toHaveBeenCalledWith({
+        token: 'tok-f3g-1',
+        conversationId: 'order-f3g-1:att-f3g-1',
+      });
+      expect(prisma.paymentAttempt.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            id: 'att-f3g-1',
+            status: {
+              in: [
+                PaymentAttemptStatus.INITIALIZED,
+                PaymentAttemptStatus.FAILED,
+                PaymentAttemptStatus.EXPIRED,
+              ],
+            },
+          },
+          data: expect.objectContaining({
+            status: PaymentAttemptStatus.REFUND_REQUIRED,
+            providerPaymentId: 'iyz-pay-f3g-1',
+          }),
+        }),
+      );
+      expect(provider.cancelPayment).toHaveBeenCalledWith(
+        expect.objectContaining({
+          paymentId: 'iyz-pay-f3g-1',
+        }),
+      );
+      expect(prisma.paymentAttempt.update).toHaveBeenCalledWith({
+        where: { id: 'att-f3g-1' },
+        data: { status: PaymentAttemptStatus.CANCELLED },
+      });
+      expect(prisma.payment.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          orderId: 'order-f3g-1',
+          status: PaymentStatus.FAILED,
+          notes: expect.stringContaining('OTOMATİK İPTAL EDİLDİ'),
+        }),
+      });
+      expect(tx.order.updateMany).not.toHaveBeenCalled();
+
+      // 1b) cancelPayment başarısızsa refundPayment fallback'i çalışır
+      warnSpy.mockClear();
+      provider.queryPayment.mockClear();
+      provider.cancelPayment.mockClear();
+      provider.refundPayment.mockClear();
+      prisma.paymentAttempt.update.mockClear();
+      prisma.payment.create.mockClear();
+
+      prisma.paymentAttempt.findMany
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([expiredAttempt]);
+      provider.queryPayment.mockResolvedValueOnce(successVerification);
+      prisma.order.findUnique.mockResolvedValueOnce(cancelledOrder);
+      provider.cancelPayment.mockResolvedValueOnce({
+        status: 'FAILURE',
+        errorMessage: 'Gün sonu geçti',
+      });
+      provider.refundPayment.mockResolvedValueOnce({
+        status: 'SUCCESS',
+        providerRefId: 'refund-ref-f3g-1',
+      });
+
+      const refundSummary = await service.reconcileOpenAttempts();
+
+      expect(refundSummary).toEqual({
+        scanned: 1,
+        confirmed: 0,
+        failed: 0,
+        pending: 0,
+        lateChargesReversed: 1,
+      });
+      expect(warnSpy).toHaveBeenCalledWith(
+        expect.stringContaining('PK-F3G-001'),
+      );
+      expect(warnSpy).toHaveBeenCalledWith(
+        expect.stringContaining('att-f3g-1'),
+      );
+      expect(provider.cancelPayment).toHaveBeenCalledTimes(1);
+      expect(provider.refundPayment).toHaveBeenCalledWith(
+        expect.objectContaining({
+          paymentTransactionId: 'ptx-f3g-1',
+          amount: 520,
+        }),
+      );
+      expect(prisma.paymentAttempt.update).toHaveBeenCalledWith({
+        where: { id: 'att-f3g-1' },
+        data: expect.objectContaining({
+          status: PaymentAttemptStatus.REFUNDED,
+        }),
+      });
+      expect(prisma.payment.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          orderId: 'order-f3g-1',
+          notes: expect.stringContaining('OTOMATİK İADE EDİLDİ'),
+        }),
+      });
+
+      // 1c) Hem cancelPayment hem refundPayment başarısızsa MANUEL İADE GEREKLİ kaydı açılır (failed++ ve lateChargesReversed=0)
+      provider.cancelPayment.mockClear();
+      provider.refundPayment.mockClear();
+      prisma.payment.create.mockClear();
+
+      prisma.paymentAttempt.findMany
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([expiredAttempt]);
+      provider.queryPayment.mockResolvedValueOnce(successVerification);
+      prisma.order.findUnique.mockResolvedValueOnce(cancelledOrder);
+      provider.cancelPayment.mockResolvedValueOnce({
+        status: 'FAILURE',
+        errorMessage: 'İptal başarısız',
+      });
+      provider.refundPayment.mockResolvedValueOnce({
+        status: 'FAILURE',
+        errorMessage: 'İade başarısız',
+      });
+
+      const manualSummary = await service.reconcileOpenAttempts();
+
+      expect(manualSummary).toEqual({
+        scanned: 1,
+        confirmed: 0,
+        failed: 1,
+        pending: 0,
+        lateChargesReversed: 0,
+      });
+      expect(prisma.payment.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          orderId: 'order-f3g-1',
+          status: PaymentStatus.FAILED,
+          reference: 'failed:iyz-pay-f3g-1',
+          notes: expect.stringContaining('MANUEL İADE GEREKLİ'),
+        }),
+      });
+      warnSpy.mockRestore();
+    });
+
+    it('(2) CANCELLED order + EXPIRED attempt + provider FAILURE leaves attempt and payment records untouched', async () => {
+      const expiredAttempt = {
+        id: 'att-f3g-fail',
+        orderId: 'order-f3g-fail',
+        provider: 'iyzico',
+        token: 'tok-f3g-fail',
+        conversationId: 'order-f3g-fail:att-f3g-fail',
+        status: PaymentAttemptStatus.EXPIRED,
+        price: 300,
+        currency: 'TRY',
+        expiresAt: new Date(Date.now() - 60_000),
+        updatedAt: new Date(Date.now() - 30 * 60_000),
+      };
+      const cancelledOrder = {
+        id: 'order-f3g-fail',
+        status: OrderStatus.CANCELLED,
+        paymentStatus: PaymentStatus.PENDING,
+        totalAmount: 300,
+        paidAmount: 0,
+      };
+
+      // Hem transactionId boş (bulunamadı) hem transactionId dolu (kart reddedildi) durumunda değişiklik olmamalı
+      for (const txId of ['', 'iyz-declined-99']) {
+        prisma.paymentAttempt.update.mockClear();
+        prisma.paymentAttempt.updateMany.mockClear();
+        prisma.payment.create.mockClear();
+        provider.cancelPayment.mockClear();
+        provider.refundPayment.mockClear();
+        tx.order.updateMany.mockClear();
+
+        prisma.paymentAttempt.findMany
+          .mockResolvedValueOnce([])
+          .mockResolvedValueOnce([])
+          .mockResolvedValueOnce([expiredAttempt]);
+        provider.queryPayment.mockResolvedValueOnce({
+          status: 'FAILURE',
+          paymentStatus: 'FAILURE',
+          orderId: 'order-f3g-fail',
+          basketId: 'order-f3g-fail',
+          conversationId: 'order-f3g-fail:att-f3g-fail',
+          transactionId: txId,
+          errorMessage: txId ? 'Kart reddedildi' : 'Ödeme bulunamadı',
+        });
+        prisma.order.findUnique.mockResolvedValueOnce(cancelledOrder);
+
+        const summary = await service.reconcileOpenAttempts();
+
+        expect(summary).toEqual({
+          scanned: 1,
+          confirmed: 0,
+          failed: 1,
+          pending: 0,
+          lateChargesReversed: 0,
+        });
+        expect(prisma.paymentAttempt.update).not.toHaveBeenCalled();
+        expect(prisma.paymentAttempt.updateMany).not.toHaveBeenCalled();
+        expect(prisma.payment.create).not.toHaveBeenCalled();
+        expect(provider.cancelPayment).not.toHaveBeenCalled();
+        expect(provider.refundPayment).not.toHaveBeenCalled();
+        expect(tx.order.updateMany).not.toHaveBeenCalled();
+      }
+    });
+
+    it('(3) EXPIRED attempts outside the 2-hour expiresAt grace window (e.g. expiresAt 3h ago) are excluded and not queried at provider', async () => {
+      const expiresAt3hAgo = new Date(Date.now() - 3 * 60 * 60_000);
+      const expiresAt1hAgo = new Date(Date.now() - 1 * 60 * 60_000);
+      const expiresAtFuture = new Date(Date.now() + 20 * 60_000);
+      const oldExpiredAttempt = {
+        id: 'att-f3h-old',
+        orderId: 'order-f3h-old',
+        provider: 'iyzico',
+        token: 'tok-f3h-old',
+        conversationId: 'order-f3h-old:att-f3h-old',
+        status: PaymentAttemptStatus.EXPIRED,
+        price: 180,
+        currency: 'TRY',
+        expiresAt: expiresAt3hAgo,
+        updatedAt: new Date(Date.now() - 10 * 60_000),
+      };
+
+      // DB filtresi simülasyonu: yalnızca expiresAt >= now - 2 saat olan kayıtlar döner
+      // (müşteri iptalinde expiresAt gelecekte olsa bile kapsamda kalır)
+      prisma.paymentAttempt.findMany
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([])
+        .mockImplementationOnce(({ where, orderBy }) => {
+          const threshold: Date = where.expiresAt.gte;
+          expect(orderBy).toEqual({ expiresAt: 'asc' });
+          expect(expiresAt3hAgo.getTime()).toBeLessThan(threshold.getTime());
+          expect(expiresAt1hAgo.getTime()).toBeGreaterThan(threshold.getTime());
+          expect(expiresAtFuture.getTime()).toBeGreaterThan(
+            threshold.getTime(),
+          );
+          return Promise.resolve(
+            [oldExpiredAttempt].filter(
+              (item) => item.expiresAt.getTime() >= threshold.getTime(),
+            ),
+          );
+        });
+
+      const dbFilteredSummary = await service.reconcileOpenAttempts();
+      expect(dbFilteredSummary).toEqual({
+        scanned: 0,
+        confirmed: 0,
+        failed: 0,
+        pending: 0,
+        lateChargesReversed: 0,
+      });
+      expect(provider.queryPayment).not.toHaveBeenCalled();
+
+      // Savunma katmanı: pencere dışı kayıt dönse bile sağlayıcı sorgulanmaz
+      prisma.paymentAttempt.findMany
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([oldExpiredAttempt]);
+
+      const guardSummary = await service.reconcileOpenAttempts();
+      expect(guardSummary).toEqual({
+        scanned: 0,
+        confirmed: 0,
+        failed: 0,
+        pending: 0,
+        lateChargesReversed: 0,
+      });
+      expect(provider.queryPayment).not.toHaveBeenCalled();
+    });
+
+    it('(4) INITIALIZED open attempts reconciliation behavior remains intact alongside CANCELLED+EXPIRED recovery', async () => {
+      const openSuccessAttempt = {
+        id: 'att-f3g-init-ok',
+        orderId: 'order-f3g-init-ok',
+        provider: 'iyzico',
+        token: 'tok-f3g-init-ok',
+        conversationId: 'order-f3g-init-ok:att-f3g-init-ok',
+        status: PaymentAttemptStatus.INITIALIZED,
+        price: 400,
+        currency: 'TRY',
+        expiresAt: new Date(Date.now() - 60_000),
+      };
+      const openFailedAttempt = {
+        id: 'att-f3g-init-fail',
+        orderId: 'order-f3g-init-fail',
+        provider: 'iyzico',
+        token: 'tok-f3g-init-fail',
+        conversationId: 'order-f3g-init-fail:att-f3g-init-fail',
+        status: PaymentAttemptStatus.INITIALIZED,
+        price: 250,
+        currency: 'TRY',
+        expiresAt: new Date(Date.now() - 60_000),
+      };
+      const cancelledExpiredAttempt = {
+        id: 'att-f3g-cancelled-late',
+        orderId: 'order-f3g-cancelled-late',
+        provider: 'iyzico',
+        token: 'tok-f3g-cancelled-late',
+        conversationId: 'order-f3g-cancelled-late:att-f3g-cancelled-late',
+        status: PaymentAttemptStatus.EXPIRED,
+        price: 310,
+        currency: 'TRY',
+        expiresAt: new Date(Date.now() - 10 * 60_000),
+        updatedAt: new Date(Date.now() - 5 * 60_000),
+      };
+
+      prisma.paymentAttempt.findMany
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([openSuccessAttempt, openFailedAttempt])
+        .mockResolvedValueOnce([cancelledExpiredAttempt]);
+
+      provider.queryPayment
+        .mockResolvedValueOnce({
+          status: 'SUCCESS',
+          paymentStatus: 'SUCCESS',
+          orderId: 'order-f3g-init-ok',
+          basketId: 'order-f3g-init-ok',
+          conversationId: 'order-f3g-init-ok:att-f3g-init-ok',
+          transactionId: 'iyz-pay-init-ok',
+          price: 400,
+          paidPrice: 400,
+          currency: 'TRY',
+        })
+        .mockResolvedValueOnce({
+          status: 'FAILURE',
+          paymentStatus: 'FAILURE',
+          orderId: 'order-f3g-init-fail',
+          basketId: 'order-f3g-init-fail',
+          conversationId: 'order-f3g-init-fail:att-f3g-init-fail',
+          transactionId: '',
+          errorMessage: 'Ödeme bulunamadı',
+        })
+        .mockResolvedValueOnce({
+          status: 'SUCCESS',
+          paymentStatus: 'SUCCESS',
+          orderId: 'order-f3g-cancelled-late',
+          basketId: 'order-f3g-cancelled-late',
+          conversationId: 'order-f3g-cancelled-late:att-f3g-cancelled-late',
+          transactionId: 'iyz-pay-cancelled-late',
+          price: 310,
+          paidPrice: 310,
+          currency: 'TRY',
+        });
+
+      prisma.order.findUnique
+        .mockResolvedValueOnce({
+          id: 'order-f3g-init-ok',
+          status: OrderStatus.PENDING,
+          paymentStatus: PaymentStatus.PENDING,
+          totalAmount: 400,
+          paidAmount: 0,
+        })
+        .mockResolvedValueOnce({
+          id: 'order-f3g-init-fail',
+          status: OrderStatus.PENDING,
+          paymentStatus: PaymentStatus.PENDING,
+          totalAmount: 250,
+          paidAmount: 0,
+        })
+        .mockResolvedValueOnce({
+          id: 'order-f3g-cancelled-late',
+          orderNumber: 'PK-F3G-LATE',
+          status: OrderStatus.CANCELLED,
+          paymentStatus: PaymentStatus.PENDING,
+          totalAmount: 310,
+          paidAmount: 0,
+        });
+
+      provider.cancelPayment.mockResolvedValueOnce({
+        status: 'SUCCESS',
+        providerRefId: 'cancel-ref-f3g-late',
+      });
+
+      const summary = await service.reconcileOpenAttempts();
+
+      expect(summary).toEqual({
+        scanned: 3,
+        confirmed: 1,
+        failed: 1,
+        pending: 0,
+        lateChargesReversed: 1,
+      });
+      // INITIALIZED başarılı deneme siparişi onaylar
+      expect(tx.order.updateMany).toHaveBeenCalledTimes(1);
+      expect(tx.order.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({ id: 'order-f3g-init-ok' }),
+          data: expect.objectContaining({
+            status: OrderStatus.CONFIRMED,
+            paymentStatus: PaymentStatus.COMPLETED,
+          }),
+        }),
+      );
+      // Süresi dolmuş INITIALIZED başarısız deneme EXPIRED olur
+      expect(prisma.paymentAttempt.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            id: 'att-f3g-init-fail',
+            status: PaymentAttemptStatus.INITIALIZED,
+          },
+          data: expect.objectContaining({
+            status: PaymentAttemptStatus.EXPIRED,
+          }),
+        }),
+      );
+      // İptal edilmiş siparişteki EXPIRED geç tahsilat otomatik iptal edilir
+      expect(provider.cancelPayment).toHaveBeenCalledTimes(1);
+      expect(provider.cancelPayment).toHaveBeenCalledWith(
+        expect.objectContaining({
+          paymentId: 'iyz-pay-cancelled-late',
+        }),
+      );
+    });
+
+    it('(5) CANCELLED order + EXPIRED attempt + provider pending leaves attempt and payment untouched', async () => {
+      const expiredAttempt = {
+        id: 'att-f3h-pending',
+        orderId: 'order-f3h-pending',
+        provider: 'iyzico',
+        token: 'tok-f3h-pending',
+        conversationId: 'order-f3h-pending:att-f3h-pending',
+        status: PaymentAttemptStatus.EXPIRED,
+        price: 420,
+        currency: 'TRY',
+        expiresAt: new Date(Date.now() - 15 * 60_000),
+        updatedAt: new Date(Date.now() - 15 * 60_000),
+      };
+
+      prisma.paymentAttempt.findMany
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([expiredAttempt]);
+      provider.queryPayment.mockResolvedValueOnce({
+        status: 'FAILURE',
+        paymentStatus: 'PENDING',
+        pending: true,
+        orderId: 'order-f3h-pending',
+        basketId: 'order-f3h-pending',
+        conversationId: 'order-f3h-pending:att-f3h-pending',
+        transactionId: 'iyz-pending-tx-1',
+        errorMessage: 'Sağlayıcı yanıtı beklemede',
+      });
+
+      const summary = await service.reconcileOpenAttempts();
+
+      expect(summary).toEqual({
+        scanned: 1,
+        confirmed: 0,
+        failed: 0,
+        pending: 1,
+        lateChargesReversed: 0,
+      });
+      expect(prisma.paymentAttempt.update).not.toHaveBeenCalled();
+      expect(prisma.paymentAttempt.updateMany).not.toHaveBeenCalled();
+      expect(prisma.payment.create).not.toHaveBeenCalled();
+      expect(provider.cancelPayment).not.toHaveBeenCalled();
+      expect(provider.refundPayment).not.toHaveBeenCalled();
+      expect(tx.order.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('(6) claim race loser on EXPIRED late charge does not invoke provider cancelPayment/refundPayment again', async () => {
+      const expiredAttempt = {
+        id: 'att-f3h-race',
+        orderId: 'order-f3h-race',
+        provider: 'iyzico',
+        token: 'tok-f3h-race',
+        conversationId: 'order-f3h-race:att-f3h-race',
+        status: PaymentAttemptStatus.EXPIRED,
+        price: 610,
+        currency: 'TRY',
+        expiresAt: new Date(Date.now() - 10 * 60_000),
+        updatedAt: new Date(Date.now() - 10 * 60_000),
+      };
+      const cancelledOrder = {
+        id: 'order-f3h-race',
+        orderNumber: 'PK-F3H-RACE',
+        status: OrderStatus.CANCELLED,
+        paymentStatus: PaymentStatus.PENDING,
+        totalAmount: 610,
+        paidAmount: 0,
+      };
+      const successVerification = {
+        status: 'SUCCESS' as const,
+        paymentStatus: 'SUCCESS',
+        orderId: 'order-f3h-race',
+        basketId: 'order-f3h-race',
+        conversationId: 'order-f3h-race:att-f3h-race',
+        transactionId: 'iyz-pay-race-1',
+        price: 610,
+        paidPrice: 610,
+        currency: 'TRY',
+      };
+
+      // Kazanan taraf denemeyi zaten REFUND_REQUIRED / CANCELLED olarak devralmış olsun
+      for (const winnerStatus of [
+        PaymentAttemptStatus.REFUND_REQUIRED,
+        PaymentAttemptStatus.CANCELLED,
+      ]) {
+        provider.cancelPayment.mockClear();
+        provider.refundPayment.mockClear();
+        prisma.payment.create.mockClear();
+
+        prisma.paymentAttempt.findMany
+          .mockResolvedValueOnce([])
+          .mockResolvedValueOnce([])
+          .mockResolvedValueOnce([expiredAttempt]);
+        provider.queryPayment.mockResolvedValueOnce(successVerification);
+        prisma.order.findUnique.mockResolvedValueOnce(cancelledOrder);
+        // Atomik claim yarışını kaybeder (count: 0)
+        prisma.paymentAttempt.updateMany.mockResolvedValueOnce({ count: 0 });
+        prisma.paymentAttempt.findUnique.mockResolvedValueOnce({
+          ...expiredAttempt,
+          status: winnerStatus,
+          providerPaymentId: 'iyz-pay-race-1',
+        });
+
+        const summary = await service.reconcileOpenAttempts();
+
+        expect(summary).toEqual({
+          scanned: 1,
+          confirmed: 0,
+          failed: 1,
+          pending: 0,
+          lateChargesReversed: 0,
+        });
+        expect(provider.cancelPayment).not.toHaveBeenCalled();
+        expect(provider.refundPayment).not.toHaveBeenCalled();
+        expect(prisma.payment.create).not.toHaveBeenCalled();
+      }
+    });
+
+    it('(7) logs warning via count query only when late-charge batch is full and total candidates exceed batch size', async () => {
+      const warnSpy = jest
+        .spyOn((service as any).logger, 'warn')
+        .mockImplementation(() => undefined);
+
+      // 100 adaylık dolu batch (token'ı boş bırakarak döngüde hızlıca atlanmasını sağla)
+      const fullBatch = Array.from({ length: 100 }, (_, i) => ({
+        id: `att-f3h-batch-${i}`,
+        orderId: `order-f3h-batch-${i}`,
+        provider: 'iyzico',
+        token: '',
+        conversationId: `order-f3h-batch-${i}:att-f3h-batch-${i}`,
+        status: PaymentAttemptStatus.EXPIRED,
+        price: 100,
+        currency: 'TRY',
+        expiresAt: new Date(Date.now() - 5 * 60_000),
+      }));
+
+      prisma.paymentAttempt.findMany
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce(fullBatch);
+      prisma.paymentAttempt.count.mockResolvedValueOnce(125);
+
+      await service.reconcileOpenAttempts();
+
+      expect(prisma.paymentAttempt.count).toHaveBeenCalledTimes(1);
+      expect(prisma.paymentAttempt.count).toHaveBeenCalledWith({
+        where: {
+          status: PaymentAttemptStatus.EXPIRED,
+          token: { not: null },
+          conversationId: { not: '' },
+          expiresAt: { gte: expect.any(Date) },
+          order: {
+            status: OrderStatus.CANCELLED,
+          },
+        },
+      });
+      expect(warnSpy).toHaveBeenCalledWith(
+        expect.stringContaining('toplam=125'),
+      );
+      warnSpy.mockRestore();
     });
   });
 });

@@ -63,6 +63,13 @@ const MIN_RESERVATION_WINDOW_MS = 5 * 60_000;
 const PAYMENT_ATTEMPT_TTL_MS = 35 * 60_000;
 const RECONCILE_LOOKAHEAD_MS = 5 * 60_000;
 const STALE_ATTEMPT_GRACE_MS = 24 * 60 * 60_000;
+/**
+ * iyzico Checkout Form token ömrü ~30 dk, PaymentAttempt ömrü 35 dk (PAYMENT_ATTEMPT_TTL_MS) olduğundan
+ * expiresAt sonrası tahsilat durumu değişemez. İptal edilmiş siparişlerin EXPIRED denemeleri yalnızca
+ * expiresAt + 2 saatlik ek güvenlik penceresi içinde geç tahsilata karşı sorgulanır; bu sorgu
+ * [status, expiresAt] indeksini kullanır ve müşteri iptali gibi expiresAt'i henüz dolmamış denemeleri de kapsar.
+ */
+const LATE_CHARGE_RECONCILE_GRACE_MS = 2 * 60 * 60_000;
 const REFUND_LOCK_TTL_MS = 10 * 60_000;
 const RECONCILE_BATCH_SIZE = 100;
 /**
@@ -103,6 +110,7 @@ export interface ReconcileOpenAttemptsSummary {
   confirmed: number;
   failed: number;
   pending: number;
+  lateChargesReversed?: number;
 }
 
 export interface ReconcileOrderResult {
@@ -782,6 +790,10 @@ export class PaymentService {
       token?: string;
       attempt?: PaymentAttempt | null;
       ip?: string;
+      onReversal?: (
+        action: 'CANCELLED' | 'REFUNDED' | 'REFUND_REQUIRED',
+        alreadyHandled?: boolean,
+      ) => void;
     },
   ): Promise<PaymentCallbackResponse> {
     if (verification.pending) {
@@ -888,6 +900,21 @@ export class PaymentService {
       const failureReason =
         verification.errorMessage ||
         `Sağlayıcı ödeme durumu başarısız (${verification.paymentStatus || verification.status})`;
+
+      if (
+        context.source === 'reconcile' &&
+        attempt?.status === PaymentAttemptStatus.EXPIRED
+      ) {
+        this.logger.debug(
+          `İptal edilmiş siparişe ait süresi dolmuş ödeme denemesi sağlayıcıda başarısız/bulunamadı; denemeye dokunulmadı (orderId=${order.id}, attemptId=${attempt.id}): ${failureReason}`,
+        );
+        return {
+          status: 'failure',
+          message: 'Ödeme doğrulanamadı',
+          orderId: order.id,
+        };
+      }
+
       this.logger.warn(
         `Ödeme doğrulaması başarısız (kaynak=${context.source}, orderId=${order.id}): ${failureReason}`,
       );
@@ -1001,6 +1028,16 @@ export class PaymentService {
       (order.status !== OrderStatus.PENDING &&
         order.paymentStatus !== PaymentStatus.COMPLETED)
     ) {
+      if (
+        order.status === OrderStatus.CANCELLED &&
+        context.source === 'reconcile' &&
+        attempt?.status === PaymentAttemptStatus.EXPIRED
+      ) {
+        this.logger.warn(
+          `İptal edilmiş siparişe ait süresi dolmuş ödeme denemesinde geç tahsilat yakalandı; iptal/iade akışı başlatılıyor (orderId=${order.id}, attemptId=${attempt.id}, paymentId=${verification.transactionId})`,
+        );
+      }
+
       const manualRefundMessage =
         order.status === OrderStatus.CANCELLED
           ? 'İptal edilmiş sipariş için ödeme onaylanamaz; tahsil edilen tutar için manuel iade gereklidir'
@@ -1015,6 +1052,17 @@ export class PaymentService {
         token: context.token,
         ip: context.ip,
       });
+
+      context.onReversal?.(reversal.action, reversal.alreadyHandled);
+      if (
+        context.source === 'reconcile' &&
+        !reversal.alreadyHandled &&
+        (reversal.action === 'CANCELLED' || reversal.action === 'REFUNDED')
+      ) {
+        this.logger.warn(
+          `Geç tahsilat mutabakatında tahsilat başarıyla ${reversal.action === 'CANCELLED' ? 'iptal' : 'iade'} edildi (orderNumber=${order.orderNumber ?? order.id}, orderId=${order.id}, attemptId=${attempt?.id ?? 'yok'}, action=${reversal.action})`,
+        );
+      }
 
       return {
         status: 'failure',
@@ -1203,6 +1251,17 @@ export class PaymentService {
         token: context.token,
         ip: context.ip,
       });
+
+      context.onReversal?.(reversal.action, reversal.alreadyHandled);
+      if (
+        context.source === 'reconcile' &&
+        !reversal.alreadyHandled &&
+        (reversal.action === 'CANCELLED' || reversal.action === 'REFUNDED')
+      ) {
+        this.logger.warn(
+          `Geç tahsilat mutabakatında tahsilat başarıyla ${reversal.action === 'CANCELLED' ? 'iptal' : 'iade'} edildi (orderNumber=${latestOrder.orderNumber ?? latestOrder.id}, orderId=${latestOrder.id}, attemptId=${attempt?.id ?? 'yok'}, action=${reversal.action})`,
+        );
+      }
 
       return {
         status: 'failure',
@@ -1448,6 +1507,7 @@ export class PaymentService {
   }): Promise<{
     action: 'CANCELLED' | 'REFUNDED' | 'REFUND_REQUIRED';
     message: string;
+    alreadyHandled?: boolean;
   }> {
     const { order, verification, attempt, reason, manualRefundMessage } =
       params;
@@ -1506,6 +1566,7 @@ export class PaymentService {
             attempt.status === PaymentAttemptStatus.REFUND_REQUIRED
               ? manualRefundMessage
               : 'Ödeme kabul edilemediği için tutar otomatik olarak iade/iptal edildi',
+          alreadyHandled: true,
         };
       }
 
@@ -1579,6 +1640,7 @@ export class PaymentService {
             latestAttempt!.status === PaymentAttemptStatus.REFUNDED
               ? 'Ödeme kabul edilemediği için tutar otomatik olarak iade/iptal edildi'
               : manualRefundMessage,
+          alreadyHandled: true,
         };
       }
     } else {
@@ -1623,6 +1685,7 @@ export class PaymentService {
               action: 'CANCELLED',
               message:
                 'Ödeme kabul edilemediği için tutar otomatik olarak iade/iptal edildi',
+              alreadyHandled: true,
             };
           }
           if (existingReversal.notes?.includes('OTOMATİK İADE EDİLDİ')) {
@@ -1630,11 +1693,13 @@ export class PaymentService {
               action: 'REFUNDED',
               message:
                 'Ödeme kabul edilemediği için tutar otomatik olarak iade/iptal edildi',
+              alreadyHandled: true,
             };
           }
           return {
             action: 'REFUND_REQUIRED',
             message: manualRefundMessage,
+            alreadyHandled: true,
           };
         }
       }
@@ -1914,7 +1979,7 @@ export class PaymentService {
 
   private async reconcileSingleAttempt(
     attempt: PaymentAttempt,
-  ): Promise<'confirmed' | 'failed' | 'pending'> {
+  ): Promise<'confirmed' | 'failed' | 'pending' | 'reversed'> {
     if (!attempt.token) {
       const expired =
         attempt.expiresAt &&
@@ -1940,10 +2005,19 @@ export class PaymentService {
       conversationId: attempt.conversationId,
     });
 
+    let reversed = false;
     const outcome = await this.processVerificationResult(verification, {
       source: 'reconcile',
       token: attempt.token,
       attempt,
+      onReversal: (action, alreadyHandled) => {
+        if (
+          !alreadyHandled &&
+          (action === 'CANCELLED' || action === 'REFUNDED')
+        ) {
+          reversed = true;
+        }
+      },
     });
 
     if (outcome.status === 'pending') {
@@ -1952,21 +2026,34 @@ export class PaymentService {
     if (outcome.status === 'success') {
       return 'confirmed';
     }
+    if (reversed) {
+      return 'reversed';
+    }
     return 'failed';
   }
 
   async reconcileOpenAttempts(): Promise<ReconcileOpenAttemptsSummary> {
     if (!this.provider.isConfigured()) {
-      return { scanned: 0, confirmed: 0, failed: 0, pending: 0 };
+      return {
+        scanned: 0,
+        confirmed: 0,
+        failed: 0,
+        pending: 0,
+        lateChargesReversed: 0,
+      };
     }
 
     const nowMs = Date.now();
     const staleThreshold = new Date(nowMs - STALE_ATTEMPT_GRACE_MS);
     const lookaheadThreshold = new Date(nowMs + RECONCILE_LOOKAHEAD_MS);
+    const lateChargeWindowThreshold = new Date(
+      nowMs - LATE_CHARGE_RECONCILE_GRACE_MS,
+    );
 
     let confirmed = 0;
     let failed = 0;
     let pending = 0;
+    let lateChargesReversed = 0;
 
     // 1. expiresAt + 24 saat geçmiş askıda kalan denemeleri ayrı sorguyla sonlandır (batch sırası tıkanmasın)
     const staleAttempts = await this.prisma.paymentAttempt.findMany({
@@ -2067,6 +2154,8 @@ export class PaymentService {
         const result = await this.reconcileSingleAttempt(attempt);
         if (result === 'confirmed') {
           confirmed += 1;
+        } else if (result === 'reversed') {
+          lateChargesReversed += 1;
         } else if (result === 'pending') {
           pending += 1;
         } else {
@@ -2080,16 +2169,81 @@ export class PaymentService {
       }
     }
 
+    // 3. İptal edilmiş siparişlerin expiresAt >= now - LATE_CHARGE_RECONCILE_GRACE_MS (2 saat) penceresindeki
+    // EXPIRED ve token'lı denemelerini geç tahsilata (ör. başka sekmede tamamlanan 3DS sonrası gelmeyen callback/webhook)
+    // karşı kontrol et. [status, expiresAt] indeksini kullanır; müşteri iptalinde expiresAt gelecekte olsa bile kapsamda kalır.
+    // expiresAt asc sıralaması sayesinde süresi dolan adaylar pencereden çıkar ve yeni adaylar aç kalmaz.
+    const lateChargeWhere: Prisma.PaymentAttemptWhereInput = {
+      status: PaymentAttemptStatus.EXPIRED,
+      token: { not: null },
+      conversationId: { not: '' },
+      expiresAt: { gte: lateChargeWindowThreshold },
+      order: {
+        status: OrderStatus.CANCELLED,
+      },
+    };
+    const cancelledOrderExpiredAttempts =
+      await this.prisma.paymentAttempt.findMany({
+        where: lateChargeWhere,
+        orderBy: { expiresAt: 'asc' },
+        take: RECONCILE_BATCH_SIZE,
+      });
+
+    if (cancelledOrderExpiredAttempts.length >= RECONCILE_BATCH_SIZE) {
+      const totalLateChargeCandidates = await this.prisma.paymentAttempt.count({
+        where: lateChargeWhere,
+      });
+      if (totalLateChargeCandidates > RECONCILE_BATCH_SIZE) {
+        this.logger.warn(
+          `Geç tahsilat mutabakatında kapsamdaki aday sayısı batch boyutunu aşıyor: toplam=${totalLateChargeCandidates}, batch=${RECONCILE_BATCH_SIZE}`,
+        );
+      }
+    }
+
+    let scannedCancelledExpired = 0;
+    for (const attempt of cancelledOrderExpiredAttempts) {
+      if (!attempt.token?.trim() || !attempt.conversationId?.trim()) {
+        continue;
+      }
+      if (
+        attempt.expiresAt &&
+        new Date(attempt.expiresAt).getTime() <
+          lateChargeWindowThreshold.getTime()
+      ) {
+        continue;
+      }
+      scannedCancelledExpired += 1;
+      try {
+        const result = await this.reconcileSingleAttempt(attempt);
+        if (result === 'confirmed') {
+          confirmed += 1;
+        } else if (result === 'reversed') {
+          lateChargesReversed += 1;
+        } else if (result === 'pending') {
+          pending += 1;
+        } else {
+          failed += 1;
+        }
+      } catch (error: unknown) {
+        pending += 1;
+        this.logger.error(
+          `İptal edilmiş siparişe ait süresi dolmuş ödeme denemesi mutabakatı sırasında hata oluştu (attemptId=${attempt.id}, orderId=${attempt.orderId}): ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+    }
+
     const summary: ReconcileOpenAttemptsSummary = {
-      scanned: staleAttempts.length + openAttempts.length,
+      scanned:
+        staleAttempts.length + openAttempts.length + scannedCancelledExpired,
       confirmed,
       failed,
       pending,
+      lateChargesReversed,
     };
 
     if (summary.scanned > 0) {
       this.logger.log(
-        `Açık ödeme denemeleri mutabakatı tamamlandı: taranan=${summary.scanned}, onaylanan=${summary.confirmed}, başarısız/süresiDolan=${summary.failed}, beklemede=${summary.pending}`,
+        `Açık ödeme denemeleri mutabakatı tamamlandı: taranan=${summary.scanned}, onaylanan=${summary.confirmed}, başarısız/süresiDolan=${summary.failed}, beklemede=${summary.pending}, geçTahsilatİade=${summary.lateChargesReversed}`,
       );
     }
 

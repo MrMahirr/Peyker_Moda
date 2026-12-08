@@ -3,6 +3,7 @@ import { motion } from "framer-motion";
 import { ShoppingBag, X } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { UNAVAILABLE_COMBINATION_MESSAGE } from "@/lib/cart/availability";
 import { formatPrice } from "@/lib/utils";
 
 import { ProductCardProduct } from "./types";
@@ -18,7 +19,9 @@ type VariantPickerModalProps = {
   availableColors: string[];
   currentPrice: number;
   currentStock: number;
+  maxQuantity: number;
   canAddToCart: boolean;
+  statusMessage: string | null;
   onClose: () => void;
   onSizeSelect: (size: string) => void;
   onColorSelect: (color: string) => void;
@@ -38,7 +41,9 @@ export function VariantPickerModal({
   availableColors,
   currentPrice,
   currentStock,
+  maxQuantity,
   canAddToCart,
+  statusMessage,
   onClose,
   onSizeSelect,
   onColorSelect,
@@ -69,7 +74,7 @@ export function VariantPickerModal({
         <div className="flex items-start justify-between gap-4 border-b border-stone-100 bg-stone-50 px-5 py-4">
           <div>
             <p className="text-xs font-semibold uppercase tracking-wide text-stone-400">
-              Secenekleri Belirle
+              Seçenekleri Belirle
             </p>
             <h3
               id={`variant-picker-${product.id}`}
@@ -82,7 +87,7 @@ export function VariantPickerModal({
             type="button"
             onClick={onClose}
             className="rounded-full p-2 text-stone-400 transition-colors hover:bg-white hover:text-stone-900"
-            aria-label="Modali kapat"
+            aria-label="Seçenek penceresini kapat"
           >
             <X className="h-5 w-5" />
           </button>
@@ -110,10 +115,14 @@ export function VariantPickerModal({
                   </span>
                 )}
               </div>
-              <p className="mt-1 text-xs font-medium text-stone-500">
-                {currentStock > 0
+              <p
+                className={`mt-1 text-xs font-medium ${
+                  canAddToCart ? "text-emerald-700" : "text-rose-600"
+                }`}
+              >
+                {canAddToCart
                   ? `${currentStock} adet stokta`
-                  : "Stokta yok"}
+                  : statusMessage || UNAVAILABLE_COMBINATION_MESSAGE}
               </p>
             </div>
 
@@ -135,6 +144,8 @@ export function VariantPickerModal({
 
             <QuantitySelector
               quantity={quantity}
+              maxQuantity={maxQuantity}
+              disabled={!canAddToCart}
               onDecrease={onDecreaseQuantity}
               onIncrease={onIncreaseQuantity}
             />
@@ -143,19 +154,23 @@ export function VariantPickerModal({
 
         <div className="flex flex-col gap-3 border-t border-stone-100 px-5 py-4 sm:flex-row sm:justify-end">
           <Button
+            type="button"
             variant="outline"
             className="border-stone-200"
             onClick={onClose}
           >
-            Vazgec
+            Vazgeç
           </Button>
           <Button
-            className="bg-stone-900 text-white hover:bg-amber-600"
+            type="button"
+            className="bg-stone-900 text-white hover:bg-amber-600 disabled:cursor-not-allowed disabled:opacity-50"
             onClick={onAddToCart}
             disabled={!canAddToCart || currentStock <= 0}
           >
-            <ShoppingBag className="h-4 w-4" />
-            Sepete Ekle
+            <ShoppingBag className="mr-2 h-4 w-4" />
+            {canAddToCart
+              ? "Sepete Ekle"
+              : statusMessage || UNAVAILABLE_COMBINATION_MESSAGE}
           </Button>
         </div>
       </motion.div>

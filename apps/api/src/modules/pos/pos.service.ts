@@ -18,6 +18,7 @@ import {
   REVENUE_CHARGE_PAYMENT_WHERE,
   REVENUE_PAYMENT_WHERE,
   allocateOrderVat,
+  buildOrderDeliveredAtPatch,
   findActivePosSessionId,
   fromCents,
   generateOrderNumber,
@@ -448,7 +449,10 @@ export class PosService {
 
       // İndirim ve toplam doğrulaması
       const { subtotal, discountAmount, totalAmount } =
-        calculateValidatedOrderTotal(subtotalCents, saleDto.discountAmount ?? 0);
+        calculateValidatedOrderTotal(
+          subtotalCents,
+          saleDto.discountAmount ?? 0,
+        );
 
       // Değişim kredisi toplamı yeni satış toplamını aşamaz
       const totalAmountCents = toCents(totalAmount);
@@ -527,6 +531,7 @@ export class PosService {
           source: OrderSource.POS,
           status: OrderStatus.COMPLETED,
           paymentStatus: PaymentStatus.COMPLETED,
+          ...buildOrderDeliveredAtPatch(null),
           items: {
             create: orderItemsWithVat,
           },

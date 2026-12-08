@@ -1,5 +1,5 @@
 import { toast } from "sonner";
-import { storeApi } from "@/lib/api";
+import { isApiError, storeApi } from "@/lib/api";
 import { swal } from "@/utils/swal";
 import { Order } from "../types";
 
@@ -10,14 +10,17 @@ const escapeHtml = (value: string) =>
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;");
 
-export function useOrderReturn(order: Order) {
+export function useOrderReturn(
+  order: Order,
+  onReturnSuccess?: () => void | Promise<void>,
+) {
   const requestReturn = async () => {
     const returnableItems = order.items.filter(
       (item) => item.variantId && item.returnableQuantity > 0,
     );
 
     if (returnableItems.length === 0) {
-      toast.info("Bu sipariste iade edilebilir urun bulunmuyor.");
+      toast.info("Bu siparişte iade edilebilir ürün bulunmuyor.");
       return;
     }
 
@@ -28,7 +31,7 @@ export function useOrderReturn(order: Order) {
             <input type="checkbox" class="return-item mt-1" data-index="${index}" checked />
             <span class="flex-1">
               <span class="block text-sm font-medium text-stone-900">${escapeHtml(item.name)}</span>
-              <span class="block text-xs text-stone-500">Iade edilebilir: ${item.returnableQuantity}</span>
+              <span class="block text-xs text-stone-500">İade edilebilir: ${item.returnableQuantity}</span>
             </span>
             <input
               type="number"
@@ -44,23 +47,23 @@ export function useOrderReturn(order: Order) {
       .join("");
 
     const { value } = await swal.fire({
-      title: "Iade Nedeni",
+      title: "İade Nedeni",
       html: `
         <div class="space-y-3">
-          <textarea id="return-reason" class="swal2-textarea" placeholder="Urun bedeni uymadi, bekledigim gibi degil vb..."></textarea>
+          <textarea id="return-reason" class="swal2-textarea" placeholder="Ürün bedeni uymadı, beklediğim gibi değil vb..."></textarea>
           <div class="space-y-2">${itemsHtml}</div>
         </div>
       `,
       showCancelButton: true,
-      confirmButtonText: "Talebi Gonder",
-      cancelButtonText: "Iptal",
+      confirmButtonText: "Talebi Gönder",
+      cancelButtonText: "İptal",
       preConfirm: () => {
         const reason = (
           document.getElementById("return-reason") as HTMLTextAreaElement | null
         )?.value.trim();
 
         if (!reason) {
-          swal.showValidationMessage("Iade nedeni girmelisiniz.");
+          swal.showValidationMessage("İade nedeni girmelisiniz.");
           return false;
         }
 
@@ -94,7 +97,7 @@ export function useOrderReturn(order: Order) {
           );
 
         if (selectedItems.length === 0) {
-          swal.showValidationMessage("En az bir urun secmelisiniz.");
+          swal.showValidationMessage("En az bir ürün seçmelisiniz.");
           return false;
         }
 
@@ -107,13 +110,20 @@ export function useOrderReturn(order: Order) {
     try {
       const res = await storeApi.createReturn(order.id, value);
       if (res.error) {
-        toast.error(res.message || "Iade talebi olusturulurken hata olustu.");
+        toast.error(res.message || "İade talebi oluşturulurken hata oluştu.");
         return;
       }
 
-      toast.success("Iade talebiniz basariyla olusturuldu.");
-    } catch {
-      toast.error("Iade islemi sirasinda bir hata olustu.");
+      toast.success("İade talebiniz başarıyla oluşturuldu.");
+      await onReturnSuccess?.();
+    } catch (caughtError) {
+      const message =
+        isApiError(caughtError) && caughtError.message
+          ? caughtError.message
+          : caughtError instanceof Error && caughtError.message
+            ? caughtError.message
+            : "İade işlemi sırasında bir hata oluştu.";
+      toast.error(message);
     }
   };
 

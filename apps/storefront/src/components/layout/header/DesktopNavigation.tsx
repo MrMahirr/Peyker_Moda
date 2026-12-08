@@ -75,10 +75,7 @@ function CollectionsMenu({ collections }: { collections: CollectionLink[] }) {
 
         {collections.map((collection) => (
           <DropdownMenuItem key={collection.slug} asChild>
-            <Link
-              href={`/koleksiyonlar/${collection.slug}`}
-              className="cursor-pointer w-full"
-            >
+            <Link href={collection.href} className="cursor-pointer w-full">
               {collection.title}
             </Link>
           </DropdownMenuItem>

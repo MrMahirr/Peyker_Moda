@@ -14,6 +14,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { storeApi } from "@/lib/api";
+import { setAuthSession } from "@/lib/api/authStorage";
 import { LEGAL_LINKS } from "@/lib/site/siteConfig";
 
 const getErrorMessage = (error: unknown, fallback: string) => {
@@ -46,8 +47,7 @@ function RegisterPageContent() {
     try {
       const result = await storeApi.loginGoogle(credential);
       if (result.accessToken) {
-        localStorage.setItem("accessToken", result.accessToken);
-        localStorage.setItem("user", JSON.stringify(result.user));
+        setAuthSession(result.accessToken, result.user);
         toast.success("Google hesabınızla giriş yapıldı!");
         router.replace("/profil");
       }

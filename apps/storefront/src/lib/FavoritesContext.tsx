@@ -11,6 +11,7 @@ import {
 } from "react";
 
 import { storeApi } from "@/lib/api";
+import { subscribeAuthChange } from "@/lib/auth/authEvents";
 
 import { hasFavoriteAccess } from "./favorites/auth";
 import {
@@ -29,25 +30,70 @@ export const FavoritesProvider = ({ children }: { children: ReactNode }) => {
   const [favorites, setFavorites] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
 
+  const loadFavorites = useCallback(async () => {
+    if (!hasFavoriteAccess()) {
+      setFavorites([]);
+      setLoading(false);
+      return;
+    }
+
+    setLoading(true);
+    try {
+      const favoriteProducts = await storeApi.getFavorites();
+      setFavorites(mapFavoritesToIds(favoriteProducts));
+    } catch (error) {
+      console.error("Failed to fetch favorites:", error);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
+    let active = true;
+
     const initFavorites = async () => {
+      await Promise.resolve();
       if (!hasFavoriteAccess()) {
-        setLoading(false);
+        if (active) {
+          setFavorites([]);
+          setLoading(false);
+        }
         return;
       }
 
       try {
         const favoriteProducts = await storeApi.getFavorites();
-        setFavorites(mapFavoritesToIds(favoriteProducts));
+        if (active) {
+          setFavorites(mapFavoritesToIds(favoriteProducts));
+        }
       } catch (error) {
         console.error("Failed to fetch favorites:", error);
       } finally {
-        setLoading(false);
+        if (active) {
+          setLoading(false);
+        }
       }
     };
 
-    initFavorites();
-  }, []);
+    void initFavorites();
+
+    const unsubscribe = subscribeAuthChange((eventType) => {
+      if (eventType === "logout" || eventType === "session-expired") {
+        setFavorites([]);
+        setLoading(false);
+        return;
+      }
+
+      if (eventType === "login") {
+        void loadFavorites();
+      }
+    });
+
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, [loadFavorites]);
 
   const toggleFavorite = useCallback(
     async (id: string, name?: string) => {

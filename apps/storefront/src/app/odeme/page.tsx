@@ -5,32 +5,59 @@ import Image from 'next/image';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { motion, type Variants } from 'framer-motion';
-import { ArrowLeft, CreditCard, Truck, MapPin, User, Phone, Mail, CheckCircle, Loader2, ShieldCheck, AlertTriangle } from 'lucide-react';
+import { ArrowLeft, CreditCard, Truck, MapPin, User, Phone, Mail, CheckCircle, Loader2, ShieldCheck, AlertTriangle, RefreshCw } from 'lucide-react';
 import Header from "@/components/layout/Header";
 import Footer from "@/components/layout/Footer";
+import { CancelPendingOrderDialog } from "@/components/checkout/CancelPendingOrderDialog";
 import { CheckoutLegalConsent } from "@/components/checkout/CheckoutLegalConsent";
 import { IyzicoPaymentNotice } from "@/components/checkout/IyzicoPaymentNotice";
 import { useCompanyInfo } from "@/components/providers/CompanyInfoProvider";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import {
+  PaidPreviousOrderBanner,
+  PendingOrderBanner,
+} from "@/components/checkout/PendingOrderBanner";
+import { PendingOrderPanel } from "@/components/checkout/PendingOrderPanel";
 import { useIdempotencyKey } from "@/components/checkout/hooks/useIdempotencyKey";
+import { usePendingCheckoutOrder } from "@/components/checkout/hooks/usePendingCheckoutOrder";
 import { useRetryPayment } from "@/hooks/useRetryPayment";
 import { useCart } from "@/lib/CartContext";
-import { writePendingPaymentOrderId } from "@/lib/cart/storage";
+import {
+  readPendingPaymentOrder,
+  writePendingPaymentOrderId,
+} from "@/lib/cart/storage";
 import { useCartCalculation } from "@/lib/cart/useCartCalculation";
-import { isApiError, storeApi } from "@/lib/api";
+import { isApiError, storeApi, type AddressResponse, type CartUnavailableItem } from "@/lib/api";
 import {
   STORE_LEGAL_INFO_INCOMPLETE_CODE,
   STORE_LEGAL_INFO_INCOMPLETE_MESSAGE,
 } from "@/lib/api/companyService";
-import { clearAuthStorage, redirectToLogin } from "@/lib/api/authStorage";
 import {
+  clearAuthSession,
+  getAccessToken,
+  getStoredUser,
+  redirectToLogin,
+} from "@/lib/api/authStorage";
+import {
+  buildCheckoutCartSignature,
   buildCheckoutCorePayload,
   buildCheckoutLegalPreviewPayload,
   buildCheckoutOrderPayload,
+  CART_ITEMS_UNAVAILABLE_CODE,
+  extractUnavailableItemsFromApiError,
+  IDEMPOTENCY_KEY_REUSED_CODE,
+  IDEMPOTENCY_KEY_REUSED_MESSAGE,
+  validateCheckoutShippingLimits,
   type CheckoutFormFields,
 } from "@/components/checkout/utils/checkoutPayload";
+import {
+  ADDRESS_FIELD_LIMITS,
+  ORDER_NOTE_MAX_LENGTH,
+  ORDER_SHIPPING_LIMITS,
+  validateSaveAddressLimits,
+} from "@/lib/address/limits";
 import { formatPrice } from "@/lib/utils";
 import { isValidTurkishMobile } from "@/lib/utils/phone";
 import { toast } from "sonner";
@@ -46,17 +73,24 @@ const checkoutCardVariants: Variants = {
 
 export default function CheckoutPage() {
     const router = useRouter();
-    const { items, subtotal, clearCart, coupon, applyCoupon } = useCart();
+    const { items, hydrated, subtotal, clearCart, coupon, applyCoupon } = useCart();
     const { company, refreshCompanyInfo } = useCompanyInfo();
     const [loading, setLoading] = useState(false);
     const [legalAccepted, setLegalAccepted] = useState(false);
     const [legalResetNotice, setLegalResetNotice] = useState(false);
     const [storeOrdersBlockedMessage, setStoreOrdersBlockedMessage] = useState<string | null>(null);
+    const [unavailableNotice, setUnavailableNotice] = useState<{
+        message: string;
+        items: CartUnavailableItem[];
+    } | null>(null);
     const [previewLegalVersion, setPreviewLegalVersion] = useState('');
     const [redirecting, setRedirecting] = useState(false);
     const redirectingRef = useRef(false);
     const hasAttemptedCompanyRefreshRef = useRef(false);
     const acceptedPayloadKeyRef = useRef<string | null>(null);
+    const checkoutHeadingRef = useRef<HTMLHeadingElement>(null);
+    const wasShowingPendingPanelRef = useRef(false);
+    const wasShowingPendingBannerRef = useRef(false);
     const [step, setStep] = useState<'info' | 'payment' | 'success'>('info');
     const [orderNumber, setOrderNumber] = useState('');
     const [orderReservationExpiresAt, setOrderReservationExpiresAt] = useState<string | null>(null);
@@ -64,17 +98,12 @@ export default function CheckoutPage() {
     const [validationErrors, setValidationErrors] = useState<Record<string, string>>({});
 
     // Address & Auth State
-    const [savedAddresses, setSavedAddresses] = useState<any[]>([]);
+    const [savedAddresses, setSavedAddresses] = useState<AddressResponse[]>([]);
     const [selectedAddressId, setSelectedAddressId] = useState<string | 'new'>('new');
     const [saveNewAddress, setSaveNewAddress] = useState(false);
     const [newAddressTitle, setNewAddressTitle] = useState('Ev');
     const [isPageLoading, setIsPageLoading] = useState(true);
     const [cardPaymentEnabled, setCardPaymentEnabled] = useState(false);
-    const [pendingCardOrder, setPendingCardOrder] = useState<{
-        id: string;
-        orderNumber: string;
-        reservationExpiresAt?: string | null;
-    } | null>(null);
     const {
         retryPayment,
         isRetrying: retryingPayment,
@@ -85,8 +114,34 @@ export default function CheckoutPage() {
         resetKey: resetIdempotencyKey,
     } = useIdempotencyKey();
     const {
+        pendingCardOrder,
+        setPendingCardOrder,
+        paidPreviousOrder,
+        dismissedCheckError,
+        isRechecking,
+        isCancelling,
+        cancelDialogOpen,
+        cancelError,
+        checkStoredPendingOrder,
+        recheckPendingOrder,
+        openCancelDialog,
+        handleCancelDialogOpenChange,
+        confirmCancelPendingOrder,
+        ignorePendingCheckError,
+        dismissPaidPreviousOrder,
+    } = usePendingCheckoutOrder({
+        resetIdempotencyKey,
+        onCheckoutError: (message) => setError(message),
+        onClearCheckoutError: () => setError(null),
+    });
+    const {
         cartSummary,
         isCalculatingCart,
+        calculationError,
+        hasInvalidCoupon,
+        invalidatedCouponNotice,
+        unavailableItems,
+        hasUnavailableItems,
         getLinePricing,
         refreshCartCalculation,
     } = useCartCalculation();
@@ -108,12 +163,26 @@ export default function CheckoutPage() {
     const displayDiscount = cartSummary ? cartSummary.discount : 0;
     const displayShipping = cartSummary ? cartSummary.shippingCost : null;
     const displayTotal = cartSummary ? cartSummary.total : null;
+    const isSavingNewAddress = selectedAddressId === 'new' && saveNewAddress;
+    const activeAddressLimits = isSavingNewAddress
+        ? ADDRESS_FIELD_LIMITS
+        : ORDER_SHIPPING_LIMITS;
     const effectiveLegalVersion = previewLegalVersion || company.legalVersion;
     const isStoreOrdersBlocked =
         !company.isComplete || Boolean(storeOrdersBlockedMessage);
     const storeOrdersBlockedNotice =
         storeOrdersBlockedMessage ||
         (!company.isComplete ? STORE_LEGAL_INFO_INCOMPLETE_MESSAGE : null);
+
+    const currentCartSignature = useMemo(
+        () => buildCheckoutCartSignature(items, coupon),
+        [coupon, items],
+    );
+    const cartSignatureRef = useRef(currentCartSignature);
+
+    useEffect(() => {
+        cartSignatureRef.current = currentCartSignature;
+    }, [currentCartSignature]);
 
     const checkoutCorePayloadKey = useMemo(
         () => JSON.stringify(buildCheckoutCorePayload({ items, form, coupon })),
@@ -165,9 +234,40 @@ export default function CheckoutPage() {
         void refreshCompanyInfo();
     };
 
+    const handleCartItemsUnavailable = (
+        message: string,
+        unavailable: CartUnavailableItem[],
+    ) => {
+        setUnavailableNotice({
+            message: message || 'Sepetinizdeki bazı ürünler artık satın alınamıyor.',
+            items: unavailable,
+        });
+    };
+
+    const activeUnavailableItems =
+        unavailableNotice?.items.length
+            ? unavailableNotice.items
+            : unavailableItems;
+    const activeUnavailableMessage =
+        unavailableNotice?.message ||
+        (hasUnavailableItems
+            ? 'Sepetinizdeki bazı ürünler artık satın alınamıyor.'
+            : null);
+    const isCartUnavailable =
+        Boolean(unavailableNotice) || hasUnavailableItems;
+
     useEffect(() => {
+        let cancelled = false;
+        let redirectingToLogin = false;
+
+        if (!hydrated) {
+            return () => {
+                cancelled = true;
+            };
+        }
+
         const checkAuthAndLoadData = async () => {
-            const token = localStorage.getItem('accessToken');
+            const token = getAccessToken();
             if (!token) {
                 toast.info('Ödeme sayfasına erişmek için giriş yapmalısınız.');
                 router.push('/giris?returnUrl=/odeme');
@@ -175,10 +275,26 @@ export default function CheckoutPage() {
             }
 
             try {
+                // Recover any pending card order created before a session expiry / reload
+                // so returning to /odeme never creates a duplicate order. The check never
+                // blocks the form load: the pending panel / banner is derived from state.
+                const storedPending = readPendingPaymentOrder();
+                if (storedPending) {
+                    const outcome = await checkStoredPendingOrder(storedPending, {
+                        isCancelled: () => cancelled,
+                        currentCartSignature: cartSignatureRef.current,
+                    });
+                    if (cancelled) return;
+
+                    if (outcome === 'unauthorized') {
+                        redirectingToLogin = true;
+                        return;
+                    }
+                }
+
                 // Load User
-                const userStr = localStorage.getItem('user');
-                if (userStr) {
-                    const user = JSON.parse(userStr);
+                const user = getStoredUser();
+                if (user) {
                     setForm(prev => ({
                         ...prev,
                         firstName: user.firstName || '',
@@ -193,6 +309,7 @@ export default function CheckoutPage() {
                     storeApi.getAddresses(),
                     storeApi.getPaymentConfig(),
                 ]);
+                if (cancelled) return;
                 setCardPaymentEnabled(paymentConfig.cardPaymentEnabled);
                 setSavedAddresses(addresses);
                 if (addresses.length > 0) {
@@ -209,12 +326,18 @@ export default function CheckoutPage() {
             } catch (err) {
                 console.error("Bilgiler yüklenirken hata:", err);
             } finally {
-                setIsPageLoading(false);
+                if (!cancelled && !redirectingToLogin) {
+                    setIsPageLoading(false);
+                }
             }
         };
 
-        checkAuthAndLoadData();
-    }, [router]);
+        void checkAuthAndLoadData();
+
+        return () => {
+            cancelled = true;
+        };
+    }, [router, hydrated, checkStoredPendingOrder]);
 
     const handleAddressSelect = (id: string | 'new') => {
         resetIdempotencyKey();
@@ -247,6 +370,9 @@ export default function CheckoutPage() {
         if (validationErrors[e.target.name]) {
             setValidationErrors(prev => ({ ...prev, [e.target.name]: '' }));
         }
+        if (e.target.name === 'firstName' && validationErrors.lastName) {
+            setValidationErrors(prev => ({ ...prev, lastName: '' }));
+        }
         if (e.target.name === 'paymentMethod' && validationErrors.phone) {
             setValidationErrors(prev => ({ ...prev, phone: '' }));
         }
@@ -262,7 +388,7 @@ export default function CheckoutPage() {
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
-        if (loading || redirectingRef.current || isStoreOrdersBlocked) return;
+        if (loading || redirectingRef.current || isStoreOrdersBlocked || hasInvalidCoupon) return;
         setError(null);
         setValidationErrors({});
         
@@ -284,9 +410,40 @@ export default function CheckoutPage() {
         if (!form.district.trim()) errors.district = "İlçe zorunludur";
         if (!form.city.trim()) errors.city = "Şehir zorunludur";
         
-        if (selectedAddressId === 'new' && saveNewAddress && !newAddressTitle.trim()) {
-            errors.newAddressTitle = "Adres başlığı zorunludur";
+        if (isSavingNewAddress) {
+            const saveAddressErrors = validateSaveAddressLimits({
+                title: newAddressTitle,
+                fullName: `${form.firstName.trim()} ${form.lastName.trim()}`.trim(),
+                phone: form.phone,
+                address: form.street,
+                city: form.city,
+                district: form.district,
+                postalCode: form.postalCode,
+            });
+            if (saveAddressErrors.title) errors.newAddressTitle = saveAddressErrors.title;
+            if (saveAddressErrors.fullName && !errors.firstName && !errors.lastName) {
+                errors.lastName = saveAddressErrors.fullName;
+            }
+            if (saveAddressErrors.phone && !errors.phone) errors.phone = saveAddressErrors.phone;
+            if (saveAddressErrors.address && !errors.street) errors.street = saveAddressErrors.address;
+            if (saveAddressErrors.city && !errors.city) errors.city = saveAddressErrors.city;
+            if (saveAddressErrors.district && !errors.district) errors.district = saveAddressErrors.district;
+            if (saveAddressErrors.postalCode) errors.postalCode = saveAddressErrors.postalCode;
         }
+
+        const orderLimitErrors = validateCheckoutShippingLimits(form);
+        if (orderLimitErrors.lastName && !errors.firstName && !errors.lastName) {
+            errors.lastName = orderLimitErrors.lastName;
+        }
+        if (orderLimitErrors.phone && !errors.phone) errors.phone = orderLimitErrors.phone;
+        if (orderLimitErrors.email && !errors.email) errors.email = orderLimitErrors.email;
+        if (orderLimitErrors.street && !errors.street) errors.street = orderLimitErrors.street;
+        if (orderLimitErrors.city && !errors.city) errors.city = orderLimitErrors.city;
+        if (orderLimitErrors.district && !errors.district) errors.district = orderLimitErrors.district;
+        if (orderLimitErrors.postalCode && !errors.postalCode) {
+            errors.postalCode = orderLimitErrors.postalCode;
+        }
+        if (orderLimitErrors.notes) errors.notes = orderLimitErrors.notes;
 
         if (!legalAccepted) {
             errors.legalConsent = "Ön Bilgilendirme Formu ve Mesafeli Satış Sözleşmesi'ni onaylamalısınız";
@@ -295,9 +452,9 @@ export default function CheckoutPage() {
         if (Object.keys(errors).length > 0) {
             setValidationErrors(errors);
             toast.error(
-                errors.legalConsent
+                Object.keys(errors).length === 1 && errors.legalConsent
                     ? "Lütfen Ön Bilgilendirme Formu ve Mesafeli Satış Sözleşmesi'ni onaylayınız."
-                    : "Lütfen formu kontrol edip eksik alanları doldurunuz."
+                    : "Lütfen formdaki hatalı veya eksik alanları kontrol ediniz."
             );
             return;
         }
@@ -313,10 +470,10 @@ export default function CheckoutPage() {
 
         try {
             // 1. Save new address if requested
-            if (selectedAddressId === 'new' && saveNewAddress) {
+            if (isSavingNewAddress) {
                 await storeApi.addAddress({
                     title: newAddressTitle || 'Yeni Adres',
-                    fullName: `${form.firstName} ${form.lastName}`,
+                    fullName: `${form.firstName.trim()} ${form.lastName.trim()}`.trim(),
                     phone: form.phone,
                     address: form.street,
                     city: form.city,
@@ -349,6 +506,7 @@ export default function CheckoutPage() {
             });
 
             if (form.paymentMethod === 'CREDIT_CARD') {
+                writePendingPaymentOrderId(orderResult.id, currentCartSignature);
                 try {
                     const paymentInit = await storeApi.initializePayment({
                         orderId: orderResult.id,
@@ -357,12 +515,20 @@ export default function CheckoutPage() {
                         throw new Error('Ödeme sayfası adresi alınamadı.');
                     }
                     resetIdempotencyKey();
-                    writePendingPaymentOrderId(orderResult.id);
                     redirectingRef.current = true;
                     setRedirecting(true);
                     window.location.assign(paymentInit.paymentPageUrl);
                     return;
                 } catch (paymentError: unknown) {
+                    writePendingPaymentOrderId(orderResult.id, currentCartSignature);
+                    if (isApiError(paymentError) && paymentError.status === 401) {
+                        clearAuthSession();
+                        redirectingRef.current = true;
+                        setRedirecting(true);
+                        toast.info('Siparişiniz oluşturuldu. Ödemeyi tamamlamak için tekrar giriş yapın.');
+                        redirectToLogin('/odeme');
+                        return;
+                    }
                     const paymentErrorMessage = isApiError(paymentError)
                         ? paymentError.message
                         : paymentError instanceof Error && paymentError.message
@@ -372,6 +538,10 @@ export default function CheckoutPage() {
                         id: orderResult.id,
                         orderNumber: orderResult.orderNumber,
                         reservationExpiresAt: orderResult.reservationExpiresAt ?? null,
+                        canRetryPayment: true,
+                        recoveredFromSession: false,
+                        cartSignature: currentCartSignature,
+                        checkError: null,
                     });
                     setError(
                         `Siparişiniz oluşturuldu ancak kart ödemesi başlatılamadı: ${paymentErrorMessage}`,
@@ -391,9 +561,30 @@ export default function CheckoutPage() {
         } catch (caughtError: unknown) {
             if (isApiError(caughtError)) {
                 if (caughtError.status === 401) {
+                    clearAuthSession();
+                    redirectingRef.current = true;
+                    setRedirecting(true);
+                    toast.info('Oturumunuz sona erdi. Ödemeye devam etmek için tekrar giriş yapın.');
+                    redirectToLogin('/odeme');
+                    return;
+                }
+
+                if (
+                    caughtError.status === 400 &&
+                    caughtError.code === CART_ITEMS_UNAVAILABLE_CODE
+                ) {
                     resetIdempotencyKey();
-                    clearAuthStorage();
-                    redirectToLogin();
+                    const unavailable = extractUnavailableItemsFromApiError(caughtError);
+                    const message =
+                        caughtError.message ||
+                        'Sepetinizdeki bazı ürünler artık satın alınamıyor.';
+                    setUnavailableNotice({
+                        message,
+                        items: unavailable,
+                    });
+                    setError(null);
+                    toast.error(message);
+                    refreshCartCalculation();
                     return;
                 }
 
@@ -440,6 +631,16 @@ export default function CheckoutPage() {
                 }
 
                 if (
+                    caughtError.status === 422 &&
+                    caughtError.code === IDEMPOTENCY_KEY_REUSED_CODE
+                ) {
+                    resetIdempotencyKey();
+                    setError(IDEMPOTENCY_KEY_REUSED_MESSAGE);
+                    toast.error(IDEMPOTENCY_KEY_REUSED_MESSAGE);
+                    return;
+                }
+
+                if (
                     caughtError.status === 409 &&
                     caughtError.code === 'CHECKOUT_IN_PROGRESS'
                 ) {
@@ -449,7 +650,12 @@ export default function CheckoutPage() {
                     return;
                 }
 
-                if (caughtError.status >= 400 && caughtError.status < 500) {
+                if (
+                    caughtError.status >= 400 &&
+                    caughtError.status < 500 &&
+                    caughtError.status !== 408 &&
+                    caughtError.status !== 429
+                ) {
                     resetIdempotencyKey();
                 }
 
@@ -471,7 +677,48 @@ export default function CheckoutPage() {
         }
     };
 
-    if (isPageLoading) {
+    const hasCartItems = items.length > 0;
+    const isPendingSameCart =
+        !pendingCardOrder?.cartSignature ||
+        pendingCardOrder.cartSignature === currentCartSignature;
+    const showPendingPanel =
+        !isPageLoading &&
+        hydrated &&
+        Boolean(pendingCardOrder) &&
+        step !== 'success' &&
+        (pendingCardOrder?.checkError
+            ? !dismissedCheckError
+            : !hasCartItems || isPendingSameCart);
+    const showPendingBanner =
+        !isPageLoading &&
+        hydrated &&
+        Boolean(pendingCardOrder) &&
+        step !== 'success' &&
+        !showPendingPanel;
+
+    useEffect(() => {
+        const justClosedPendingPanel =
+            wasShowingPendingPanelRef.current && !showPendingPanel;
+        const justClearedPendingBanner =
+            wasShowingPendingBannerRef.current &&
+            !showPendingBanner &&
+            !showPendingPanel;
+
+        wasShowingPendingPanelRef.current = showPendingPanel;
+        wasShowingPendingBannerRef.current = showPendingBanner;
+
+        if (
+            (justClosedPendingPanel || justClearedPendingBanner) &&
+            step !== 'success'
+        ) {
+            const frameId = window.requestAnimationFrame(() => {
+                checkoutHeadingRef.current?.focus();
+            });
+            return () => window.cancelAnimationFrame(frameId);
+        }
+    }, [showPendingPanel, showPendingBanner, step]);
+
+    if (isPageLoading || !hydrated) {
         return (
             <div className="min-h-screen bg-stone-50 font-sans text-stone-900 flex flex-col items-center justify-center">
                 <Loader2 className="w-10 h-10 text-amber-600 animate-spin mb-4" />
@@ -480,89 +727,37 @@ export default function CheckoutPage() {
         );
     }
 
-    if (pendingCardOrder) {
+    const cancelPendingDialog = pendingCardOrder ? (
+        <CancelPendingOrderDialog
+            open={cancelDialogOpen}
+            orderNumber={pendingCardOrder.orderNumber || undefined}
+            isCancelling={isCancelling}
+            error={cancelError}
+            onOpenChange={handleCancelDialogOpenChange}
+            onConfirm={() => void confirmCancelPendingOrder()}
+        />
+    ) : null;
+
+    if (pendingCardOrder && showPendingPanel) {
         return (
             <div className="min-h-screen bg-stone-50 font-sans text-stone-900">
                 <Header />
                 <main className="container mx-auto px-4 py-32">
-                    <motion.div
-                        variants={checkoutCardVariants}
-                        initial="hidden"
-                        animate="visible"
-                        className="max-w-lg mx-auto bg-white rounded-2xl shadow-lg p-8 text-center"
-                    >
-                        <div className="w-20 h-20 bg-amber-100 rounded-full flex items-center justify-center mx-auto mb-6">
-                            <ShieldCheck className="w-10 h-10 text-amber-600" />
-                        </div>
-                        <h1 className="text-2xl font-serif font-bold mb-2">
-                            Siparişiniz Oluşturuldu, Ödeme Başlatılamadı
-                        </h1>
-                        <p className="text-stone-600 mb-4">
-                            {error ||
-                                'Kart ödemesi başlatılırken bir hata oluştu. Siparişiniz kaydedildi ve beklemede tutulmaktadır.'}
-                        </p>
-                        {pendingCardOrder.orderNumber && (
-                            <div className="bg-stone-100 rounded-lg p-4 mb-6">
-                                <p className="text-sm text-stone-600">Sipariş Numaranız</p>
-                                <p className="text-2xl font-mono font-bold text-amber-600">
-                                    {pendingCardOrder.orderNumber}
-                                </p>
-                            </div>
-                        )}
-                        {pendingCardOrder.reservationExpiresAt && (
-                            <div className="bg-amber-50 border border-amber-200 rounded-lg p-3.5 mb-6 text-sm text-amber-900">
-                                <p className="font-semibold">Ödeme için son tarih</p>
-                                <p className="mt-0.5 font-mono font-medium">
-                                    {new Date(pendingCardOrder.reservationExpiresAt).toLocaleString('tr-TR', {
-                                        year: 'numeric',
-                                        month: 'long',
-                                        day: 'numeric',
-                                        hour: '2-digit',
-                                        minute: '2-digit',
-                                    })}
-                                </p>
-                            </div>
-                        )}
-                        <p className="text-sm text-stone-500 mb-8">
-                            Ödemeyi yeniden başlatabilir veya sipariş takip sayfasından siparişinizin durumunu kontrol edebilirsiniz.
-                        </p>
-                        <div className="flex flex-col gap-3">
-                            <Button
-                                type="button"
-                                disabled={retryingPayment || redirectingRetryPayment}
-                                onClick={handleRetryCardPayment}
-                                className="w-full bg-stone-900 hover:bg-amber-600 text-white"
-                            >
-                                {redirectingRetryPayment ? (
-                                    <>
-                                        <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                                        Ödeme sayfasına yönlendiriliyorsunuz…
-                                    </>
-                                ) : retryingPayment ? (
-                                    <>
-                                        <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                                        Yönlendiriliyor...
-                                    </>
-                                ) : (
-                                    'Kart Ödemesini Tekrar Başlat'
-                                )}
-                            </Button>
-                            <div className="flex flex-col sm:flex-row gap-3">
-                                <Link href="/siparis-takip" className="flex-1">
-                                    <Button variant="outline" className="w-full">
-                                        Siparişi Takip Et
-                                    </Button>
-                                </Link>
-                                <Link href="/" className="flex-1">
-                                    <Button variant="outline" className="w-full">
-                                        Ana Sayfa
-                                    </Button>
-                                </Link>
-                            </div>
-                        </div>
-                    </motion.div>
+                    <PendingOrderPanel
+                        pendingOrder={pendingCardOrder}
+                        error={error}
+                        retryingPayment={retryingPayment}
+                        redirectingRetryPayment={redirectingRetryPayment}
+                        isCancelling={isCancelling}
+                        isRechecking={isRechecking}
+                        onRetryPayment={handleRetryCardPayment}
+                        onCancelClick={openCancelDialog}
+                        onRecheckStatus={() => void recheckPendingOrder()}
+                        onIgnoreAndContinue={ignorePendingCheckError}
+                    />
                 </main>
                 <Footer />
+                {cancelPendingDialog}
             </div>
         );
     }
@@ -572,7 +767,22 @@ export default function CheckoutPage() {
             <div className="min-h-screen bg-stone-50 font-sans text-stone-900">
                 <Header />
                 <main className="container mx-auto px-4 py-32 text-center">
-                    <h1 className="text-2xl font-serif font-bold mb-4">Sepetiniz boş</h1>
+                    {paidPreviousOrder && (
+                        <div className="mx-auto mb-8 max-w-2xl">
+                            <PaidPreviousOrderBanner
+                                notice={paidPreviousOrder}
+                                hasCartItems={false}
+                                onDismiss={dismissPaidPreviousOrder}
+                            />
+                        </div>
+                    )}
+                    <h1
+                        ref={checkoutHeadingRef}
+                        tabIndex={-1}
+                        className="text-2xl font-serif font-bold mb-4 focus:outline-none"
+                    >
+                        Sepetiniz boş
+                    </h1>
                     <p className="text-stone-500 mb-8">Ödeme yapmak için önce sepetinize ürün ekleyin.</p>
                     <Link href="/">
                         <Button className="bg-stone-900 hover:bg-amber-600">Alışverişe Başla</Button>
@@ -647,7 +857,34 @@ export default function CheckoutPage() {
                     </Link>
                 </div>
 
-                <h1 className="text-3xl md:text-4xl font-serif font-bold mb-8">Ödeme</h1>
+                <h1
+                    ref={checkoutHeadingRef}
+                    tabIndex={-1}
+                    className="text-3xl md:text-4xl font-serif font-bold mb-8 focus:outline-none"
+                >
+                    Ödeme
+                </h1>
+
+                {paidPreviousOrder && (
+                    <PaidPreviousOrderBanner
+                        notice={paidPreviousOrder}
+                        hasCartItems={hasCartItems}
+                        onDismiss={dismissPaidPreviousOrder}
+                    />
+                )}
+
+                {showPendingBanner && pendingCardOrder && (
+                    <PendingOrderBanner
+                        pendingOrder={pendingCardOrder}
+                        retryingPayment={retryingPayment}
+                        redirectingRetryPayment={redirectingRetryPayment}
+                        isCancelling={isCancelling}
+                        isRechecking={isRechecking}
+                        onRetryPayment={handleRetryCardPayment}
+                        onCancelClick={openCancelDialog}
+                        onRecheckStatus={() => void recheckPendingOrder()}
+                    />
+                )}
 
                 {storeOrdersBlockedNotice && (
                     <div
@@ -660,6 +897,44 @@ export default function CheckoutPage() {
                                 Sipariş Alımı Geçici Olarak Durduruldu
                             </p>
                             <p className="text-amber-900/90">{storeOrdersBlockedNotice}</p>
+                        </div>
+                    </div>
+                )}
+
+                {activeUnavailableMessage && (
+                    <div
+                        role="alert"
+                        className="mb-6 rounded-xl border border-rose-300 bg-rose-50 px-5 py-4 text-rose-950 shadow-xs space-y-3"
+                    >
+                        <div className="flex items-start gap-3">
+                            <AlertTriangle className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" aria-hidden="true" />
+                            <div className="space-y-1 text-sm leading-relaxed">
+                                <p className="font-semibold text-rose-950">
+                                    {activeUnavailableMessage}
+                                </p>
+                                {activeUnavailableItems.length > 0 && (
+                                    <ul className="list-disc pl-5 space-y-1 text-rose-900/90">
+                                        {activeUnavailableItems.map((item) => (
+                                            <li key={item.variantId}>
+                                                {item.productName ? `${item.productName}: ` : ''}
+                                                {item.message}
+                                            </li>
+                                        ))}
+                                    </ul>
+                                )}
+                            </div>
+                        </div>
+                        <div className="pl-8">
+                            <Button
+                                asChild
+                                size="sm"
+                                className="bg-stone-900 hover:bg-amber-600 text-white"
+                            >
+                                <Link href="/sepet">
+                                    <ArrowLeft className="w-4 h-4 mr-2" />
+                                    Sepete Dön ve Güncelle
+                                </Link>
+                            </Button>
                         </div>
                     </div>
                 )}
@@ -682,24 +957,24 @@ export default function CheckoutPage() {
                             </h2>
                             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                                 <div>
-                                    <Input name="firstName" placeholder="Ad" value={form.firstName} onChange={handleChange} className={validationErrors.firstName ? "border-rose-500" : ""} />
+                                    <Input name="firstName" placeholder="Ad" maxLength={activeAddressLimits.fullName} value={form.firstName} onChange={handleChange} className={validationErrors.firstName ? "border-rose-500" : ""} />
                                     {validationErrors.firstName && <span className="text-xs text-rose-500 mt-1 block">{validationErrors.firstName}</span>}
                                 </div>
                                 <div>
-                                    <Input name="lastName" placeholder="Soyad" value={form.lastName} onChange={handleChange} className={validationErrors.lastName ? "border-rose-500" : ""} />
+                                    <Input name="lastName" placeholder="Soyad" maxLength={activeAddressLimits.fullName} value={form.lastName} onChange={handleChange} className={validationErrors.lastName ? "border-rose-500" : ""} />
                                     {validationErrors.lastName && <span className="text-xs text-rose-500 mt-1 block">{validationErrors.lastName}</span>}
                                 </div>
                                 <div>
                                     <div className="relative">
                                         <Mail className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-stone-400" />
-                                        <Input name="email" type="email" placeholder="E-posta" className={`pl-10 ${validationErrors.email ? "border-rose-500" : ""}`} value={form.email} onChange={handleChange} />
+                                        <Input name="email" type="email" placeholder="E-posta" maxLength={ORDER_SHIPPING_LIMITS.email} className={`pl-10 ${validationErrors.email ? "border-rose-500" : ""}`} value={form.email} onChange={handleChange} />
                                     </div>
                                     {validationErrors.email && <span className="text-xs text-rose-500 mt-1 block">{validationErrors.email}</span>}
                                 </div>
                                 <div>
                                     <div className="relative">
                                         <Phone className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-stone-400" />
-                                        <Input name="phone" placeholder="Telefon" className={`pl-10 ${validationErrors.phone ? "border-rose-500" : ""}`} value={form.phone} onChange={handleChange} />
+                                        <Input name="phone" placeholder="Telefon" maxLength={activeAddressLimits.phone} className={`pl-10 ${validationErrors.phone ? "border-rose-500" : ""}`} value={form.phone} onChange={handleChange} />
                                     </div>
                                     {validationErrors.phone && <span className="text-xs text-rose-500 mt-1 block">{validationErrors.phone}</span>}
                                 </div>
@@ -742,20 +1017,21 @@ export default function CheckoutPage() {
 
                             <div className="space-y-4">
                                 <div>
-                                    <Input name="street" placeholder="Adres (Sokak, Kapı No)" value={form.street} onChange={handleChange} disabled={selectedAddressId !== 'new' && savedAddresses.length > 0} className={validationErrors.street ? "border-rose-500" : ""} />
+                                    <Input name="street" placeholder="Adres (Sokak, Kapı No)" maxLength={activeAddressLimits.address} value={form.street} onChange={handleChange} disabled={selectedAddressId !== 'new' && savedAddresses.length > 0} className={validationErrors.street ? "border-rose-500" : ""} />
                                     {validationErrors.street && <span className="text-xs text-rose-500 mt-1 block">{validationErrors.street}</span>}
                                 </div>
                                 <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                                     <div>
-                                        <Input name="district" placeholder="İlçe" value={form.district} onChange={handleChange} disabled={selectedAddressId !== 'new' && savedAddresses.length > 0} className={validationErrors.district ? "border-rose-500" : ""} />
+                                        <Input name="district" placeholder="İlçe" maxLength={activeAddressLimits.district} value={form.district} onChange={handleChange} disabled={selectedAddressId !== 'new' && savedAddresses.length > 0} className={validationErrors.district ? "border-rose-500" : ""} />
                                         {validationErrors.district && <span className="text-xs text-rose-500 mt-1 block">{validationErrors.district}</span>}
                                     </div>
                                     <div>
-                                        <Input name="city" placeholder="Şehir" value={form.city} onChange={handleChange} disabled={selectedAddressId !== 'new' && savedAddresses.length > 0} className={validationErrors.city ? "border-rose-500" : ""} />
+                                        <Input name="city" placeholder="Şehir" maxLength={activeAddressLimits.city} value={form.city} onChange={handleChange} disabled={selectedAddressId !== 'new' && savedAddresses.length > 0} className={validationErrors.city ? "border-rose-500" : ""} />
                                         {validationErrors.city && <span className="text-xs text-rose-500 mt-1 block">{validationErrors.city}</span>}
                                     </div>
                                     <div>
-                                        <Input name="postalCode" placeholder="Posta Kodu" value={form.postalCode} onChange={handleChange} disabled={selectedAddressId !== 'new' && savedAddresses.length > 0} />
+                                        <Input name="postalCode" placeholder="Posta Kodu" maxLength={activeAddressLimits.postalCode} value={form.postalCode} onChange={handleChange} disabled={selectedAddressId !== 'new' && savedAddresses.length > 0} className={validationErrors.postalCode ? "border-rose-500" : ""} />
+                                        {validationErrors.postalCode && <span className="text-xs text-rose-500 mt-1 block">{validationErrors.postalCode}</span>}
                                     </div>
                                 </div>
                             </div>
@@ -787,6 +1063,7 @@ export default function CheckoutPage() {
                                         <div className="mt-3 ml-8">
                                             <Input 
                                                 placeholder="Adres Başlığı (örn: Ev, İş)" 
+                                                maxLength={ADDRESS_FIELD_LIMITS.title}
                                                 value={newAddressTitle} 
                                                 onChange={(e) => {
                                                     resetIdempotencyKey();
@@ -855,15 +1132,30 @@ export default function CheckoutPage() {
                         </div>
 
                         <div className="bg-white p-6 rounded-xl shadow-sm border border-stone-100">
-                            <h2 className="text-lg font-semibold mb-4">Sipariş Notu (Opsiyonel)</h2>
+                            <h2 className="text-lg font-semibold mb-4"><label htmlFor="checkout-order-notes">Sipariş Notu (Opsiyonel)</label></h2>
                             <textarea
+                                id="checkout-order-notes"
                                 name="notes"
                                 rows={3}
+                                maxLength={ORDER_NOTE_MAX_LENGTH}
+                                aria-describedby="checkout-order-notes-counter"
+                                aria-invalid={Boolean(validationErrors.notes)}
                                 placeholder="Teslimat ile ilgili özel taleplerinizi yazabilirsiniz..."
-                                className="w-full border border-stone-200 rounded-lg p-3 text-sm resize-none focus:outline-none focus:ring-2 focus:ring-amber-500"
+                                className={`w-full border rounded-lg p-3 text-sm resize-none focus:outline-none focus:ring-2 focus:ring-amber-500 ${validationErrors.notes ? 'border-rose-500' : 'border-stone-200'}`}
                                 value={form.notes}
                                 onChange={handleChange}
                             />
+                            <div className="mt-1 flex items-start justify-between gap-3">
+                                <span className="text-xs text-rose-500" role={validationErrors.notes ? 'alert' : undefined}>
+                                    {validationErrors.notes}
+                                </span>
+                                <span
+                                    id="checkout-order-notes-counter"
+                                    className="shrink-0 text-xs text-stone-500"
+                                >
+                                    {form.notes.length}/{ORDER_NOTE_MAX_LENGTH}
+                                </span>
+                            </div>
                         </div>
 
                         <CheckoutLegalConsent
@@ -873,6 +1165,7 @@ export default function CheckoutPage() {
                             legalVersion={effectiveLegalVersion}
                             onVersionResolved={setPreviewLegalVersion}
                             onStoreOrdersBlocked={handleStoreOrdersBlocked}
+                            onCartItemsUnavailable={handleCartItemsUnavailable}
                             resetHint={
                                 legalResetNotice
                                     ? 'Sipariş bilgileri değişti, lütfen sözleşmeleri yeniden onaylayın.'
@@ -888,6 +1181,9 @@ export default function CheckoutPage() {
                                     loading ||
                                     redirecting ||
                                     isCalculatingCart ||
+                                    Boolean(calculationError) ||
+                                    isCartUnavailable ||
+                                    hasInvalidCoupon ||
                                     isStoreOrdersBlocked ||
                                     !legalAccepted ||
                                     !effectiveLegalVersion
@@ -957,6 +1253,21 @@ export default function CheckoutPage() {
                             </div>
 
                             <div className="border-t border-stone-100 pt-4 space-y-2">
+                                {calculationError && (
+                                    <div role="alert" className="mb-3 rounded-lg border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800 space-y-2">
+                                        <p className="font-medium">{calculationError}</p>
+                                        <Button
+                                            type="button"
+                                            size="sm"
+                                            variant="outline"
+                                            onClick={refreshCartCalculation}
+                                            className="h-7 gap-1.5 border-rose-300 bg-white text-rose-700 hover:bg-rose-100"
+                                        >
+                                            <RefreshCw className="w-3 h-3" />
+                                            Tekrar Dene
+                                        </Button>
+                                    </div>
+                                )}
                                 <div className="flex justify-between text-stone-600">
                                     <span>Ara Toplam</span>
                                     <span>{formatPrice(displaySubtotal)}</span>
@@ -969,11 +1280,12 @@ export default function CheckoutPage() {
                                         <span>-{formatPrice(displayDiscount)}</span>
                                     </div>
                                 )}
-                                {cartSummary?.couponError && (
-                                    <div className="flex items-start justify-between gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
+                                {(cartSummary?.couponError || invalidatedCouponNotice) && (
+                                    <div role="status" className="flex items-start justify-between gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
                                         <span>
-                                            {coupon?.code ? `${coupon.code}: ` : ''}
-                                            {cartSummary.couponError}
+                                            {cartSummary?.couponError
+                                                ? `Kupon artık geçerli değil: ${cartSummary.couponError}`
+                                                : invalidatedCouponNotice}
                                         </span>
                                         {coupon && (
                                             <button
@@ -988,8 +1300,10 @@ export default function CheckoutPage() {
                                 )}
                                 <div className="flex justify-between text-stone-600">
                                     <span>Kargo</span>
-                                    {isCalculatingCart || displayShipping === null ? (
+                                    {isCalculatingCart ? (
                                         <span className="text-stone-400 text-sm">Hesaplanıyor...</span>
+                                    ) : calculationError || displayShipping === null ? (
+                                        <span className="text-rose-600 text-sm">Hesaplanamadı</span>
                                     ) : displayShipping === 0 ? (
                                         <span className="text-green-600 font-medium">Bedava</span>
                                     ) : (
@@ -1002,9 +1316,11 @@ export default function CheckoutPage() {
                                         <span className="ml-1.5 text-xs font-normal text-stone-500">(KDV dahil)</span>
                                     </div>
                                     <span className="font-bold text-xl text-amber-600">
-                                        {isCalculatingCart || displayTotal === null
+                                        {isCalculatingCart
                                             ? 'Hesaplanıyor...'
-                                            : formatPrice(displayTotal)}
+                                            : calculationError || displayTotal === null
+                                                ? '—'
+                                                : formatPrice(displayTotal)}
                                     </span>
                                 </div>
                             </div>
@@ -1014,6 +1330,7 @@ export default function CheckoutPage() {
             </main>
 
             <Footer />
+            {cancelPendingDialog}
         </div>
     );
 }

@@ -332,7 +332,7 @@ describe('F2 Legal Consents, Company Info, Contract Snapshot & Customer Permissi
       $executeRaw: jest.Mock;
     };
     let prisma: {
-      variant: { findFirst: jest.Mock };
+      variant: { findFirst: jest.Mock; findMany: jest.Mock };
       customer: {
         findUnique: jest.Mock;
         findFirst: jest.Mock;
@@ -375,26 +375,30 @@ describe('F2 Legal Consents, Company Info, Contract Snapshot & Customer Permissi
         $executeRaw: jest.fn().mockResolvedValue(1),
       };
 
+      const mockLegalVariant = {
+        id: 'var-1',
+        size: 'M',
+        color: 'Siyah',
+        stock: 10,
+        price: null,
+        isActive: true,
+        product: {
+          id: 'prod-1',
+          name: 'İpek Elbise',
+          slug: 'ipek-elbise',
+          images: [],
+          basePrice: 600,
+          salePrice: null,
+          categoryId: 'cat-1',
+          isActive: true,
+          deletedAt: null,
+        },
+      };
+
       prisma = {
         variant: {
-          findFirst: jest.fn().mockResolvedValue({
-            id: 'var-1',
-            size: 'M',
-            color: 'Siyah',
-            stock: 10,
-            price: null,
-            isActive: true,
-            product: {
-              id: 'prod-1',
-              name: 'İpek Elbise',
-              slug: 'ipek-elbise',
-              images: [],
-              basePrice: 600,
-              salePrice: null,
-              categoryId: 'cat-1',
-              isActive: true,
-            },
-          }),
+          findFirst: jest.fn().mockResolvedValue(mockLegalVariant),
+          findMany: jest.fn().mockResolvedValue([mockLegalVariant]),
         },
         customer: {
           findUnique: jest.fn().mockResolvedValue({ groupId: null }),
@@ -811,6 +815,8 @@ describe('F2 Legal Consents, Company Info, Contract Snapshot & Customer Permissi
         );
 
       try {
+        prisma.customer.findUnique.mockResolvedValueOnce(null);
+        prisma.customer.findFirst.mockResolvedValueOnce(null);
         prisma.customer.findFirst.mockResolvedValueOnce(null);
 
         const res = await service.loginGoogle({
@@ -847,6 +853,7 @@ describe('F2 Legal Consents, Company Info, Contract Snapshot & Customer Permissi
 
       try {
         // Case 1: existing account has kvkkAcknowledgedAt = null
+        prisma.customer.findUnique.mockResolvedValueOnce(null);
         prisma.customer.findFirst.mockResolvedValueOnce({
           id: 'cust-existing-1',
           email: 'existing@example.com',
@@ -876,6 +883,7 @@ describe('F2 Legal Consents, Company Info, Contract Snapshot & Customer Permissi
 
         // Case 2: existing account already has kvkkAcknowledgedAt
         const existingAck = new Date('2026-01-15T10:00:00.000Z');
+        prisma.customer.findUnique.mockResolvedValueOnce(null);
         prisma.customer.findFirst.mockResolvedValueOnce({
           id: 'cust-existing-2',
           email: 'existing@example.com',

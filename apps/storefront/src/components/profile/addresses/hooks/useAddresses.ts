@@ -1,10 +1,20 @@
 import { useCallback, useEffect, useState } from "react";
-import { storeApi } from "@/lib/api";
+import { toast } from "sonner";
+import { isApiError, storeApi } from "@/lib/api";
+import { validateSaveAddressLimits } from "@/lib/address/limits";
 import { Address, AddressFormData } from "../types";
+import { buildAddressPayload } from "./useAddressForm";
+
+function getErrorMessage(error: unknown, fallback: string): string {
+  if (isApiError(error) && error.message) return error.message;
+  if (error instanceof Error && error.message) return error.message;
+  return fallback;
+}
 
 export function useAddresses() {
   const [addresses, setAddresses] = useState<Address[]>([]);
   const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
   const [error, setError] = useState<Error | null>(null);
 
   const fetchAddresses = useCallback(async () => {
@@ -18,7 +28,7 @@ export function useAddresses() {
       const normalizedError =
         caughtError instanceof Error
           ? caughtError
-          : new Error("Adresler yuklenemedi");
+          : new Error("Adresler yüklenemedi.");
       setError(normalizedError);
       console.error("Failed to load addresses:", caughtError);
     } finally {
@@ -31,34 +41,71 @@ export function useAddresses() {
   }, [fetchAddresses]);
 
   const saveAddress = useCallback(
-    async (formData: AddressFormData, editingId: string | null) => {
-      if (editingId) {
-        await storeApi.updateAddress(editingId, formData);
-      } else {
-        await storeApi.addAddress({
-          ...formData,
-          isDefault: addresses.length === 0,
-        });
+    async (
+      formData: AddressFormData,
+      editingId: string | null,
+    ): Promise<boolean> => {
+      const validationErrors = validateSaveAddressLimits(formData);
+      const firstValidationError = Object.values(validationErrors).find(Boolean);
+      if (firstValidationError) {
+        toast.error(firstValidationError);
+        return false;
       }
 
-      await fetchAddresses();
+      setSaving(true);
+      try {
+        if (editingId) {
+          await storeApi.updateAddress(editingId, buildAddressPayload(formData));
+          toast.success("Adres güncellendi.");
+        } else {
+          await storeApi.addAddress(
+            buildAddressPayload(formData, {
+              isDefault: addresses.length === 0,
+            }),
+          );
+          toast.success("Yeni adres eklendi.");
+        }
+
+        await fetchAddresses();
+        return true;
+      } catch (caughtError) {
+        toast.error(
+          getErrorMessage(
+            caughtError,
+            editingId ? "Adres güncellenemedi." : "Adres eklenemedi.",
+          ),
+        );
+        return false;
+      } finally {
+        setSaving(false);
+      }
     },
     [addresses.length, fetchAddresses],
   );
 
   const deleteAddress = useCallback(async (id: string) => {
-    const success = await storeApi.deleteAddress(id);
-    if (success) {
+    try {
+      await storeApi.deleteAddress(id);
       setAddresses((currentAddresses) =>
         currentAddresses.filter((address) => address.id !== id),
       );
+      toast.success("Adres silindi.");
+    } catch (caughtError) {
+      toast.error(getErrorMessage(caughtError, "Adres silinemedi."));
     }
   }, []);
 
   const setDefaultAddress = useCallback(
     async (id: string) => {
-      const success = await storeApi.setDefaultAddress(id);
-      if (success) await fetchAddresses();
+      try {
+        await storeApi.setDefaultAddress(id);
+        await fetchAddresses();
+        toast.success("Varsayılan adres güncellendi.");
+      } catch (caughtError) {
+        toast.error(
+          getErrorMessage(caughtError, "Varsayılan adres güncellenemedi."),
+        );
+      }
     },
     [fetchAddresses],
   );
@@ -66,6 +113,7 @@ export function useAddresses() {
   return {
     addresses,
     loading,
+    saving,
     error,
     refetch: fetchAddresses,
     saveAddress,

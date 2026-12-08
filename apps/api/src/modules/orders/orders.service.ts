@@ -32,6 +32,7 @@ import {
   toBusinessDayRange,
   findActivePosSessionId,
   fromCents,
+  buildOrderDeliveredAtPatch,
   lockOrderRow,
   toCents,
 } from '../../common/utils';
@@ -55,6 +56,12 @@ import {
   serializeAdminPaymentAttempt,
 } from '../payment/payment.types';
 import { NOT_DELETED } from '../products/products.constants';
+import {
+  SETTLED_PAYMENT_ATTEMPT_STATUSES,
+  UNPAID_ORDER_CANCEL_CONFIG,
+  UnpaidOrderCancelOptions,
+  UnpaidOrderCancelResult,
+} from './order-unpaid-cancel.types';
 
 const ALLOWED_ORDER_STATUS_TRANSITIONS: Record<
   OrderStatus,
@@ -600,22 +607,30 @@ export class OrdersService {
         (order.paymentStatus !== PaymentStatus.COMPLETED ||
           toCents(Number(order.paidAmount ?? 0)) < totalCents);
 
+      const deliveredAtPatch =
+        nextStatus === OrderStatus.DELIVERED
+          ? buildOrderDeliveredAtPatch(order.deliveredAt)
+          : {};
+
+      const orderUpdateData: Prisma.OrderUpdateManyMutationInput = {
+        status: nextStatus,
+        notes: nextNotes,
+        ...deliveredAtPatch,
+        ...(shouldSettleCodPayment
+          ? {
+              paymentStatus: PaymentStatus.COMPLETED,
+              paidAmount: fromCents(totalCents),
+              reservationExpiresAt: null,
+            }
+          : {}),
+      };
+
       const updateResult = await tx.order.updateMany({
         where: {
           id,
           status: expectedCurrentStatus,
         },
-        data: {
-          status: nextStatus,
-          notes: nextNotes,
-          ...(shouldSettleCodPayment
-            ? {
-                paymentStatus: PaymentStatus.COMPLETED,
-                paidAmount: fromCents(totalCents),
-                reservationExpiresAt: null,
-              }
-            : {}),
-        },
+        data: orderUpdateData,
       });
 
       if (updateResult.count !== 1) {
@@ -671,6 +686,7 @@ export class OrdersService {
         ...order,
         status: nextStatus,
         notes: nextNotes,
+        ...deliveredAtPatch,
         ...(shouldSettleCodPayment
           ? {
               paymentStatus: PaymentStatus.COMPLETED,
@@ -1204,81 +1220,173 @@ export class OrdersService {
    * döndürdüğünde stok iadesi ve kupon serbest bırakma uygulanır.
    */
   async cancelUnpaidExpired(orderId: string): Promise<boolean> {
-    const cancelledOrderNumber = await this.prisma.$transaction(async (tx) => {
-      const order = await tx.order.findUnique({
-        where: { id: orderId },
-        include: {
-          items: true,
-          returns: {
-            where: { status: ReturnStatus.COMPLETED },
-            include: { items: true },
-          },
-        },
-      });
-
-      if (!order) {
-        return null;
-      }
-
-      // Açık (INITIALIZED) ödeme denemesi varsa (ör. sağlayıcı sorgusu pending döndüyse) bu turda iptal etme
-      const openAttempt = await tx.paymentAttempt.findFirst({
-        where: {
-          orderId,
-          status: PaymentAttemptStatus.INITIALIZED,
-        },
-        select: { id: true },
-      });
-      if (openAttempt) {
-        return null;
-      }
-
-      const now = new Date();
-      const nextNotes = `${order.notes ? `${order.notes}\n` : ''}[OTOMATİK İPTAL - ${now.toLocaleString('tr-TR')}] Ödeme süresi dolduğu için sipariş otomatik iptal edildi`;
-
-      const cancelResult = await tx.order.updateMany({
-        where: {
-          id: orderId,
-          status: OrderStatus.PENDING,
-          paymentStatus: PaymentStatus.PENDING,
-          reservationExpiresAt: { lt: now },
-        },
-        data: {
-          status: OrderStatus.CANCELLED,
-          reservationExpiresAt: null,
-          notes: nextNotes,
-        },
-      });
-
-      if (cancelResult.count !== 1) {
-        return null;
-      }
-
-      await tx.payment.updateMany({
-        where: {
-          orderId,
-          status: PaymentStatus.PENDING,
-          kind: PaymentKind.CHARGE,
-        },
-        data: {
-          status: PaymentStatus.FAILED,
-          notes: 'Sipariş rezervasyon süresi dolduğu için ödeme iptal edildi',
-        },
-      });
-
-      await this.restockOrderItems(tx, order);
-      await this.releaseOrderCoupon(tx, order.couponCode);
-
-      return order.orderNumber;
+    const result = await this.cancelUnpaidPendingOrder(orderId, {
+      trigger: 'RESERVATION_EXPIRED',
     });
+    return result.outcome === 'CANCELLED';
+  }
 
-    if (cancelledOrderNumber) {
-      this.logger.log(
-        `Süresi dolan ödenmemiş sipariş otomatik iptal edildi: ${cancelledOrderNumber}`,
-      );
-      return true;
+  /**
+   * Ödenmemiş PENDING siparişi iptal eden TEK ortak akış (rezervasyon süresi dolumu +
+   * müşteri iptali). Sipariş satırı kilitlenir (lockOrderRow); durum ve ödeme bilgisi
+   * kilit altında yeniden okunur, böylece webhook/ödeme onayıyla yarış güvenli olur.
+   * Yalnızca koşullu updateMany count === 1 döndüğünde stok iadesi, kupon kullanım
+   * geri alma ve ödeme/deneme kapatma uygulanır; ardından denetim kaydı yazılır.
+   */
+  async cancelUnpaidPendingOrder(
+    orderId: string,
+    options: UnpaidOrderCancelOptions,
+  ): Promise<UnpaidOrderCancelResult> {
+    const config = UNPAID_ORDER_CANCEL_CONFIG[options.trigger];
+
+    const result = await this.prisma.$transaction(
+      async (tx): Promise<UnpaidOrderCancelResult> => {
+        await lockOrderRow(tx, orderId);
+
+        const order = await tx.order.findUnique({
+          where: { id: orderId },
+          include: {
+            items: true,
+            payments: true,
+            paymentAttempts: { select: { id: true, status: true } },
+            returns: {
+              where: { status: ReturnStatus.COMPLETED },
+              include: { items: true },
+            },
+          },
+        });
+
+        if (
+          !order ||
+          (options.customerId && order.customerId !== options.customerId)
+        ) {
+          return { outcome: 'NOT_FOUND' };
+        }
+
+        if (order.status === OrderStatus.CANCELLED) {
+          return {
+            outcome: 'ALREADY_CANCELLED',
+            orderNumber: order.orderNumber,
+          };
+        }
+
+        const chargePayments = order.payments.filter(
+          (payment) => payment.kind === PaymentKind.CHARGE,
+        );
+        const hasSettledPayment =
+          order.paymentStatus !== PaymentStatus.PENDING ||
+          chargePayments.some(
+            (payment) => payment.status === PaymentStatus.COMPLETED,
+          ) ||
+          order.paymentAttempts.some((attempt) =>
+            SETTLED_PAYMENT_ATTEMPT_STATUSES.has(attempt.status),
+          );
+
+        if (hasSettledPayment) {
+          return { outcome: 'PAYMENT_IN_PROGRESS' };
+        }
+
+        if (order.status !== OrderStatus.PENDING) {
+          return { outcome: 'NOT_CANCELLABLE' };
+        }
+
+        if (
+          config.requireCardPayment &&
+          !chargePayments.some(
+            (payment) =>
+              payment.method === PaymentMethod.CREDIT_CARD ||
+              payment.method === PaymentMethod.DEBIT_CARD,
+          )
+        ) {
+          return { outcome: 'NOT_CANCELLABLE' };
+        }
+
+        const hasOpenAttempt = order.paymentAttempts.some(
+          (attempt) => attempt.status === PaymentAttemptStatus.INITIALIZED,
+        );
+        // Açık (INITIALIZED) ödeme denemesi varsa (ör. sağlayıcı sorgusu pending döndüyse)
+        // otomatik akış bu turda iptal etmez.
+        if (hasOpenAttempt && config.skipWhenOpenAttempt) {
+          return { outcome: 'SKIPPED' };
+        }
+
+        const now = new Date();
+        const nextNotes = `${order.notes ? `${order.notes}\n` : ''}[${config.noteLabel} - ${now.toLocaleString('tr-TR')}] ${config.noteText}`;
+
+        const cancelResult = await tx.order.updateMany({
+          where: {
+            id: orderId,
+            status: OrderStatus.PENDING,
+            paymentStatus: PaymentStatus.PENDING,
+            ...(config.requireExpiredReservation
+              ? { reservationExpiresAt: { lt: now } }
+              : {}),
+          },
+          data: {
+            status: OrderStatus.CANCELLED,
+            reservationExpiresAt: null,
+            notes: nextNotes,
+          },
+        });
+
+        if (cancelResult.count !== 1) {
+          // Eşzamanlı ödeme onayı/iptal kazandı: müşteri akışında ödeme işleniyor sayılır.
+          return {
+            outcome: config.requireExpiredReservation
+              ? 'SKIPPED'
+              : 'PAYMENT_IN_PROGRESS',
+          };
+        }
+
+        await tx.payment.updateMany({
+          where: {
+            orderId,
+            status: PaymentStatus.PENDING,
+            kind: PaymentKind.CHARGE,
+          },
+          data: {
+            status: PaymentStatus.FAILED,
+            notes: config.paymentNote,
+          },
+        });
+
+        if (hasOpenAttempt) {
+          // Açık deneme CANCELLED yerine EXPIRED olarak kapatılır (süre dolumu/mutabakat akışıyla tutarlı):
+          // PaymentService içinde CANCELLED = "tahsil edildi ve sağlayıcıda iptal/iade edildi" anlamına gelir;
+          // EXPIRED ise CLAIMABLE_ATTEMPT_STATUSES içinde olduğundan geç gelen başarılı callback/webhook
+          // denemeyi devralıp otomatik cancelPayment -> iade -> manuel iade akışını çalıştırabilir.
+          await tx.paymentAttempt.updateMany({
+            where: { orderId, status: PaymentAttemptStatus.INITIALIZED },
+            data: { status: PaymentAttemptStatus.EXPIRED },
+          });
+        }
+
+        await this.restockOrderItems(tx, order);
+        await this.releaseOrderCoupon(tx, order.couponCode);
+
+        return { outcome: 'CANCELLED', orderNumber: order.orderNumber };
+      },
+    );
+
+    if (result.outcome === 'CANCELLED') {
+      this.logger.log(`${config.logMessage}: ${result.orderNumber}`);
+      await this.auditLogsService?.log({
+        action: config.auditAction,
+        resource: 'Order',
+        resourceId: orderId,
+        oldData: {
+          orderStatus: OrderStatus.PENDING,
+          paymentStatus: PaymentStatus.PENDING,
+        },
+        newData: {
+          orderStatus: OrderStatus.CANCELLED,
+          trigger: options.trigger,
+          ...(options.customerId ? { customerId: options.customerId } : {}),
+        },
+      });
     }
 
-    return false;
+    return result;
   }
 
   private async restockOrderItems(

@@ -2,7 +2,8 @@
 
 import { useMemo, useState } from "react";
 import { AnimatePresence } from "framer-motion";
-import { Loader2, Search } from "lucide-react";
+import { Loader2, RefreshCw, Search } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
@@ -29,7 +30,7 @@ const filterOrdersBySearch = (orders: Order[], searchTerm: string) => {
 };
 
 export default function OrdersContent() {
-  const { orders, loading, error } = useOrders();
+  const { orders, loading, error, refetch } = useOrders();
   const [searchTerm, setSearchTerm] = useState("");
 
   const filteredOrders = useMemo(
@@ -61,8 +62,23 @@ export default function OrdersContent() {
 
   if (error) {
     return (
-      <div className="rounded-xl border border-rose-100 bg-rose-50 p-6 text-center text-sm font-medium text-rose-700">
-        Siparisler yuklenirken bir hata olustu.
+      <div
+        role="alert"
+        className="space-y-3 rounded-xl border border-rose-200 bg-rose-50 p-6 text-center"
+      >
+        <p className="text-sm font-medium text-rose-700">
+          {error.message || "Siparişler yüklenirken bir hata oluştu."}
+        </p>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={() => void refetch()}
+          className="gap-2 border-rose-200 bg-white text-rose-700 hover:bg-rose-100"
+        >
+          <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+          Tekrar Dene
+        </Button>
       </div>
     );
   }
@@ -113,9 +129,21 @@ export default function OrdersContent() {
         </TabsList>
 
         <AnimatePresence mode="wait">
-          <OrderTabContent value="all" orders={filteredOrders} />
-          <OrderTabContent value="active" orders={activeOrders} />
-          <OrderTabContent value="completed" orders={completedOrders} />
+          <OrderTabContent
+            value="all"
+            orders={filteredOrders}
+            onOrderUpdated={refetch}
+          />
+          <OrderTabContent
+            value="active"
+            orders={activeOrders}
+            onOrderUpdated={refetch}
+          />
+          <OrderTabContent
+            value="completed"
+            orders={completedOrders}
+            onOrderUpdated={refetch}
+          />
         </AnimatePresence>
       </Tabs>
     </div>
@@ -125,14 +153,22 @@ export default function OrdersContent() {
 function OrderTabContent({
   value,
   orders,
+  onOrderUpdated,
 }: {
   value: string;
   orders: Order[];
+  onOrderUpdated: () => void | Promise<void>;
 }) {
   return (
     <TabsContent value={value} className="mt-0">
       {orders.length > 0 ? (
-        orders.map((order) => <OrderCard key={order.id} order={order} />)
+        orders.map((order) => (
+          <OrderCard
+            key={order.id}
+            order={order}
+            onOrderUpdated={onOrderUpdated}
+          />
+        ))
       ) : (
         <EmptyOrdersState />
       )}

@@ -77,11 +77,7 @@ function collectBlockInlines(block: LegalBlock, out: LegalInline[]): void {
 }
 
 function documentToPlainText(doc: LegalDocument): string {
-  const parts: string[] = [
-    doc.eyebrow ?? '',
-    doc.title,
-    doc.description ?? '',
-  ];
+  const parts: string[] = [doc.eyebrow ?? '', doc.title, doc.description ?? ''];
   for (const section of doc.sections) {
     parts.push(section.title);
     for (const block of section.blocks) {
@@ -218,8 +214,9 @@ describe('Legal Module (builders, content rules, PDF service, controller)', () =
           shippingSummary,
         );
         const placeholders = collectAllInlines(emptyDoc)
-          .filter((i): i is Extract<LegalInline, { type: 'placeholder' }> =>
-            i.type === 'placeholder',
+          .filter(
+            (i): i is Extract<LegalInline, { type: 'placeholder' }> =>
+              i.type === 'placeholder',
           )
           .map((i) => i.label);
 
@@ -623,6 +620,26 @@ describe('Legal Module (builders, content rules, PDF service, controller)', () =
       expect(
         mockStorefrontService.calculateCheckoutPricing,
       ).toHaveBeenCalledTimes(1);
+      expect(
+        mockStorefrontService.calculateCheckoutPricing,
+      ).toHaveBeenCalledWith(
+        expect.objectContaining({
+          strictAvailability: true,
+        }),
+      );
+
+      // Quantity > MAX_CART_LINE_QUANTITY (20) rejected with 400
+      await request(app.getHttpServer())
+        .post('/store/legal/checkout-preview')
+        .send({
+          items: [
+            {
+              variantId: '550e8400-e29b-41d4-a716-446655440000',
+              quantity: 21,
+            },
+          ],
+        })
+        .expect(400);
 
       // Client cannot inject totalAmount or legalConsent
       await request(app.getHttpServer())

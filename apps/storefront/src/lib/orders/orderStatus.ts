@@ -16,7 +16,8 @@ export type OrderStatusCode =
   | "delivered"
   | "completed"
   | "cancelled"
-  | "returned";
+  | "returned"
+  | "unknown";
 
 export type OrderStatusIconKey =
   | "clock"
@@ -28,7 +29,7 @@ export type OrderStatusIconKey =
   | "rotate-ccw";
 
 export interface OrderStatusMeta {
-  apiStatus: ApiOrderStatus;
+  apiStatus: ApiOrderStatus | null;
   code: OrderStatusCode;
   label: string;
   shortLabel: string;
@@ -40,6 +41,22 @@ export interface OrderStatusMeta {
   isCompleted: boolean;
   isReturnEligible: boolean;
 }
+
+export const UNKNOWN_ORDER_STATUS_LABEL = "Durum bilinmiyor";
+
+export const UNKNOWN_ORDER_STATUS_META: OrderStatusMeta = {
+  apiStatus: null,
+  code: "unknown",
+  label: UNKNOWN_ORDER_STATUS_LABEL,
+  shortLabel: "Bilinmiyor",
+  stepIndex: -1,
+  iconKey: "clock",
+  badgeTextClassName: "text-stone-600",
+  badgeBgClassName: "bg-stone-100",
+  isActive: false,
+  isCompleted: false,
+  isReturnEligible: false,
+};
 
 export const ORDER_STATUS_META: Record<ApiOrderStatus, OrderStatusMeta> = {
   PENDING: {
@@ -176,7 +193,16 @@ const PAYMENT_METHOD_LABEL_MAP: Record<string, string> = {
   OTHER: "Diğer",
 };
 
-export function normalizeOrderStatus(status?: string | null): ApiOrderStatus | null {
+export const RETURN_REQUEST_STATUS_LABELS: Record<string, string> = {
+  PENDING: "İade İncelemede",
+  APPROVED: "İade Onaylandı",
+  REJECTED: "İade Reddedildi",
+  COMPLETED: "İade Tamamlandı",
+};
+
+export function normalizeOrderStatus(
+  status?: string | null,
+): ApiOrderStatus | null {
   if (!status) return null;
   const upper = status.trim().toUpperCase() as ApiOrderStatus;
   return upper in ORDER_STATUS_META ? upper : null;
@@ -187,7 +213,7 @@ export function getOrderStatusMeta(status?: string | null): OrderStatusMeta {
   if (normalized) {
     return ORDER_STATUS_META[normalized];
   }
-  return ORDER_STATUS_META.PENDING;
+  return UNKNOWN_ORDER_STATUS_META;
 }
 
 export function getOrderStatusCode(status?: string | null): OrderStatusCode {
@@ -199,16 +225,75 @@ export function getOrderStatusLabel(status?: string | null): string {
   if (normalized) {
     return ORDER_STATUS_META[normalized].label;
   }
-  return status || ORDER_STATUS_META.PENDING.label;
+  return UNKNOWN_ORDER_STATUS_LABEL;
 }
 
 export function getOrderStepIndex(status?: string | null): number {
   return getOrderStatusMeta(status).stepIndex;
 }
 
-export function isOrderReturnEligible(status?: string | null): boolean {
+export function isOrderReturnEligible(
+  status?: string | null,
+  canReturn?: boolean | null,
+): boolean {
+  if (typeof canReturn === "boolean") {
+    return canReturn;
+  }
   const normalized = normalizeOrderStatus(status);
   return normalized ? ORDER_STATUS_META[normalized].isReturnEligible : false;
+}
+
+export interface OrderReturnEligibilityInput {
+  status?: string | null;
+  canReturn?: boolean | null;
+  returnDeadline?: string | null;
+  totalReturnableQuantity?: number | null;
+}
+
+export interface OrderReturnEligibility {
+  isStatusEligible: boolean;
+  canRequestReturn: boolean;
+  isReturnWindowExpired: boolean;
+  returnDeadline: string | null;
+}
+
+export function evaluateOrderReturnEligibility(
+  input: OrderReturnEligibilityInput,
+): OrderReturnEligibility {
+  const normalizedStatus = normalizeOrderStatus(input.status);
+  const statusAllowsReturn = normalizedStatus
+    ? ORDER_STATUS_META[normalizedStatus].isReturnEligible
+    : false;
+  const returnDeadline =
+    typeof input.returnDeadline === "string" && input.returnDeadline.trim()
+      ? input.returnDeadline
+      : null;
+
+  const deadlineMs = returnDeadline ? Date.parse(returnDeadline) : Number.NaN;
+  const isDeadlinePassed =
+    Number.isFinite(deadlineMs) && deadlineMs < Date.now();
+
+  const hasReturnableItems =
+    typeof input.totalReturnableQuantity === "number"
+      ? input.totalReturnableQuantity > 0
+      : true;
+
+  if (typeof input.canReturn === "boolean") {
+    const isReturnWindowExpired = !input.canReturn && isDeadlinePassed;
+    return {
+      isStatusEligible: statusAllowsReturn || input.canReturn,
+      canRequestReturn: input.canReturn && hasReturnableItems,
+      isReturnWindowExpired,
+      returnDeadline,
+    };
+  }
+
+  return {
+    isStatusEligible: statusAllowsReturn,
+    canRequestReturn: statusAllowsReturn && hasReturnableItems && !isDeadlinePassed,
+    isReturnWindowExpired: statusAllowsReturn && isDeadlinePassed,
+    returnDeadline,
+  };
 }
 
 export function isOrderActiveStatus(status?: string | null): boolean {
@@ -221,10 +306,18 @@ export function isOrderCompletedStatus(status?: string | null): boolean {
   return normalized ? ORDER_STATUS_META[normalized].isCompleted : false;
 }
 
-export function getPaymentStatusLabel(status: string): string {
-  return PAYMENT_STATUS_LABEL_MAP[status] || status;
+export function getPaymentStatusLabel(status?: string | null): string {
+  if (!status) return UNKNOWN_ORDER_STATUS_LABEL;
+  return PAYMENT_STATUS_LABEL_MAP[status.toUpperCase()] || UNKNOWN_ORDER_STATUS_LABEL;
 }
 
-export function getPaymentMethodLabel(method?: string): string {
-  return method ? PAYMENT_METHOD_LABEL_MAP[method] || method : "Belirtilmedi";
+export function getPaymentMethodLabel(method?: string | null): string {
+  return method
+    ? PAYMENT_METHOD_LABEL_MAP[method.toUpperCase()] || "Belirtilmedi"
+    : "Belirtilmedi";
+}
+
+export function getReturnRequestStatusLabel(status?: string | null): string {
+  if (!status) return "İade Talebi";
+  return RETURN_REQUEST_STATUS_LABELS[status.toUpperCase()] || "İade Talebi";
 }

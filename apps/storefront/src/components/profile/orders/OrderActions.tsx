@@ -1,7 +1,7 @@
 import Link from "next/link";
-import { CreditCard, FileText, Loader2, Truck } from "lucide-react";
+import { Clock, CreditCard, FileText, Loader2, Truck } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { isOrderReturnEligible } from "@/lib/orders/orderStatus";
+import { evaluateOrderReturnEligibility } from "@/lib/orders/orderStatus";
 import { Order } from "./types";
 
 interface OrderActionsProps {
@@ -23,6 +23,7 @@ export function InvoiceButton({
 }) {
   return (
     <Button
+      type="button"
       variant="outline"
       size="sm"
       className="h-8 border-stone-200 text-stone-600"
@@ -43,12 +44,18 @@ export function OrderActions({
   onReturnClick,
   onNotImplementedClick,
 }: OrderActionsProps) {
-  const isReturnEligible = isOrderReturnEligible(order.statusCode);
-  const canRequestReturn =
-    isReturnEligible && (order.returnInfo?.totalReturnableQuantity ?? 0) > 0;
+  const returnEligibility = evaluateOrderReturnEligibility({
+    status: order.statusCode,
+    canReturn: order.canReturn ?? order.returnInfo?.canReturn,
+    returnDeadline: order.returnDeadline ?? order.returnInfo?.returnDeadline,
+    totalReturnableQuantity: order.returnInfo?.totalReturnableQuantity,
+  });
+
+  const { isStatusEligible, canRequestReturn, isReturnWindowExpired } =
+    returnEligibility;
 
   return (
-    <div className="flex w-full flex-wrap gap-3 md:w-auto">
+    <div className="flex w-full flex-wrap items-center gap-3 md:w-auto">
       {order.canRetryPayment && onRetryPaymentClick && (
         <Button
           type="button"
@@ -90,7 +97,7 @@ export function OrderActions({
           </Link>
         </Button>
       )}
-      {isReturnEligible ? (
+      {isStatusEligible ? (
         <>
           <Button
             type="button"
@@ -100,15 +107,25 @@ export function OrderActions({
           >
             Sipariş Detayı
           </Button>
-          <Button
-            type="button"
-            variant="outline"
-            className="min-h-[44px] flex-1 border-rose-200 text-rose-600 md:flex-none"
-            onClick={onReturnClick}
-            disabled={!canRequestReturn}
-          >
-            {canRequestReturn ? "İade Talebi" : "İade Kapalı"}
-          </Button>
+          {isReturnWindowExpired ? (
+            <span
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-md border border-stone-200 bg-stone-50 px-3 text-xs font-medium text-stone-500"
+              title="Bu sipariş için yasal iade süresi dolmuştur."
+            >
+              <Clock className="h-3.5 w-3.5 text-stone-400" aria-hidden="true" />
+              İade süresi doldu
+            </span>
+          ) : (
+            <Button
+              type="button"
+              variant="outline"
+              className="min-h-[44px] flex-1 border-rose-200 text-rose-600 md:flex-none"
+              onClick={onReturnClick}
+              disabled={!canRequestReturn}
+            >
+              {canRequestReturn ? "İade Talebi" : "İade Kapalı"}
+            </Button>
+          )}
           <Button
             type="button"
             className="min-h-[44px] flex-1 bg-stone-900 text-white hover:bg-amber-600 md:flex-none"

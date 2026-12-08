@@ -1,11 +1,14 @@
+import type { CartCalculationItem } from "@/lib/api";
+
 export interface CartItem {
   id: string;
   productId: string;
-  variantId?: string;
+  variantId: string;
   name: string;
   price: number;
   image: string;
   quantity: number;
+  maxStock?: number;
   variant?: string;
 }
 
@@ -23,10 +26,11 @@ export type AddCartItemInput = Omit<CartItem, "quantity"> & {
 
 export interface CartContextValue {
   items: CartItem[];
-  addItem: (item: AddCartItemInput) => void;
+  hydrated: boolean;
+  addItem: (item: AddCartItemInput) => boolean;
   removeItem: (id: string) => void;
-  updateQuantity: (id: string, quantity: number) => void;
-  syncItemPrices: (priceByVariantId: Record<string, number>) => void;
+  updateQuantity: (id: string, quantity: number, maxStockOverride?: number) => void;
+  syncServerItems: (serverItems: CartCalculationItem[]) => void;
   clearCart: () => void;
   itemCount: number;
   subtotal: number;

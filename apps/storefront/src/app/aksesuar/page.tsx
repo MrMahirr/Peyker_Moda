@@ -1,13 +1,14 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useEffect, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { Filter, Loader2, Sparkles } from "lucide-react";
+import { Filter, Loader2, RefreshCw, Sparkles } from "lucide-react";
 import Header from "@/components/layout/Header";
 import Footer from "@/components/layout/Footer";
 import ProductCard from "@/components/shared/ProductCard";
 import FilterSidebar from "@/components/shop/FilterSidebar";
-import { storeApi, Product } from "@/lib/api";
+import { useProductListing } from "@/hooks/useProductListing";
+import { storeApi } from "@/lib/api";
 import { resolveProductImages } from "@/lib/utils";
 
 import { Button } from "@/components/ui/button";
@@ -27,79 +28,58 @@ import {
 } from "@/components/ui/select";
 
 export default function AccessoriesPage() {
-  const [products, setProducts] = useState<Product[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [sortBy, setSortBy] = useState("newest");
-  const [page, setPage] = useState(1);
-  const [totalPages, setTotalPages] = useState(1);
-  const [total, setTotal] = useState(0);
+  const [mobileFilterOpen, setMobileFilterOpen] = useState(false);
   const [headerData, setHeaderData] = useState<{
     title: string;
     subtitle?: string;
     imageUrl?: string;
   } | null>(null);
 
-  // Filter State
-  const [filters, setFilters] = useState<{
-    sizes: string[];
-    colors: string[];
-    priceRange: [number, number];
-  }>({
-    sizes: [],
-    colors: [],
-    priceRange: [0, 5000],
+  const {
+    products,
+    total,
+    priceRange,
+    sortBy,
+    loading,
+    loadingMore,
+    error,
+    hasMore,
+    setSortBy,
+    handleFilterChange,
+    loadMore,
+    retry,
+  } = useProductListing({
+    categorySlug: "aksesuar",
+    limit: 12,
+    initialSortBy: "newest",
   });
 
   useEffect(() => {
-    fetchProducts();
-    fetchHeader();
-  }, [sortBy, page, filters]);
+    let active = true;
 
-  const fetchHeader = async () => {
-    try {
-      const data = await storeApi.getPageHeader("aksesuar");
-      if (data && data.isActive) {
-        setHeaderData(data);
+    const loadHeader = async () => {
+      try {
+        const data = await storeApi.getPageHeader("aksesuar");
+        if (active && data && data.isActive) {
+          setHeaderData(data);
+        }
+      } catch (err) {
+        console.error("Failed to fetch header:", err);
       }
-    } catch (error) {
-      console.error("Failed to fetch header:", error);
-    }
-  };
+    };
 
-  const fetchProducts = async () => {
-    setLoading(true);
-    try {
-      const result = await storeApi.getProducts({
-        categorySlug: "aksesuar",
-        page,
-        limit: 12,
-        sortBy,
-        sizes: filters.sizes,
-        colors: filters.colors,
-        minPrice: filters.priceRange[0],
-        maxPrice: filters.priceRange[1],
-      });
-      setProducts(result.products);
-      setTotalPages(result.totalPages);
-      setTotal(result.total);
-    } catch (error) {
-      console.error("Failed to fetch products:", error);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleFilterChange = (newFilters: typeof filters) => {
-    setFilters(newFilters);
-    setPage(1); // Reset to first page on filter change
-  };
+    void loadHeader();
+    return () => {
+      active = false;
+    };
+  }, []);
 
   return (
     <div className="min-h-screen bg-stone-50 font-sans text-stone-900 selection:bg-amber-200">
       <Header />
 
       {/* --- HEADER BANNER --- */}
-      <div className="relative h-[35vh] bg-stone-900 flex items-center justify-center overflow-hidden">
+      <div className="relative flex h-[35vh] items-center justify-center overflow-hidden bg-stone-900">
         <div
           className="absolute inset-0 bg-cover bg-center opacity-40 transition-all duration-700"
           style={{
@@ -111,36 +91,37 @@ export default function AccessoriesPage() {
         <motion.div
           initial={{ opacity: 0, y: 20 }}
           animate={{ opacity: 1, y: 0 }}
-          className="relative z-10 text-center text-white px-4"
+          className="relative z-10 px-4 text-center text-white"
         >
-          <div className="flex items-center justify-center gap-2 mb-4">
-            <Sparkles className="w-6 h-6 text-amber-400" />
+          <div className="mb-4 flex items-center justify-center gap-2">
+            <Sparkles className="h-6 w-6 text-amber-400" />
           </div>
-          <h1 className="text-4xl md:text-6xl font-serif font-bold mb-4">
+          <h1 className="mb-4 font-serif text-4xl font-bold md:text-6xl">
             {headerData?.title || "Aksesuarlar"}
           </h1>
-          <p className="text-stone-300 text-lg md:text-xl font-light max-w-xl mx-auto">
+          <p className="mx-auto max-w-xl text-lg font-light text-stone-300 md:text-xl">
             {headerData?.subtitle || "Stilinizi tamamlayan özel parçalar."}
           </p>
         </motion.div>
       </div>
 
-      <main className="container mx-auto px-4 md:px-8 py-12">
+      <main className="container mx-auto px-4 py-12 md:px-8">
         {/* --- TOOLBAR --- */}
-        <div className="flex flex-col md:flex-row justify-between items-center mb-8 gap-4">
-          <div className="flex items-center gap-2 text-stone-500 text-sm">
+        <div className="mb-8 flex flex-col items-center justify-between gap-4 md:flex-row">
+          <div className="flex items-center gap-2 text-sm text-stone-500">
             <span className="font-semibold text-stone-900">{total}</span> ürün
             listeleniyor
           </div>
 
-          <div className="flex items-center gap-3 w-full md:w-auto">
-            <Sheet>
+          <div className="flex w-full items-center gap-3 md:w-auto">
+            <Sheet open={mobileFilterOpen} onOpenChange={setMobileFilterOpen}>
               <SheetTrigger asChild>
                 <Button
+                  type="button"
                   variant="outline"
-                  className="md:hidden flex-1 border-stone-300"
+                  className="flex-1 border-stone-300 md:hidden"
                 >
-                  <Filter className="w-4 h-4 mr-2" /> Filtrele
+                  <Filter className="mr-2 h-4 w-4" /> Filtrele
                 </Button>
               </SheetTrigger>
               <SheetContent side="left" className="w-[300px] overflow-y-auto">
@@ -151,10 +132,15 @@ export default function AccessoriesPage() {
                 </SheetHeader>
                 <FilterSidebar
                   categorySlug="aksesuar"
+                  priceRange={priceRange}
                   onFilterChange={handleFilterChange}
                 />
-                <div className="mt-8 pt-4 border-t border-stone-100">
-                  <Button className="w-full bg-stone-900 hover:bg-amber-600 text-white">
+                <div className="mt-8 border-t border-stone-100 pt-4">
+                  <Button
+                    type="button"
+                    onClick={() => setMobileFilterOpen(false)}
+                    className="w-full bg-stone-900 text-white hover:bg-amber-600"
+                  >
                     Sonuçları Göster
                   </Button>
                 </div>
@@ -162,41 +148,58 @@ export default function AccessoriesPage() {
             </Sheet>
 
             <Select value={sortBy} onValueChange={setSortBy}>
-              <SelectTrigger className="w-full md:w-[180px] border-stone-300 bg-white">
+              <SelectTrigger className="w-full border-stone-300 bg-white md:w-[180px]">
                 <SelectValue placeholder="Sıralama" />
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="newest">En Yeniler</SelectItem>
+                <SelectItem value="bestseller">Çok Satanlar</SelectItem>
                 <SelectItem value="price_asc">Fiyat: Artan</SelectItem>
                 <SelectItem value="price_desc">Fiyat: Azalan</SelectItem>
-                <SelectItem value="bestseller">Çok Satanlar</SelectItem>
               </SelectContent>
             </Select>
           </div>
         </div>
 
         <div className="flex gap-10">
-          <aside className="hidden md:block w-64 flex-shrink-0">
+          <aside className="hidden w-64 flex-shrink-0 md:block">
             <div className="sticky top-32">
               <FilterSidebar
                 categorySlug="aksesuar"
+                priceRange={priceRange}
                 onFilterChange={handleFilterChange}
               />
             </div>
           </aside>
 
           <div className="flex-1">
-            {loading ? (
-              <div className="flex items-center justify-center h-64">
-                <Loader2 className="w-8 h-8 animate-spin text-amber-600" />
+            {loading && products.length === 0 ? (
+              <div className="flex h-64 items-center justify-center">
+                <Loader2 className="h-8 w-8 animate-spin text-amber-600" />
+              </div>
+            ) : error && products.length === 0 ? (
+              <div
+                role="alert"
+                className="space-y-4 rounded-xl border border-rose-200 bg-rose-50 p-8 text-center"
+              >
+                <p className="text-sm font-medium text-rose-700">{error}</p>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={retry}
+                  className="gap-2 border-rose-200 bg-white text-rose-700 hover:bg-rose-100"
+                >
+                  <RefreshCw className="h-4 w-4" />
+                  Tekrar Dene
+                </Button>
               </div>
             ) : products.length === 0 ? (
-              <div className="text-center py-16">
+              <div className="py-16 text-center">
                 <p className="text-stone-500">Ürün bulunamadı.</p>
               </div>
             ) : (
               <>
-                <div className="grid grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-10">
+                <div className="grid grid-cols-2 gap-x-6 gap-y-10 lg:grid-cols-3">
                   <AnimatePresence>
                     {products.map((product) => (
                       <ProductCard
@@ -219,14 +222,39 @@ export default function AccessoriesPage() {
                   </AnimatePresence>
                 </div>
 
-                {page < totalPages && (
+                {error && products.length > 0 && (
+                  <div
+                    role="alert"
+                    className="mt-8 flex flex-col items-center justify-center gap-3 rounded-lg border border-rose-200 bg-rose-50 p-4 text-sm text-rose-700 sm:flex-row"
+                  >
+                    <span>{error}</span>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={retry}
+                      className="gap-1.5 border-rose-200 bg-white text-rose-700 hover:bg-rose-100"
+                    >
+                      <RefreshCw className="h-3.5 w-3.5" />
+                      Tekrar Dene
+                    </Button>
+                  </div>
+                )}
+
+                {hasMore && (
                   <div className="mt-16 text-center">
                     <Button
+                      type="button"
                       variant="outline"
-                      className="border-stone-300 hover:border-amber-500 px-8"
-                      onClick={() => setPage((p) => p + 1)}
+                      className="border-stone-300 px-8 hover:border-amber-500 hover:text-amber-600"
+                      onClick={loadMore}
+                      disabled={loadingMore}
                     >
-                      Daha Fazla Göster
+                      {loadingMore ? (
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      ) : (
+                        "Daha Fazla Göster"
+                      )}
                     </Button>
                   </div>
                 )}

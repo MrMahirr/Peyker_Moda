@@ -9,6 +9,8 @@ import {
   Query,
   Header,
   Headers,
+  HttpCode,
+  HttpStatus,
   UseGuards,
   Req,
   Res,
@@ -184,6 +186,16 @@ export class StorefrontController {
     );
   }
 
+  @Post('products/:slug/view')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @Throttle({ default: { limit: 30, ttl: 60000 } })
+  @ApiOperation({ summary: 'Ürün görüntülenme sayacını artır' })
+  @ApiResponse({ status: 204, description: 'Görüntülenme kaydedildi' })
+  @ApiResponse({ status: 404, description: 'Ürün bulunamadı' })
+  async recordProductView(@Param('slug') slug: string): Promise<void> {
+    await this.storefrontService.recordProductView(slug);
+  }
+
   // ========== FAVORITES ==========
 
   @Get('favorites')
@@ -332,13 +344,28 @@ export class StorefrontController {
   }
 
   @Post('orders/track')
-  @Throttle({ default: { limit: 10, ttl: 60000 } })
+  @Throttle({ default: { limit: 5, ttl: 60000 } })
   @ApiOperation({ summary: 'Sipariş takibi' })
   async trackOrder(@Body() trackOrderDto: TrackOrderDto) {
     return this.storefrontService.trackOrder(
       trackOrderDto.orderNumber,
       trackOrderDto.phone,
     );
+  }
+
+  @Post('orders/:id/cancel-pending')
+  @HttpCode(HttpStatus.OK)
+  @UseGuards(CustomerJwtAuthGuard)
+  @Throttle({ default: { limit: 10, ttl: 60000 } })
+  @ApiBearerAuth('JWT-customer')
+  @ApiOperation({ summary: 'Ödenmemiş Bekleyen Siparişi İptal Et' })
+  @ApiResponse({ status: 200, description: '{ id, status: "CANCELLED" }' })
+  @ApiResponse({
+    status: 409,
+    description: 'Siparişin ödemesi işleniyor veya tamamlandı',
+  })
+  async cancelPendingOrder(@Req() req: any, @Param('id') orderId: string) {
+    return this.storefrontService.cancelPendingOrder(req.user.id, orderId);
   }
 
   @Post('orders/:id/return')

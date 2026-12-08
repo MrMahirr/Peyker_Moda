@@ -20,6 +20,10 @@ import {
   ALLOWED_CHECKOUT_PAYMENT_METHODS,
   CartItemDto,
 } from '../../storefront/dto';
+import {
+  CHECKOUT_SHIPPING_ADDRESS_MAX_LENGTHS,
+  MAX_CART_LINES,
+} from '../../storefront/storefront.constants';
 
 const TrimOptionalString = () =>
   Transform(({ value }) => (typeof value === 'string' ? value.trim() : value));
@@ -29,49 +33,63 @@ export class LegalPreviewShippingAddressDto {
   @IsOptional()
   @TrimOptionalString()
   @IsString({ message: 'Ad soyad metin olmalıdır' })
-  @MaxLength(100, { message: 'Ad Soyad en fazla 100 karakter olabilir' })
+  @MaxLength(CHECKOUT_SHIPPING_ADDRESS_MAX_LENGTHS.fullName, {
+    message: `Ad soyad en fazla ${CHECKOUT_SHIPPING_ADDRESS_MAX_LENGTHS.fullName} karakter olabilir`,
+  })
   fullName?: string;
 
   @ApiPropertyOptional({ example: '05551234567' })
   @IsOptional()
   @TrimOptionalString()
   @IsString({ message: 'Telefon numarası metin olmalıdır' })
-  @MaxLength(20, { message: 'Telefon numarası en fazla 20 karakter olabilir' })
+  @MaxLength(CHECKOUT_SHIPPING_ADDRESS_MAX_LENGTHS.phone, {
+    message: `Telefon numarası en fazla ${CHECKOUT_SHIPPING_ADDRESS_MAX_LENGTHS.phone} karakter olabilir`,
+  })
   phone?: string;
 
   @ApiPropertyOptional({ example: 'ayse@example.com' })
   @TrimOptionalString()
   @ValidateIf((_o, value) => value !== undefined && value !== '')
   @IsEmail({}, { message: 'Geçerli bir e-posta adresi giriniz' })
-  @MaxLength(254, { message: 'E-posta en fazla 254 karakter olabilir' })
+  @MaxLength(CHECKOUT_SHIPPING_ADDRESS_MAX_LENGTHS.email, {
+    message: `E-posta en fazla ${CHECKOUT_SHIPPING_ADDRESS_MAX_LENGTHS.email} karakter olabilir`,
+  })
   email?: string;
 
   @ApiPropertyOptional({ example: 'Atatürk Mah. Cumhuriyet Cad. No:123' })
   @IsOptional()
   @TrimOptionalString()
   @IsString({ message: 'Açık adres metin olmalıdır' })
-  @MaxLength(500, { message: 'Açık adres en fazla 500 karakter olabilir' })
+  @MaxLength(CHECKOUT_SHIPPING_ADDRESS_MAX_LENGTHS.address, {
+    message: `Açık adres en fazla ${CHECKOUT_SHIPPING_ADDRESS_MAX_LENGTHS.address} karakter olabilir`,
+  })
   address?: string;
 
   @ApiPropertyOptional({ example: 'İstanbul' })
   @IsOptional()
   @TrimOptionalString()
   @IsString({ message: 'Şehir metin olmalıdır' })
-  @MaxLength(100, { message: 'Şehir en fazla 100 karakter olabilir' })
+  @MaxLength(CHECKOUT_SHIPPING_ADDRESS_MAX_LENGTHS.city, {
+    message: `Şehir en fazla ${CHECKOUT_SHIPPING_ADDRESS_MAX_LENGTHS.city} karakter olabilir`,
+  })
   city?: string;
 
   @ApiPropertyOptional({ example: 'Kadıköy' })
   @IsOptional()
   @TrimOptionalString()
   @IsString({ message: 'İlçe metin olmalıdır' })
-  @MaxLength(100, { message: 'İlçe en fazla 100 karakter olabilir' })
+  @MaxLength(CHECKOUT_SHIPPING_ADDRESS_MAX_LENGTHS.district, {
+    message: `İlçe en fazla ${CHECKOUT_SHIPPING_ADDRESS_MAX_LENGTHS.district} karakter olabilir`,
+  })
   district?: string;
 
   @ApiPropertyOptional({ example: '34710' })
   @IsOptional()
   @TrimOptionalString()
   @IsString({ message: 'Posta kodu metin olmalıdır' })
-  @MaxLength(20, { message: 'Posta kodu en fazla 20 karakter olabilir' })
+  @MaxLength(CHECKOUT_SHIPPING_ADDRESS_MAX_LENGTHS.postalCode, {
+    message: `Posta kodu en fazla ${CHECKOUT_SHIPPING_ADDRESS_MAX_LENGTHS.postalCode} karakter olabilir`,
+  })
   postalCode?: string;
 }
 
@@ -84,7 +102,9 @@ export class LegalPreviewDto {
   @ApiProperty({ type: [CartItemDto] })
   @IsArray({ message: 'Sepet kalemleri liste olmalıdır' })
   @ArrayNotEmpty({ message: 'Sepet boş olamaz' })
-  @ArrayMaxSize(50, { message: 'Sepette en fazla 50 farklı ürün olabilir' })
+  @ArrayMaxSize(MAX_CART_LINES, {
+    message: `Sepette en fazla ${MAX_CART_LINES} farklı ürün olabilir`,
+  })
   @ValidateNested({ each: true })
   @Type(() => CartItemDto)
   items: CartItemDto[];

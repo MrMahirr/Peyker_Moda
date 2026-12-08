@@ -1,17 +1,14 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useEffect, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { Percent, Loader2, Tag } from "lucide-react";
+import { Percent, Loader2, RefreshCw, Tag } from "lucide-react";
 import Header from "@/components/layout/Header";
 import Footer from "@/components/layout/Footer";
 import ProductCard from "@/components/shared/ProductCard";
-import { storeApi, Product } from "@/lib/api";
-import {
-  formatPrice,
-  resolveProductImages,
-  calculateDiscount,
-} from "@/lib/utils";
+import { useProductListing } from "@/hooks/useProductListing";
+import { storeApi } from "@/lib/api";
+import { resolveProductImages, calculateDiscount } from "@/lib/utils";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -23,46 +20,48 @@ import {
 } from "@/components/ui/select";
 
 export default function SalePage() {
-  const [products, setProducts] = useState<Product[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [sortBy, setSortBy] = useState("discount");
   const [headerData, setHeaderData] = useState<{
     title: string;
     subtitle?: string;
     imageUrl?: string;
   } | null>(null);
 
+  const {
+    products,
+    total,
+    sortBy,
+    loading,
+    loadingMore,
+    error,
+    hasMore,
+    setSortBy,
+    loadMore,
+    retry,
+  } = useProductListing({
+    onSale: true,
+    limit: 24,
+    initialSortBy: "discount",
+  });
+
   useEffect(() => {
-    fetchSaleProducts();
-    fetchHeader();
-  }, [sortBy]);
+    let active = true;
 
-  const fetchHeader = async () => {
-    try {
-      const data = await storeApi.getPageHeader("indirim");
-      if (data && data.isActive) {
-        setHeaderData(data);
+    const loadHeader = async () => {
+      try {
+        const data = await storeApi.getPageHeader("indirim");
+        if (active && data && data.isActive) {
+          setHeaderData(data);
+        }
+      } catch (err) {
+        console.error("Failed to fetch header:", err);
       }
-    } catch (error) {
-      console.error("Failed to fetch header:", error);
-    }
-  };
+    };
 
-  const fetchSaleProducts = async () => {
-    setLoading(true);
-    try {
-      const result = await storeApi.getProducts({
-        onSale: true,
-        limit: 24,
-        sortBy,
-      });
-      setProducts(result.products);
-    } catch (error) {
-      console.error("Failed to fetch sale products:", error);
-    } finally {
-      setLoading(false);
-    }
-  };
+    void loadHeader();
+    return () => {
+      active = false;
+    };
+  }, []);
 
   return (
     <div className="min-h-screen bg-stone-50 font-sans text-stone-900 selection:bg-amber-200">
@@ -70,7 +69,7 @@ export default function SalePage() {
 
       {/* --- SALE BANNER --- */}
       <div
-        className="relative h-[40vh] bg-gradient-to-br from-rose-600 to-amber-500 flex items-center justify-center overflow-hidden transition-all duration-700"
+        className="relative flex h-[40vh] items-center justify-center overflow-hidden bg-gradient-to-br from-rose-600 to-amber-500 transition-all duration-700"
         style={
           headerData?.imageUrl
             ? {
@@ -83,10 +82,10 @@ export default function SalePage() {
       >
         <div className="absolute inset-0 bg-stone-900/30" />
         <div className="absolute inset-0 opacity-20">
-          <div className="absolute top-10 left-10 text-white/30 text-9xl font-bold">
+          <div className="absolute left-10 top-10 text-9xl font-bold text-white/30">
             %
           </div>
-          <div className="absolute bottom-10 right-10 text-white/30 text-9xl font-bold">
+          <div className="absolute bottom-10 right-10 text-9xl font-bold text-white/30">
             %
           </div>
         </div>
@@ -94,29 +93,27 @@ export default function SalePage() {
         <motion.div
           initial={{ opacity: 0, scale: 0.9 }}
           animate={{ opacity: 1, scale: 1 }}
-          className="relative z-10 text-center text-white px-4"
+          className="relative z-10 px-4 text-center text-white"
         >
-          <div className="flex items-center justify-center gap-3 mb-4">
-            <Tag className="w-8 h-8" />
-            <Percent className="w-8 h-8" />
+          <div className="mb-4 flex items-center justify-center gap-3">
+            <Tag className="h-8 w-8" />
+            <Percent className="h-8 w-8" />
           </div>
-          <h1 className="text-4xl md:text-6xl font-serif font-bold mb-4">
+          <h1 className="mb-4 font-serif text-4xl font-bold md:text-6xl">
             {headerData?.title || "Sezon İndirimleri"}
           </h1>
-          <p className="text-white/90 text-lg md:text-xl font-light max-w-xl mx-auto">
+          <p className="mx-auto max-w-xl text-lg font-light text-white/90 md:text-xl">
             {headerData?.subtitle ||
               "%50'ye varan indirimlerle favori parçalarınızı yakalayın!"}
           </p>
         </motion.div>
       </div>
 
-      <main className="container mx-auto px-4 md:px-8 py-12">
+      <main className="container mx-auto px-4 py-12 md:px-8">
         {/* --- TOOLBAR --- */}
-        <div className="flex justify-between items-center mb-8">
-          <div className="flex items-center gap-2 text-stone-500 text-sm">
-            <span className="font-semibold text-stone-900">
-              {products.length}
-            </span>{" "}
+        <div className="mb-8 flex items-center justify-between">
+          <div className="flex items-center gap-2 text-sm text-stone-500">
+            <span className="font-semibold text-stone-900">{total}</span>{" "}
             indirimli ürün
           </div>
 
@@ -126,6 +123,7 @@ export default function SalePage() {
             </SelectTrigger>
             <SelectContent>
               <SelectItem value="discount">En Yüksek İndirim</SelectItem>
+              <SelectItem value="bestseller">Çok Satanlar</SelectItem>
               <SelectItem value="price_asc">Fiyat: Artan</SelectItem>
               <SelectItem value="price_desc">Fiyat: Azalan</SelectItem>
               <SelectItem value="newest">En Yeniler</SelectItem>
@@ -134,39 +132,75 @@ export default function SalePage() {
         </div>
 
         {/* --- PRODUCT GRID --- */}
-        {loading ? (
-          <div className="flex items-center justify-center h-64">
-            <Loader2 className="w-8 h-8 animate-spin text-rose-600" />
+        {loading && products.length === 0 ? (
+          <div className="flex h-64 items-center justify-center">
+            <Loader2 className="h-8 w-8 animate-spin text-rose-600" />
+          </div>
+        ) : error && products.length === 0 ? (
+          <div
+            role="alert"
+            className="space-y-4 rounded-xl border border-rose-200 bg-rose-50 p-8 text-center"
+          >
+            <p className="text-sm font-medium text-rose-700">{error}</p>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={retry}
+              className="gap-2 border-rose-200 bg-white text-rose-700 hover:bg-rose-100"
+            >
+              <RefreshCw className="h-4 w-4" />
+              Tekrar Dene
+            </Button>
           </div>
         ) : products.length === 0 ? (
-          <div className="text-center py-16">
+          <div className="py-16 text-center">
             <p className="text-stone-500">Şu anda indirimli ürün bulunmuyor.</p>
           </div>
         ) : (
-          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-x-6 gap-y-10">
-            <AnimatePresence>
-              {products.map((product) => (
-                <ProductCard
-                  key={product.id}
-                  product={{
-                    id: product.id,
-                    name: product.name,
-                    price: product.price,
-                    oldPrice: product.compareAtPrice || null,
-                    image:
-                      resolveProductImages(product.images)[0] ||
-                      "/placeholder.svg",
-                    tag: product.compareAtPrice
-                      ? `%${calculateDiscount(product.price, product.compareAtPrice)} İndirim`
-                      : "",
-                    slug: product.slug,
-                    stock: product.stock,
-                    variants: product.variants,
-                  }}
-                />
-              ))}
-            </AnimatePresence>
-          </div>
+          <>
+            <div className="grid grid-cols-2 gap-x-6 gap-y-10 md:grid-cols-3 lg:grid-cols-4">
+              <AnimatePresence>
+                {products.map((product) => (
+                  <ProductCard
+                    key={product.id}
+                    product={{
+                      id: product.id,
+                      name: product.name,
+                      price: product.price,
+                      oldPrice: product.compareAtPrice || null,
+                      image:
+                        resolveProductImages(product.images)[0] ||
+                        "/placeholder.svg",
+                      tag: product.compareAtPrice
+                        ? `%${calculateDiscount(product.price, product.compareAtPrice)} İndirim`
+                        : "",
+                      slug: product.slug,
+                      stock: product.stock,
+                      variants: product.variants,
+                    }}
+                  />
+                ))}
+              </AnimatePresence>
+            </div>
+
+            {hasMore && (
+              <div className="mt-16 text-center">
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="border-stone-300 px-8 hover:border-amber-500 hover:text-amber-600"
+                  onClick={loadMore}
+                  disabled={loadingMore}
+                >
+                  {loadingMore ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    "Daha Fazla Göster"
+                  )}
+                </Button>
+              </div>
+            )}
+          </>
         )}
       </main>
 

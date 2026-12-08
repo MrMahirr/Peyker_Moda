@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ForbiddenException,
+  NotFoundException,
   ValidationPipe,
 } from '@nestjs/common';
 import {
@@ -1273,6 +1274,167 @@ describe('ReturnsService - prorated refunds, rounding, legacy fallback & concurr
           { type: 'body', metatype: RefundReturnDto },
         ),
       ).rejects.toBeInstanceOf(BadRequestException);
+    });
+  });
+
+  describe('Faz 3 (Orta-10) - createCustomerReturn status & 14-day window', () => {
+    const returnBody = {
+      reason: 'Beden uymadı',
+      items: [{ variantId: 'var-1', quantity: 1 }],
+    };
+
+    it('throws 404 when order does not exist or belongs to another customer', async () => {
+      prisma.order.findFirst.mockResolvedValueOnce(null);
+      await expect(
+        service.createCustomerReturn('cust-1', 'ord-missing', returnBody),
+      ).rejects.toThrow(new NotFoundException('Sipariş bulunamadı'));
+
+      prisma.order.findFirst.mockResolvedValueOnce({
+        id: 'ord-other',
+        customerId: 'cust-2',
+        status: OrderStatus.DELIVERED,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+        shipments: [],
+      });
+      await expect(
+        service.createCustomerReturn('cust-1', 'ord-other', returnBody),
+      ).rejects.toThrow(new NotFoundException('Sipariş bulunamadı'));
+    });
+
+    it('rejects non-DELIVERED / non-COMPLETED orders with 400 Turkish message', async () => {
+      for (const status of [
+        OrderStatus.PENDING,
+        OrderStatus.CONFIRMED,
+        OrderStatus.PROCESSING,
+        OrderStatus.SHIPPED,
+        OrderStatus.CANCELLED,
+        OrderStatus.RETURNED,
+      ]) {
+        prisma.order.findFirst.mockResolvedValueOnce({
+          id: `ord-${status}`,
+          customerId: 'cust-1',
+          status,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+          shipments: [],
+        });
+
+        await expect(
+          service.createCustomerReturn('cust-1', `ord-${status}`, returnBody),
+        ).rejects.toThrow(
+          new BadRequestException(
+            'Yalnızca teslim edilmiş veya tamamlanmış siparişler için iade talebi oluşturulabilir.',
+          ),
+        );
+      }
+    });
+
+    it('rejects DELIVERED/COMPLETED orders older than 14 days with defective-product contact message', async () => {
+      const fifteenDaysAgo = new Date(Date.now() - 15 * 24 * 60 * 60 * 1000);
+      prisma.order.findFirst.mockResolvedValueOnce({
+        id: 'ord-expired',
+        customerId: 'cust-1',
+        status: OrderStatus.DELIVERED,
+        createdAt: fifteenDaysAgo,
+        updatedAt: new Date(),
+        shipments: [{ deliveredAt: fifteenDaysAgo }],
+      });
+
+      await expect(
+        service.createCustomerReturn('cust-1', 'ord-expired', returnBody),
+      ).rejects.toThrow(
+        new BadRequestException(
+          'İade süresi dolmuştur. Ayıplı ürün bildirimi için bizimle iletişime geçin.',
+        ),
+      );
+
+      // Uses order.deliveredAt directly even without shipment.deliveredAt and even if updatedAt is recent
+      prisma.order.findFirst.mockResolvedValueOnce({
+        id: 'ord-expired-delivered-at',
+        customerId: 'cust-1',
+        status: OrderStatus.COMPLETED,
+        deliveredAt: fifteenDaysAgo,
+        createdAt: fifteenDaysAgo,
+        updatedAt: new Date(),
+        shipments: [],
+      });
+
+      await expect(
+        service.createCustomerReturn(
+          'cust-1',
+          'ord-expired-delivered-at',
+          returnBody,
+        ),
+      ).rejects.toThrow(
+        new BadRequestException(
+          'İade süresi dolmuştur. Ayıplı ürün bildirimi için bizimle iletişime geçin.',
+        ),
+      );
+      expect(prisma.order.findFirst).toHaveBeenCalledWith(
+        expect.objectContaining({
+          select: expect.objectContaining({ deliveredAt: true }),
+        }),
+      );
+    });
+
+    it('allows DELIVERED/COMPLETED order when both order.deliveredAt and shipment deliveredAt are null (no updatedAt penalty)', async () => {
+      const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+      prisma.order.findFirst.mockResolvedValueOnce({
+        id: 'ord-no-delivery-ts',
+        customerId: 'cust-1',
+        status: OrderStatus.COMPLETED,
+        deliveredAt: null,
+        createdAt: thirtyDaysAgo,
+        updatedAt: thirtyDaysAgo,
+        shipments: [],
+      });
+      const createSpy = jest
+        .spyOn(service, 'create')
+        .mockResolvedValueOnce({ id: 'ret-cust-no-ts' } as any);
+
+      const res = await service.createCustomerReturn(
+        'cust-1',
+        'ord-no-delivery-ts',
+        returnBody,
+      );
+
+      expect(res.id).toBe('ret-cust-no-ts');
+      expect(createSpy).toHaveBeenCalledWith({
+        orderId: 'ord-no-delivery-ts',
+        reason: 'Beden uymadı',
+        notes: undefined,
+        items: [{ variantId: 'var-1', quantity: 1, reason: undefined }],
+      });
+    });
+
+    it('allows DELIVERED order within 14 days and delegates to create()', async () => {
+      const threeDaysAgo = new Date(Date.now() - 3 * 24 * 60 * 60 * 1000);
+      prisma.order.findFirst.mockResolvedValueOnce({
+        id: 'ord-ok-1',
+        customerId: 'cust-1',
+        status: OrderStatus.DELIVERED,
+        createdAt: threeDaysAgo,
+        updatedAt: threeDaysAgo,
+        shipments: [{ deliveredAt: threeDaysAgo }],
+      });
+      const createSpy = jest
+        .spyOn(service, 'create')
+        .mockResolvedValueOnce({ id: 'ret-cust-1' } as any);
+
+      const res = await service.createCustomerReturn(
+        'cust-1',
+        'ord-ok-1',
+        returnBody,
+      );
+
+      expect(res.id).toBe('ret-cust-1');
+      expect(createSpy).toHaveBeenCalledWith({
+        orderId: 'ord-ok-1',
+        reason: 'Beden uymadı',
+        notes: undefined,
+        items: [{ variantId: 'var-1', quantity: 1, reason: undefined }],
+      });
     });
   });
 });

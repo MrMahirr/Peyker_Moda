@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { Checkbox } from "@/components/ui/checkbox";
+import type { CartUnavailableItem } from "@/lib/api/types";
 import type { LegalCheckoutPreviewPayload } from "@/lib/legal";
 import {
   CheckoutLegalModal,
@@ -15,6 +16,10 @@ interface CheckoutLegalConsentProps {
   legalVersion: string;
   onVersionResolved?: (version: string) => void;
   onStoreOrdersBlocked?: (message: string) => void;
+  onCartItemsUnavailable?: (
+    message: string,
+    items: CartUnavailableItem[],
+  ) => void;
   resetHint?: string | null;
   hasError?: boolean;
 }
@@ -26,6 +31,7 @@ export function CheckoutLegalConsent({
   legalVersion,
   onVersionResolved,
   onStoreOrdersBlocked,
+  onCartItemsUnavailable,
   resetHint = null,
   hasError = false,
 }: CheckoutLegalConsentProps) {
@@ -127,6 +133,7 @@ export function CheckoutLegalConsent({
         onAcceptAndClose={handleAcceptFromModal}
         onVersionResolved={onVersionResolved}
         onStoreOrdersBlocked={onStoreOrdersBlocked}
+        onCartItemsUnavailable={onCartItemsUnavailable}
         previewPayload={previewPayload}
         legalVersion={legalVersion}
       />

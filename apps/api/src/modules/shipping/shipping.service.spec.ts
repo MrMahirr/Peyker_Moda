@@ -21,6 +21,11 @@ describe('ShippingService', () => {
     },
     shipment: {
       findMany: jest.fn(),
+      findUnique: jest.fn(),
+      update: jest.fn(),
+    },
+    order: {
+      updateMany: jest.fn(),
     },
   };
 
@@ -321,6 +326,129 @@ describe('ShippingService', () => {
           endDate: '2026-04-30',
         }),
       ).rejects.toThrow(BadRequestException);
+    });
+  });
+
+  describe('QA O1 - Order.deliveredAt stamping on shipment delivery', () => {
+    it('updateShipmentStatus stamps order.deliveredAt only where null when marked DELIVERED and preserves existing shipment.deliveredAt', async () => {
+      const existingShipmentDeliveredAt = new Date('2026-12-02T10:00:00.000Z');
+      prismaMock.shipment.findUnique.mockResolvedValueOnce({
+        id: 'ship-1',
+        orderId: 'ord-1',
+        status: ShipmentStatus.IN_TRANSIT,
+        deliveredAt: null,
+      });
+      prismaMock.shipment.update.mockImplementationOnce(
+        async ({
+          data,
+        }: {
+          data: { status: ShipmentStatus; deliveredAt: Date | null };
+        }) => ({
+          id: 'ship-1',
+          orderId: 'ord-1',
+          carrierId: 'carrier-1',
+          trackingNumber: 'TRK-1',
+          status: data.status,
+          recipientName: 'Ayşe Yılmaz',
+          recipientPhone: '05551234567',
+          recipientAddress: 'İstanbul',
+          shippingCost: 0,
+          deliveredAt: data.deliveredAt,
+          createdAt: new Date('2026-12-01T10:00:00.000Z'),
+          order: { orderNumber: 'PM-20261201-00001' },
+          carrier: { name: 'Yurtiçi Kargo' },
+        }),
+      );
+      prismaMock.order.updateMany.mockResolvedValueOnce({ count: 1 });
+
+      await service.updateShipmentStatus('ship-1', {
+        status: ShipmentStatus.DELIVERED,
+      });
+
+      expect(prismaMock.order.updateMany).toHaveBeenCalledWith({
+        where: { id: 'ord-1', deliveredAt: null },
+        data: { deliveredAt: expect.any(Date) },
+      });
+
+      // When shipment already has deliveredAt, keeps original timestamp and still guards order.deliveredAt: null
+      prismaMock.shipment.findUnique.mockResolvedValueOnce({
+        id: 'ship-1',
+        orderId: 'ord-1',
+        status: ShipmentStatus.DELIVERED,
+        deliveredAt: existingShipmentDeliveredAt,
+      });
+      prismaMock.shipment.update.mockImplementationOnce(
+        async ({
+          data,
+        }: {
+          data: { status: ShipmentStatus; deliveredAt: Date | null };
+        }) => ({
+          id: 'ship-1',
+          orderId: 'ord-1',
+          carrierId: 'carrier-1',
+          trackingNumber: 'TRK-1',
+          status: data.status,
+          recipientName: 'Ayşe Yılmaz',
+          recipientPhone: '05551234567',
+          recipientAddress: 'İstanbul',
+          shippingCost: 0,
+          deliveredAt: data.deliveredAt,
+          createdAt: new Date('2026-12-01T10:00:00.000Z'),
+          order: { orderNumber: 'PM-20261201-00001' },
+          carrier: { name: 'Yurtiçi Kargo' },
+        }),
+      );
+      prismaMock.order.updateMany.mockResolvedValueOnce({ count: 0 });
+
+      await service.updateShipmentStatus('ship-1', {
+        status: ShipmentStatus.DELIVERED,
+      });
+
+      expect(prismaMock.shipment.update).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          data: {
+            status: ShipmentStatus.DELIVERED,
+            deliveredAt: existingShipmentDeliveredAt,
+          },
+        }),
+      );
+      expect(prismaMock.order.updateMany).toHaveBeenLastCalledWith({
+        where: { id: 'ord-1', deliveredAt: null },
+        data: { deliveredAt: existingShipmentDeliveredAt },
+      });
+    });
+
+    it('trackShipment stamps order.deliveredAt only where null when provider reports DELIVERED', async () => {
+      const providerDeliveredAt = new Date('2026-12-05T14:30:00.000Z');
+      prismaMock.shipment.findUnique.mockResolvedValueOnce({
+        id: 'ship-2',
+        orderId: 'ord-2',
+        trackingNumber: 'TRK-2',
+        status: ShipmentStatus.IN_TRANSIT,
+        deliveredAt: null,
+        createdAt: new Date('2026-12-01T10:00:00.000Z'),
+      });
+      cargoServiceMock.checkStatus.mockResolvedValueOnce({
+        status: 'delivered',
+        description: 'Teslim edildi',
+        updatedAt: providerDeliveredAt,
+      });
+      prismaMock.shipment.update.mockResolvedValueOnce({});
+      prismaMock.order.updateMany.mockResolvedValueOnce({ count: 1 });
+
+      await service.trackShipment('ship-2');
+
+      expect(prismaMock.shipment.update).toHaveBeenCalledWith({
+        where: { id: 'ship-2' },
+        data: {
+          status: ShipmentStatus.DELIVERED,
+          deliveredAt: providerDeliveredAt,
+        },
+      });
+      expect(prismaMock.order.updateMany).toHaveBeenCalledWith({
+        where: { id: 'ord-2', deliveredAt: null },
+        data: { deliveredAt: providerDeliveredAt },
+      });
     });
   });
 });

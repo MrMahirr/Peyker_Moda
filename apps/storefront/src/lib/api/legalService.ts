@@ -8,7 +8,7 @@ import {
 } from "@/lib/legal/types";
 import { createApiErrorFromPayload } from "./apiError";
 import {
-  clearAuthStorage,
+  clearAuthSession,
   getAccessToken,
   getAuthHeaders,
   redirectToLogin,
@@ -129,7 +129,7 @@ export async function getOrderContract(
 ): Promise<OrderContractResponse | null> {
   const token = getAccessToken();
   if (!token) {
-    clearAuthStorage();
+    clearAuthSession();
     redirectToLogin();
     return null;
   }
@@ -144,7 +144,7 @@ export async function getOrderContract(
   );
 
   if (response.status === 401) {
-    clearAuthStorage();
+    clearAuthSession();
     redirectToLogin();
     return null;
   }

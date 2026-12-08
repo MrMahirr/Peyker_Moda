@@ -1,16 +1,17 @@
 "use client";
 
-import { useState, useEffect, useCallback, useMemo } from "react";
+import { Suspense, useEffect, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
-import { Filter, Loader2 } from "lucide-react";
+import { Filter, Loader2, RefreshCw } from "lucide-react";
 import Header from "@/components/layout/Header";
 import Footer from "@/components/layout/Footer";
 import ProductCard from "@/components/shared/ProductCard";
 import FilterSidebar from "@/components/shop/FilterSidebar";
-import { storeApi, Product } from "@/lib/api";
+import { useProductListing } from "@/hooks/useProductListing";
+import { storeApi } from "@/lib/api";
 import { resolveProductImages } from "@/lib/utils";
 
-// Shadcn Components
 import { Button } from "@/components/ui/button";
 import {
   Sheet,
@@ -27,154 +28,93 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 
-const DEFAULT_PRICE_RANGE: [number, number] = [0, 5000];
+function ClothingPageContent() {
+  const searchParams = useSearchParams();
+  const categoryQuery = searchParams.get("kategori")?.trim() || "";
+  const categorySlug = categoryQuery || "giyim";
 
-const getFilterPriceRange = (products: Product[]): [number, number] => {
-  const maxPrice = products.reduce((max, product) => {
-    const price = Number(product.price || 0);
-    return Number.isFinite(price) ? Math.max(max, price) : max;
-  }, 0);
-
-  return [
-    0,
-    maxPrice > 0 ? Math.ceil(maxPrice / 100) * 100 : DEFAULT_PRICE_RANGE[1],
-  ];
-};
-
-export default function ClothingPage() {
-  const [products, setProducts] = useState<Product[]>([]);
-  const [filterSourceProducts, setFilterSourceProducts] = useState<Product[]>(
-    [],
-  );
-  const [loading, setLoading] = useState(true);
-  const [sortBy, setSortBy] = useState("newest");
-  const [page, setPage] = useState(1);
-  const [totalPages, setTotalPages] = useState(1);
-  const [total, setTotal] = useState(0);
+  const [mobileFilterOpen, setMobileFilterOpen] = useState(false);
   const [headerData, setHeaderData] = useState<{
     title: string;
     subtitle?: string;
     imageUrl?: string;
   } | null>(null);
+  const [categoryTitle, setCategoryTitle] = useState<string | null>(null);
 
-  // Filter State
-  const [filters, setFilters] = useState<{
-    sizes: string[];
-    colors: string[];
-    priceRange: [number, number];
-  }>({
-    sizes: [],
-    colors: [],
-    priceRange: DEFAULT_PRICE_RANGE,
+  const {
+    products,
+    total,
+    priceRange,
+    sortBy,
+    loading,
+    loadingMore,
+    error,
+    hasMore,
+    setSortBy,
+    handleFilterChange,
+    loadMore,
+    retry,
+  } = useProductListing({
+    categorySlug,
+    limit: 12,
+    initialSortBy: "newest",
   });
 
-  const filterPriceRange = useMemo(
-    () => getFilterPriceRange(filterSourceProducts),
-    [filterSourceProducts],
-  );
+  useEffect(() => {
+    let active = true;
 
-  const fetchProducts = useCallback(async () => {
-    setLoading(true);
-    try {
-      const hasFilterSource = filterSourceProducts.length > 0;
-      const minPrice =
-        hasFilterSource && filters.priceRange[0] > filterPriceRange[0]
-          ? filters.priceRange[0]
-          : undefined;
-      const maxPrice =
-        hasFilterSource && filters.priceRange[1] < filterPriceRange[1]
-          ? filters.priceRange[1]
-          : undefined;
+    const loadHeader = async () => {
+      try {
+        const data = await storeApi.getPageHeader("giyim");
+        if (active && data && data.isActive) {
+          setHeaderData(data);
+        }
+      } catch (err) {
+        console.error("Failed to fetch header:", err);
+      }
+    };
 
-      const result = await storeApi.getProducts({
-        categorySlug: "giyim",
-        page,
-        limit: 12,
-        sortBy,
-        sizes: filters.sizes,
-        colors: filters.colors,
-        minPrice,
-        maxPrice,
-      });
-      setProducts(result.products);
-      setTotalPages(result.totalPages);
-      setTotal(result.total);
-    } catch (error) {
-      console.error("Failed to fetch products:", error);
-    } finally {
-      setLoading(false);
-    }
-  }, [sortBy, page, filters, filterPriceRange, filterSourceProducts.length]);
-
-  const fetchFilterSourceProducts = useCallback(async () => {
-    try {
-      const result = await storeApi.getProducts({
-        categorySlug: "giyim",
-        limit: 1000,
-        sortBy: "newest",
-      });
-      setFilterSourceProducts(result.products);
-    } catch (error) {
-      console.error("Failed to fetch filter source products:", error);
-    }
+    void loadHeader();
+    return () => {
+      active = false;
+    };
   }, []);
 
-  const fetchHeader = async () => {
-    try {
-      const data = await storeApi.getPageHeader("giyim");
-      if (data && data.isActive) {
-        setHeaderData(data);
-      }
-    } catch (error) {
-      console.error("Failed to fetch header:", error);
+  useEffect(() => {
+    if (!categoryQuery) {
+      return;
     }
-  };
 
-  useEffect(() => {
-    fetchProducts();
-  }, [fetchProducts]);
-
-  useEffect(() => {
-    fetchHeader();
-    fetchFilterSourceProducts();
-  }, [fetchFilterSourceProducts]);
-
-  useEffect(() => {
-    if (filterSourceProducts.length === 0) return;
-
-    setFilters((currentFilters) => {
-      const isDefaultPriceRange =
-        currentFilters.priceRange[0] === DEFAULT_PRICE_RANGE[0] &&
-        currentFilters.priceRange[1] === DEFAULT_PRICE_RANGE[1];
-
-      if (!isDefaultPriceRange) {
-        return currentFilters;
+    let active = true;
+    const loadCategory = async () => {
+      try {
+        const category = await storeApi.getCategoryBySlug(categoryQuery);
+        if (active) {
+          setCategoryTitle(category?.name || null);
+        }
+      } catch {
+        if (active) {
+          setCategoryTitle(null);
+        }
       }
+    };
 
-      return {
-        ...currentFilters,
-        priceRange: filterPriceRange,
-      };
-    });
-  }, [filterPriceRange, filterSourceProducts.length]);
+    void loadCategory();
+    return () => {
+      active = false;
+    };
+  }, [categoryQuery]);
 
-  const handleFilterChange = (newFilters: typeof filters) => {
-    setFilters(newFilters);
-    setPage(1); // Reset to first page on filter change
-  };
-
-  const handleLoadMore = () => {
-    if (page < totalPages) {
-      setPage((prev) => prev + 1);
-    }
-  };
+  const resolvedTitle = categoryQuery
+    ? categoryTitle || headerData?.title || "Giyim Koleksiyonu"
+    : headerData?.title || "Giyim Koleksiyonu";
 
   return (
     <div className="min-h-screen bg-stone-50 font-sans text-stone-900 selection:bg-amber-200">
       <Header />
 
       {/* --- HEADER BANNER --- */}
-      <div className="relative h-[35vh] bg-stone-900 flex items-center justify-center overflow-hidden">
+      <div className="relative flex h-[35vh] items-center justify-center overflow-hidden bg-stone-900">
         <div
           className="absolute inset-0 bg-cover bg-center opacity-40 transition-all duration-700"
           style={{
@@ -186,40 +126,41 @@ export default function ClothingPage() {
         <motion.div
           initial={{ opacity: 0, y: 20 }}
           animate={{ opacity: 1, y: 0 }}
-          className="relative z-10 text-center text-white px-4"
+          className="relative z-10 px-4 text-center text-white"
         >
-          <h1 className="text-4xl md:text-6xl font-serif font-bold mb-4">
-            {headerData?.title || "Giyim Koleksiyonu"}
+          <h1 className="mb-4 font-serif text-4xl font-bold md:text-6xl">
+            {resolvedTitle}
           </h1>
-          <p className="text-stone-300 text-lg md:text-xl font-light max-w-xl mx-auto">
+          <p className="mx-auto max-w-xl text-lg font-light text-stone-300 md:text-xl">
             {headerData?.subtitle ||
               "Sezonun en trend parçalarını ve zamansız tasarımlarını keşfedin."}
           </p>
         </motion.div>
       </div>
 
-      <main className="container mx-auto px-4 md:px-8 py-12">
+      <main className="container mx-auto px-4 py-12 md:px-8">
         {/* --- TOOLBAR --- */}
-        <div className="flex flex-col md:flex-row justify-between items-center mb-8 gap-4 sticky top-[80px] z-30 bg-stone-50/95 backdrop-blur-sm p-4 rounded-lg md:static md:bg-transparent md:p-0">
-          <div className="flex items-center gap-2 text-stone-500 text-sm">
+        <div className="sticky top-[80px] z-30 mb-8 flex flex-col items-center justify-between gap-4 rounded-lg bg-stone-50/95 p-4 backdrop-blur-sm md:static md:flex-row md:bg-transparent md:p-0">
+          <div className="flex items-center gap-2 text-sm text-stone-500">
             <span className="font-semibold text-stone-900">{total}</span> ürün
             listeleniyor
           </div>
 
-          <div className="flex items-center gap-3 w-full md:w-auto">
+          <div className="flex w-full items-center gap-3 md:w-auto">
             {/* Mobile Filter Trigger */}
-            <Sheet>
+            <Sheet open={mobileFilterOpen} onOpenChange={setMobileFilterOpen}>
               <SheetTrigger asChild>
                 <Button
+                  type="button"
                   variant="outline"
-                  className="md:hidden flex-1 border-stone-300 text-stone-700"
+                  className="flex-1 border-stone-300 text-stone-700 md:hidden"
                 >
-                  <Filter className="w-4 h-4 mr-2" /> Filtrele
+                  <Filter className="mr-2 h-4 w-4" /> Filtrele
                 </Button>
               </SheetTrigger>
               <SheetContent
                 side="left"
-                className="w-[300px] sm:w-[400px] overflow-y-auto"
+                className="w-[300px] overflow-y-auto sm:w-[400px]"
               >
                 <SheetHeader className="mb-6">
                   <SheetTitle className="font-serif text-2xl">
@@ -227,12 +168,17 @@ export default function ClothingPage() {
                   </SheetTitle>
                 </SheetHeader>
                 <FilterSidebar
+                  key={`mobile-${categorySlug}`}
                   onFilterChange={handleFilterChange}
-                  categorySlug="giyim"
-                  products={filterSourceProducts}
+                  categorySlug={categorySlug}
+                  priceRange={priceRange}
                 />
-                <div className="mt-8 pt-4 border-t border-stone-100">
-                  <Button className="w-full bg-stone-900 hover:bg-amber-600 text-white">
+                <div className="mt-8 border-t border-stone-100 pt-4">
+                  <Button
+                    type="button"
+                    onClick={() => setMobileFilterOpen(false)}
+                    className="w-full bg-stone-900 text-white hover:bg-amber-600"
+                  >
                     Sonuçları Göster
                   </Button>
                 </div>
@@ -241,11 +187,12 @@ export default function ClothingPage() {
 
             {/* Sort Dropdown */}
             <Select value={sortBy} onValueChange={setSortBy}>
-              <SelectTrigger className="w-full md:w-[180px] border-stone-300 bg-white">
+              <SelectTrigger className="w-full border-stone-300 bg-white md:w-[180px]">
                 <SelectValue placeholder="Sıralama" />
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="newest">En Yeniler</SelectItem>
+                <SelectItem value="bestseller">Çok Satanlar</SelectItem>
                 <SelectItem value="price_asc">Fiyat: Artan</SelectItem>
                 <SelectItem value="price_desc">Fiyat: Azalan</SelectItem>
                 <SelectItem value="popular">Popüler</SelectItem>
@@ -256,12 +203,13 @@ export default function ClothingPage() {
 
         <div className="flex gap-10">
           {/* --- SIDEBAR (Desktop) --- */}
-          <aside className="hidden md:block w-64 flex-shrink-0">
+          <aside className="hidden w-64 flex-shrink-0 md:block">
             <div className="sticky top-32">
               <FilterSidebar
+                key={`desktop-${categorySlug}`}
                 onFilterChange={handleFilterChange}
-                categorySlug="giyim"
-                products={filterSourceProducts}
+                categorySlug={categorySlug}
+                priceRange={priceRange}
               />
             </div>
           </aside>
@@ -269,16 +217,32 @@ export default function ClothingPage() {
           {/* --- PRODUCT GRID --- */}
           <div className="flex-1">
             {loading && products.length === 0 ? (
-              <div className="flex items-center justify-center h-64">
-                <Loader2 className="w-8 h-8 animate-spin text-amber-600" />
+              <div className="flex h-64 items-center justify-center">
+                <Loader2 className="h-8 w-8 animate-spin text-amber-600" />
+              </div>
+            ) : error && products.length === 0 ? (
+              <div
+                role="alert"
+                className="space-y-4 rounded-xl border border-rose-200 bg-rose-50 p-8 text-center"
+              >
+                <p className="text-sm font-medium text-rose-700">{error}</p>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={retry}
+                  className="gap-2 border-rose-200 bg-white text-rose-700 hover:bg-rose-100"
+                >
+                  <RefreshCw className="h-4 w-4" />
+                  Tekrar Dene
+                </Button>
               </div>
             ) : products.length === 0 ? (
-              <div className="text-center py-16">
+              <div className="py-16 text-center">
                 <p className="text-stone-500">Ürün bulunamadı.</p>
               </div>
             ) : (
               <>
-                <div className="grid grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-10">
+                <div className="grid grid-cols-2 gap-x-6 gap-y-10 lg:grid-cols-3">
                   <AnimatePresence>
                     {products.map((product) => (
                       <ProductCard
@@ -301,17 +265,37 @@ export default function ClothingPage() {
                   </AnimatePresence>
                 </div>
 
+                {error && products.length > 0 && (
+                  <div
+                    role="alert"
+                    className="mt-8 flex flex-col items-center justify-center gap-3 rounded-lg border border-rose-200 bg-rose-50 p-4 text-sm text-rose-700 sm:flex-row"
+                  >
+                    <span>{error}</span>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={retry}
+                      className="gap-1.5 border-rose-200 bg-white text-rose-700 hover:bg-rose-100"
+                    >
+                      <RefreshCw className="h-3.5 w-3.5" />
+                      Tekrar Dene
+                    </Button>
+                  </div>
+                )}
+
                 {/* Load More Button */}
-                {page < totalPages && (
+                {hasMore && (
                   <div className="mt-16 text-center">
                     <Button
+                      type="button"
                       variant="outline"
-                      className="border-stone-300 hover:border-amber-500 hover:text-amber-600 px-8"
-                      onClick={handleLoadMore}
-                      disabled={loading}
+                      className="border-stone-300 px-8 hover:border-amber-500 hover:text-amber-600"
+                      onClick={loadMore}
+                      disabled={loadingMore}
                     >
-                      {loading ? (
-                        <Loader2 className="w-4 h-4 animate-spin" />
+                      {loadingMore ? (
+                        <Loader2 className="h-4 w-4 animate-spin" />
                       ) : (
                         "Daha Fazla Göster"
                       )}
@@ -326,5 +310,19 @@ export default function ClothingPage() {
 
       <Footer />
     </div>
+  );
+}
+
+export default function ClothingPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="flex min-h-screen items-center justify-center bg-stone-50">
+          <Loader2 className="h-8 w-8 animate-spin text-amber-600" />
+        </div>
+      }
+    >
+      <ClothingPageContent />
+    </Suspense>
   );
 }

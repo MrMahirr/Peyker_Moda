@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   NotFoundException,
   ValidationPipe,
 } from '@nestjs/common';
@@ -178,6 +179,149 @@ describe('CustomersService', () => {
     });
   });
 
+  describe('F3e - phone normalization & lookup (admin/POS)', () => {
+    it('findByPhone: "0532…" search finds the "+90532…" record via lookup variants', async () => {
+      const stored = {
+        id: 'cust-1',
+        firstName: 'Ayşe',
+        lastName: 'Yılmaz',
+        phone: '+905321234567',
+      };
+      mockPrismaService.customer.findFirst.mockImplementation(
+        ({ where }: { where: { phone: { in: string[] } } }) =>
+          Promise.resolve(
+            where.phone.in.includes(stored.phone) ? stored : null,
+          ),
+      );
+
+      const found = await service.findByPhone('0532 123 45 67');
+
+      expect(found).toBe(stored);
+      const { where } = mockPrismaService.customer.findFirst.mock.calls[0][0];
+      expect(where.phone.in).toEqual(
+        expect.arrayContaining([
+          '+905321234567',
+          '05321234567',
+          '0532 123 45 67',
+        ]),
+      );
+    });
+
+    it('quickSearch & findAll: phone search uses variants (in) plus raw contains', async () => {
+      mockPrismaService.customer.findMany.mockResolvedValue([]);
+      mockPrismaService.customer.count.mockResolvedValue(0);
+      mockPrismaService.order.groupBy.mockResolvedValue([]);
+
+      await service.quickSearch('05321234567');
+      const quickWhere =
+        mockPrismaService.customer.findMany.mock.calls[0][0].where;
+      expect(quickWhere.OR).toEqual(
+        expect.arrayContaining([
+          { phone: { contains: '05321234567', mode: 'insensitive' } },
+          { phone: { in: expect.arrayContaining(['+905321234567']) } },
+        ]),
+      );
+
+      mockPrismaService.customer.findMany.mockClear();
+      await service.findAll({ page: 1, limit: 10, search: '0532 123 45 67' });
+      const listWhere =
+        mockPrismaService.customer.findMany.mock.calls[0][0].where;
+      expect(listWhere.OR).toEqual(
+        expect.arrayContaining([
+          { phone: { in: expect.arrayContaining(['+905321234567']) } },
+        ]),
+      );
+    });
+
+    it('create: writes a valid Turkish phone as E.164 and checks conflicts with variants', async () => {
+      mockPrismaService.customer.findFirst.mockResolvedValue(null);
+      mockPrismaService.customer.create.mockResolvedValue({ id: 'cust-new' });
+
+      await service.create({
+        firstName: 'Ayşe',
+        lastName: 'Yılmaz',
+        phone: '0532 123 45 67',
+      });
+
+      const conflictWhere =
+        mockPrismaService.customer.findFirst.mock.calls[0][0].where;
+      expect(conflictWhere.phone.in).toEqual(
+        expect.arrayContaining(['+905321234567', '0532 123 45 67']),
+      );
+      expect(mockPrismaService.customer.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ phone: '+905321234567' }),
+        }),
+      );
+    });
+
+    it('create: rejects with 409 when the same number exists in another format', async () => {
+      mockPrismaService.customer.findFirst.mockResolvedValue({
+        id: 'cust-existing',
+        phone: '+905321234567',
+      });
+
+      await expect(
+        service.create({
+          firstName: 'Ayşe',
+          lastName: 'Yılmaz',
+          phone: '05321234567',
+        }),
+      ).rejects.toThrow(ConflictException);
+      expect(mockPrismaService.customer.create).not.toHaveBeenCalled();
+    });
+
+    it('create: keeps the raw value for invalid/foreign numbers', async () => {
+      mockPrismaService.customer.findFirst.mockResolvedValue(null);
+      mockPrismaService.customer.create.mockResolvedValue({ id: 'cust-new' });
+
+      await service.create({
+        firstName: 'John',
+        lastName: 'Doe',
+        phone: '+44 20 7946 0958',
+      });
+
+      expect(mockPrismaService.customer.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ phone: '+44 20 7946 0958' }),
+        }),
+      );
+    });
+
+    it('update: writes E.164 and excludes self from the variant conflict check', async () => {
+      mockPrismaService.customer.findUnique.mockResolvedValue({
+        id: 'cust-1',
+        firstName: 'Ayşe',
+        lastName: 'Yılmaz',
+        group: null,
+        _count: { orders: 0 },
+      });
+      mockPrismaService.order.aggregate.mockResolvedValue({
+        _sum: { totalAmount: 0 },
+      });
+      mockPrismaService.customer.findFirst.mockResolvedValue(null);
+      mockPrismaService.customer.update.mockResolvedValue({
+        id: 'cust-1',
+        firstName: 'Ayşe',
+        lastName: 'Yılmaz',
+      });
+
+      await service.update('cust-1', { phone: '532 123 45 67' });
+
+      const conflictWhere =
+        mockPrismaService.customer.findFirst.mock.calls[0][0].where;
+      expect(conflictWhere.NOT).toEqual({ id: 'cust-1' });
+      expect(conflictWhere.phone.in).toEqual(
+        expect.arrayContaining(['+905321234567']),
+      );
+      expect(mockPrismaService.customer.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: { phone: '+905321234567' },
+        }),
+      );
+    });
+  });
+
   describe('DTO ValidationPipe (whitelist + forbidNonWhitelisted)', () => {
     const validationPipe = new ValidationPipe({
       whitelist: true,
@@ -257,6 +401,75 @@ describe('CustomersService', () => {
           { type: 'body', metatype: UpdateCustomerDto },
         ),
       ).rejects.toThrow(BadRequestException);
+    });
+  });
+
+  describe('email normalization (Faz 3 Orta-7)', () => {
+    it('normalizes email with trim().toLowerCase() and checks uniqueness case-insensitively on create & update', async () => {
+      mockPrismaService.customer.findFirst.mockResolvedValue(null);
+      mockPrismaService.customer.create.mockResolvedValue({
+        id: 'cust-norm-1',
+        firstName: 'Zeynep',
+        lastName: 'Kaya',
+        email: 'zeynep@example.com',
+      });
+
+      await service.create({
+        firstName: 'Zeynep',
+        lastName: 'Kaya',
+        email: '  Zeynep@Example.COM  ',
+      } as CreateCustomerDto);
+
+      expect(mockPrismaService.customer.findFirst).toHaveBeenCalledWith({
+        where: {
+          email: { equals: 'zeynep@example.com', mode: 'insensitive' },
+        },
+      });
+      expect(mockPrismaService.customer.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            email: 'zeynep@example.com',
+          }),
+        }),
+      );
+
+      mockPrismaService.customer.findUnique.mockResolvedValue({
+        id: 'cust-norm-1',
+        firstName: 'Zeynep',
+        lastName: 'Kaya',
+        email: 'zeynep@example.com',
+        group: null,
+        _count: { orders: 0 },
+      });
+      mockPrismaService.order.aggregate.mockResolvedValue({
+        _sum: { totalAmount: 0 },
+        _count: 0,
+      });
+      mockPrismaService.customer.findFirst.mockResolvedValue(null);
+      mockPrismaService.customer.update.mockResolvedValue({
+        id: 'cust-norm-1',
+        firstName: 'Zeynep',
+        lastName: 'Kaya',
+        email: 'yeni@example.com',
+      });
+
+      await service.update('cust-norm-1', {
+        email: '  YENI@Example.COM ',
+      } as UpdateCustomerDto);
+
+      expect(mockPrismaService.customer.findFirst).toHaveBeenCalledWith({
+        where: {
+          email: { equals: 'yeni@example.com', mode: 'insensitive' },
+          NOT: { id: 'cust-norm-1' },
+        },
+      });
+      expect(mockPrismaService.customer.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            email: 'yeni@example.com',
+          }),
+        }),
+      );
     });
   });
 });

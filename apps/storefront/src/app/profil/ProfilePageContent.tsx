@@ -37,7 +37,7 @@ export default function ProfilePageContent() {
   const defaultTab: ProfileTab = isProfileTab(requestedTab) ? requestedTab : "profile";
 
   const [activeTab, setActiveTab] = useState<ProfileTab>(defaultTab);
-  const [user, setUser] = useState<StoreUser | null>(() => storeApi.getUser());
+  const [user, setUser] = useState<StoreUser | null>(null);
   const [profileLoading, setProfileLoading] = useState(true);
   const [profileError, setProfileError] = useState<string | null>(null);
   const [profileSuccess, setProfileSuccess] = useState<string | null>(null);
@@ -95,7 +95,7 @@ export default function ProfilePageContent() {
   }, [user]);
 
   const handleLogout = () => {
-    storeApi.logout();
+    void storeApi.logout();
     router.push("/");
   };
 

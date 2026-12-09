@@ -1,4 +1,4 @@
-import { Product } from "./types";
+import { CollectionData, Product } from "./types";
 
 type BackendProduct = Omit<Product, "price" | "compareAtPrice" | "stock"> & {
   price?: string | number;
@@ -57,3 +57,10 @@ export const mapProduct = (product: unknown): Product => {
     ...(mappedVariants !== undefined ? { variants: mappedVariants } : {}),
   };
 };
+
+export const mapCollection = (collection: CollectionData): CollectionData => ({
+  ...collection,
+  products: Array.isArray(collection.products)
+    ? collection.products.map(mapProduct)
+    : [],
+});

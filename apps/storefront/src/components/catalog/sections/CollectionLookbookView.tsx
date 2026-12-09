@@ -5,65 +5,23 @@ import Link from "next/link";
 import { motion } from "framer-motion";
 import { ArrowDown, ArrowRight, Sparkles } from "lucide-react";
 
-import {
-  EmptyState,
-  ErrorState,
-  ProductGridSkeleton,
-} from "@/components/shared/states";
+import { EmptyState } from "@/components/shared/states";
 import { Button } from "@/components/ui/button";
+import { useCustomerPricedCollection } from "@/hooks/useCustomerPricedData";
 import type { CollectionData } from "@/lib/api";
 import { formatPrice, resolveProductImages, slideInUp } from "@/lib/utils";
 
 export interface CollectionLookbookViewProps {
-  collection: CollectionData | null;
-  loading: boolean;
-  error: string | null;
-  onRetry: () => void;
+  slug: string;
+  collection: CollectionData;
 }
 
 export function CollectionLookbookView({
+  slug,
   collection,
-  loading,
-  error,
-  onRetry,
 }: CollectionLookbookViewProps) {
-  if (loading) {
-    return (
-      <div className="container mx-auto px-4 pb-20 pt-32 md:px-8">
-        <div
-          aria-hidden="true"
-          className="mb-12 h-48 rounded-2xl bg-stone-200/70 motion-safe:animate-pulse md:h-64"
-        />
-        <ProductGridSkeleton
-          count={4}
-          gridClassName="grid grid-cols-2 gap-x-6 gap-y-10 lg:grid-cols-4"
-        />
-      </div>
-    );
-  }
-
-  if (error) {
-    return (
-      <div className="container mx-auto px-4 pb-20 pt-32 md:px-8">
-        <ErrorState message={error} onRetry={onRetry} />
-      </div>
-    );
-  }
-
-  if (!collection) {
-    return (
-      <div className="flex min-h-[70vh] items-center justify-center px-4 text-center">
-        <div>
-          <h1 className="mb-4 font-serif text-4xl">Koleksiyon Bulunamadı</h1>
-          <Button asChild className="min-h-[44px]">
-            <Link href="/">Anasayfaya Dön</Link>
-          </Button>
-        </div>
-      </div>
-    );
-  }
-
-  const products = collection.products || [];
+  const pricedCollection = useCustomerPricedCollection(slug, collection);
+  const products = pricedCollection.products || [];
 
   return (
     <>
@@ -71,8 +29,8 @@ export function CollectionLookbookView({
       <div className="relative flex h-screen w-full items-center justify-center overflow-hidden">
         <div className="absolute inset-0">
           <AppImage
-            src={collection.coverImage}
-            alt={collection.title}
+            src={pricedCollection.coverImage}
+            alt={pricedCollection.title}
             fill
             sizes="100vw"
             className="object-cover brightness-[0.6]"
@@ -94,7 +52,7 @@ export function CollectionLookbookView({
             Peyker Moda Sunar
           </span>
           <h1 className="mb-6 font-serif text-6xl font-bold leading-tight drop-shadow-lg md:text-9xl">
-            {collection.title}
+            {pricedCollection.title}
           </h1>
           <div className="mt-10 motion-safe:animate-bounce">
             <ArrowDown
@@ -114,10 +72,10 @@ export function CollectionLookbookView({
           transition={{ duration: 0.8 }}
         >
           <h2 className="mb-6 font-serif text-4xl italic text-stone-800">
-            &quot; {collection.description} &quot;
+            &quot; {pricedCollection.description} &quot;
           </h2>
           <div
-            className={`mx-auto h-1 w-24 rounded-full ${collection.accentColor}`}
+            className={`mx-auto h-1 w-24 rounded-full ${pricedCollection.accentColor}`}
           />
         </motion.div>
       </section>

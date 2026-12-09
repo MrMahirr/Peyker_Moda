@@ -163,6 +163,7 @@ Değişiklik yapmadan önce **her zaman** ilgili paket(ler)de `tsc --noEmit` ça
 
 - **Sağlayıcı/IP:** ********* (Ubuntu 22.04 LTS)
 - **DNS/CDN:** Cloudflare proxy arkasında (`peykermoda.com`, `www.peykermoda.com`, `admin.peykermoda.com`)
+- **Gerçek istemci IP'si:** nginx, Cloudflare IP aralıklarından gelen isteklerde `CF-Connecting-IP` başlığını `$remote_addr` olarak kullanır (`docker/nginx/cloudflare-real-ip.conf`). Cloudflare aralıklarını değiştirirse dosya güncellenip nginx imajı yeniden derlenmeli.
 - **Proje dizini:** `/var/www/peyker-app` (bu reponun `master` branch'inin klonu)
 - **Erişim:** `deploy` kullanıcısı, **sadece SSH anahtarıyla** (parola girişi ve doğrudan `root` girişi kapalı)
 - **GitHub erişimi:** Sunucuda salt-okunur bir Deploy Key var (`~/.ssh/github_deploy_key`) — sunucu koda push edemez, sadece çeker

@@ -16,13 +16,9 @@ import { HeroSlide } from "./types";
 
 type HeroCarouselProps = {
   slides: HeroSlide[];
-  firstFallbackSlideId?: number | string;
 };
 
-export function HeroCarousel({
-  slides,
-  firstFallbackSlideId,
-}: HeroCarouselProps) {
+export function HeroCarousel({ slides }: HeroCarouselProps) {
   const prefersReducedMotion = usePrefersReducedMotion();
   const [api, setApi] = useState<CarouselApi>();
   const [isPlaying, setIsPlaying] = useState<boolean | null>(null);
@@ -107,7 +103,7 @@ export function HeroCarousel({
             slide={slide}
             slideIndex={index}
             totalSlides={slides.length}
-            priority={slide.id === 1 || slide.id === firstFallbackSlideId}
+            preload={index === 0}
             isInitialSlide={index === 0}
           />
         ))}

@@ -31,5 +31,5 @@ export const useHeroSlides = () => {
     };
   }, []);
 
-  return { slides, firstFallbackSlideId: fallbackSlides[0]?.id };
+  return { slides };
 };

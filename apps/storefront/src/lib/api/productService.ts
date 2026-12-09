@@ -5,7 +5,7 @@ import {
   safeParseJson,
   unwrapApiData,
 } from "./http";
-import { mapProduct } from "./productMapper";
+import { mapCollection, mapProduct } from "./productMapper";
 import {
   AttributeResponse,
   CollectionData,
@@ -220,12 +220,7 @@ export const productService = {
     const data = unwrapApiData<CollectionData>(raw);
     if (!data) return null;
 
-    return {
-      ...data,
-      products: Array.isArray(data.products)
-        ? data.products.map(mapProduct)
-        : [],
-    };
+    return mapCollection(data);
   },
 
   async getAttributes(

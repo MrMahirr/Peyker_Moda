@@ -1,6 +1,6 @@
 "use client";
 
-import { motion } from "framer-motion";
+import { m } from "framer-motion";
 import { Loader2 } from "lucide-react";
 import { Separator } from "@/components/ui/separator";
 import { useAuth } from "@/lib/auth/AuthProvider";
@@ -20,7 +20,7 @@ export default function SecurityContent() {
   }
 
   return (
-    <motion.div
+    <m.div
       initial={{ opacity: 0, y: 10 }}
       animate={{ opacity: 1, y: 0 }}
       className="rounded-xl border border-stone-100 bg-white p-6 shadow-sm md:p-8"
@@ -41,6 +41,6 @@ export default function SecurityContent() {
         <SessionsSecurityCard />
         <DeleteAccountCard customer={customer} />
       </div>
-    </motion.div>
+    </m.div>
   );
 }

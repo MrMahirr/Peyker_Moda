@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef } from "react";
-import { motion } from "framer-motion";
+import { m } from "framer-motion";
 import { ErrorState } from "@/components/shared/states";
 import { EmptyFavoritesState } from "./favorites/EmptyFavoritesState";
 import { FavoritesGrid } from "./favorites/FavoritesGrid";
@@ -76,7 +76,7 @@ export default function FavoritesContent() {
 
   return (
     <>
-      <motion.div
+      <m.div
         initial={{ opacity: 0, y: 20 }}
         animate={{ opacity: 1, y: 0 }}
       >
@@ -90,7 +90,7 @@ export default function FavoritesContent() {
           onRemove={handleRemoveFavorite}
           getRemoveButtonRef={getRemoveButtonRef}
         />
-      </motion.div>
+      </m.div>
       {confirmDialog}
     </>
   );

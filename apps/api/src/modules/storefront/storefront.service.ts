@@ -111,6 +111,7 @@ import {
   STOREFRONT_PRODUCT_PRICE_RANGE_SELECT,
   STOREFRONT_RELATED_PRODUCT_SELECT,
   StorefrontOrderPaymentStatus,
+  toIsoDateString,
   toPublicCustomer,
   toStorefrontCustomerOrder,
   toStorefrontCustomerReturn,
@@ -947,9 +948,12 @@ export class StorefrontService {
         })
       : undefined;
 
+    const updatedAt = toIsoDateString(product.updatedAt);
+
     return {
       product: {
         ...product,
+        ...(updatedAt !== undefined ? { updatedAt } : {}),
         basePrice: pricing.basePrice,
         salePrice: pricing.effectiveSalePrice,
         ...(pricedVariants !== undefined ? { variants: pricedVariants } : {}),
@@ -1032,6 +1036,8 @@ export class StorefrontService {
       activePriceLists,
     );
 
+    const updatedAt = toIsoDateString(product.updatedAt);
+
     return {
       id: product.id,
       name: product.name,
@@ -1041,6 +1047,7 @@ export class StorefrontService {
       brand: product.brand,
       images: product.images,
       createdAt: product.createdAt,
+      ...(updatedAt !== undefined ? { updatedAt } : {}),
       category: product.category,
       basePrice: headlinePricing.basePrice,
       salePrice: headlinePricing.effectiveSalePrice,

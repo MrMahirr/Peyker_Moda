@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import Image from "next/image";
+import { AppImage } from "@/components/ui/app-image";
 import { Loader2, Minus, Plus, RotateCcw, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -381,7 +381,7 @@ function OrderReturnForm({
 
                     {item.image && (
                       <div className="relative h-14 w-11 shrink-0 overflow-hidden rounded-md bg-stone-100">
-                        <Image
+                        <AppImage
                           src={item.image}
                           alt={item.name}
                           fill

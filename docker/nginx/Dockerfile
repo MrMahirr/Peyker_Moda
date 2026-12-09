@@ -11,6 +11,7 @@ RUN rm /etc/nginx/conf.d/default.conf
 
 # Custom reverse proxy config
 COPY docker/nginx/nginx.conf /etc/nginx/nginx.conf
+COPY docker/nginx/cloudflare-real-ip.conf /etc/nginx/cloudflare-real-ip.conf
 
 # Healthcheck
 HEALTHCHECK --interval=30s --timeout=5s --retries=3 \

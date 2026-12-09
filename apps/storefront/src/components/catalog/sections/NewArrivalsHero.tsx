@@ -1,7 +1,7 @@
 "use client";
 
-import Image from "next/image";
-import { motion, useReducedMotion, type Variants } from "framer-motion";
+import { AppImage } from "@/components/ui/app-image";
+import { m, useReducedMotion, type Variants } from "framer-motion";
 import { ArrowDown, Sparkles } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -30,7 +30,7 @@ export function NewArrivalsHero() {
       <div className="relative flex h-screen w-full flex-col overflow-hidden bg-[#FDFBF7] md:flex-row">
         {/* Sol Taraf: Metin ve Başlık */}
         <div className="relative z-10 flex h-full w-full flex-col justify-center px-8 pt-20 md:w-1/2 md:px-20">
-          <motion.div
+          <m.div
             initial={{ opacity: 0, x: -50 }}
             animate={{ opacity: 1, x: 0 }}
             transition={{ duration: 0.8 }}
@@ -58,7 +58,7 @@ export function NewArrivalsHero() {
             >
               <a href="#yeni-gelenler-urunler">Koleksiyonu Keşfet</a>
             </Button>
-          </motion.div>
+          </m.div>
 
           <div
             aria-hidden="true"
@@ -68,18 +68,19 @@ export function NewArrivalsHero() {
 
         {/* Sağ Taraf: Büyük Görsel */}
         <div className="relative h-[50vh] w-full md:h-full md:w-1/2">
-          <Image
+          <AppImage
             src="/peyker-moda-kapak1.png"
             alt="Yeni sezon moda koleksiyonu"
             fill
+            sizes="(min-width: 768px) 50vw, 100vw"
             className="object-cover"
-            priority
+            preload
           />
           <div className="absolute inset-0 bg-gradient-to-l from-transparent to-[#FDFBF7]/20 md:to-[#FDFBF7]" />
         </div>
 
         {/* Scroll Indicator */}
-        <motion.div
+        <m.div
           initial={{ opacity: 0 }}
           animate={prefersReducedMotion ? { opacity: 1 } : { opacity: 1, y: [0, 10, 0] }}
           transition={{ delay: 1, duration: 2, repeat: Infinity }}
@@ -89,12 +90,12 @@ export function NewArrivalsHero() {
             Aşağı Kaydır
           </span>
           <ArrowDown className="h-4 w-4" aria-hidden="true" />
-        </motion.div>
+        </m.div>
       </div>
 
       {/* Marquee */}
       <div className="relative z-20 overflow-hidden border-y border-amber-600 bg-amber-500 py-3">
-        <motion.div
+        <m.div
           className="flex w-max whitespace-nowrap"
           variants={MARQUEE_VARIANTS}
           animate={prefersReducedMotion ? undefined : "animate"}
@@ -123,7 +124,7 @@ export function NewArrivalsHero() {
               ))}
             </div>
           ))}
-        </motion.div>
+        </m.div>
       </div>
     </>
   );

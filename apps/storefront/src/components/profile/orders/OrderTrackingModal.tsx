@@ -1,7 +1,7 @@
 "use client";
 
 import * as DialogPrimitive from "@radix-ui/react-dialog";
-import { AnimatePresence, motion } from "framer-motion";
+import { AnimatePresence, m } from "framer-motion";
 import {
   CheckCircle,
   Clipboard,
@@ -150,7 +150,7 @@ export function OrderTrackingModal({
         {isOpen && (
           <DialogPortal key={`order-tracking-portal-${order.id}`} forceMount>
             <DialogPrimitive.Overlay asChild forceMount>
-              <motion.div
+              <m.div
                 className="fixed inset-0 z-50 bg-stone-950/55 backdrop-blur-sm"
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
@@ -164,7 +164,7 @@ export function OrderTrackingModal({
               onCloseAutoFocus={onCloseAutoFocus}
               className="fixed top-1/2 left-1/2 z-50 w-full max-w-[min(48rem,calc(100%-2rem))] -translate-x-1/2 -translate-y-1/2 focus:outline-none"
             >
-              <motion.div
+              <m.div
                 className="max-h-[90vh] w-full overflow-hidden rounded-xl bg-white shadow-2xl"
                 initial={{ opacity: 0, y: 24, scale: 0.98 }}
                 animate={{ opacity: 1, y: 0, scale: 1 }}
@@ -322,7 +322,7 @@ export function OrderTrackingModal({
                     Kargo Sitesinde Aç
                   </Button>
                 </div>
-              </motion.div>
+              </m.div>
             </DialogPrimitive.Content>
           </DialogPortal>
         )}

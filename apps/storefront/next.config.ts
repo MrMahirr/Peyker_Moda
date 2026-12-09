@@ -1,4 +1,5 @@
 import type { NextConfig } from "next";
+import { REMOTE_IMAGE_PATTERNS } from "./src/lib/site/imageHosts";
 
 const isWindows = process.platform === "win32";
 
@@ -21,19 +22,10 @@ const nextConfig: NextConfig = {
   output: isWindows ? undefined : 'standalone',
 
   images: {
-    unoptimized: true,
-    remotePatterns: [
-      {
-        protocol: 'http',
-        hostname: 'localhost',
-        port: '9000',
-      },
-      {
-        protocol: 'http',
-        hostname: '127.0.0.1',
-        port: '9000',
-      }
-    ],
+    remotePatterns: REMOTE_IMAGE_PATTERNS,
+    formats: ["image/avif", "image/webp"],
+    minimumCacheTTL: 60 * 60 * 24 * 7,
+    dangerouslyAllowLocalIP: process.env.NODE_ENV !== "production",
   },
 };
 

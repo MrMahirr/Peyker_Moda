@@ -1,8 +1,8 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import Image from "next/image";
-import { motion, useReducedMotion, type Variants } from "framer-motion";
+import { AppImage } from "@/components/ui/app-image";
+import { m, useReducedMotion, type Variants } from "framer-motion";
 import {
   CheckCircle,
   CheckCircle2,
@@ -96,7 +96,7 @@ export function TrackedOrderResultCard({
   };
 
   return (
-    <motion.div
+    <m.div
       variants={shouldReduceMotion ? undefined : resultCardVariants}
       initial={shouldReduceMotion ? false : "hidden"}
       animate="visible"
@@ -311,10 +311,11 @@ export function TrackedOrderResultCard({
                 >
                   {item.image && (
                     <div className="relative h-12 w-12 shrink-0 overflow-hidden rounded-lg bg-stone-100">
-                      <Image
+                      <AppImage
                         src={item.image}
                         alt={title}
                         fill
+                        sizes="48px"
                         className="object-cover"
                       />
                     </div>
@@ -378,6 +379,6 @@ export function TrackedOrderResultCard({
           </Button>
         </div>
       </div>
-    </motion.div>
+    </m.div>
   );
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import { motion, useReducedMotion } from "framer-motion";
+import { m, useReducedMotion } from "framer-motion";
 import type { PaymentStatusInfo } from "@/lib/api";
 import { formatPrice } from "@/lib/utils";
 import { CheckoutGuestAccountNotice } from "../CheckoutGuestAccountNotice";
@@ -82,7 +82,7 @@ export function PaymentResultCard({
       viewState === "failed");
 
   return (
-    <motion.section
+    <m.section
       variants={shouldReduceMotion ? undefined : paymentResultCardVariants}
       initial={shouldReduceMotion ? false : "hidden"}
       animate="visible"
@@ -92,7 +92,7 @@ export function PaymentResultCard({
     >
       <PaymentResultIcon viewState={viewState} />
 
-      <motion.div
+      <m.div
         key={viewState}
         variants={shouldReduceMotion ? undefined : paymentResultContentVariants}
         initial={shouldReduceMotion ? false : "hidden"}
@@ -166,7 +166,7 @@ export function PaymentResultCard({
         {shouldRenderGuestAccountNotice && (
           <CheckoutGuestAccountNotice className="mb-6" />
         )}
-      </motion.div>
+      </m.div>
 
       <PaymentResultActions
         viewState={viewState}
@@ -178,6 +178,6 @@ export function PaymentResultCard({
         onRetryPayment={onRetryPayment}
         onRecheckStatus={onRecheckStatus}
       />
-    </motion.section>
+    </m.section>
   );
 }

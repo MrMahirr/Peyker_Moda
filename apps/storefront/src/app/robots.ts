@@ -1,24 +1,19 @@
-import { MetadataRoute } from 'next';
+import type { MetadataRoute } from "next";
+import { SITE_URL } from "@/lib/site/siteConfig";
 
 export default function robots(): MetadataRoute.Robots {
-  const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || 'https://peykermoda.com';
-
   return {
     rules: {
-      userAgent: '*',
-      allow: '/',
+      userAgent: "*",
+      allow: "/",
       disallow: [
-        '/profil',
-        '/profil/',
-        '/sepet',
-        '/sepet/',
-        '/odeme',
-        '/odeme/',
-        '/siparis-takip',
-        '/siparis-takip/',
-        '/api/',
+        "/profil",
+        "/sepet",
+        "/odeme",
+        "/siparis-takip",
+        "/api/",
       ],
     },
-    sitemap: `${siteUrl}/sitemap.xml`,
+    sitemap: `${SITE_URL}/sitemap.xml`,
   };
 }

@@ -1,6 +1,14 @@
 import { Suspense } from "react";
 import { Loader2 } from "lucide-react";
+import { buildPageMetadata } from "@/lib/seo/pageMetadata";
 import PaymentResultContent from "./PaymentResultContent";
+
+export const metadata = buildPageMetadata({
+  title: "Ödeme Sonucu",
+  path: "/odeme/sonuc",
+  noindex: true,
+  nofollow: true,
+});
 
 function PaymentResultFallback() {
   return (

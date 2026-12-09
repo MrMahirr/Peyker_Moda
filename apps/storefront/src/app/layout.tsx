@@ -2,19 +2,17 @@ import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import { Toaster } from "sonner";
 import { CookieConsentBanner, ConsentProvider } from "@/components/consent";
+import Footer from "@/components/layout/Footer";
+import Header from "@/components/layout/Header";
 import { CompanyInfoProvider } from "@/components/providers/CompanyInfoProvider";
 import { MotionProvider } from "@/components/providers/MotionProvider";
 import { getCompanyInfo } from "@/lib/api/companyService";
-import type { CompanyInfoResponse } from "@/lib/api/types";
 import { AuthProvider } from "@/lib/auth/AuthProvider";
 import { CartProvider } from "@/lib/CartContext";
 import { FavoritesProvider } from "@/lib/FavoritesContext";
 import { serializeJsonLd } from "@/lib/seo/serializeJsonLd";
-import {
-  BRAND_CONFIG,
-  SITE_URL,
-  SOCIAL_LINKS,
-} from "@/lib/site/siteConfig";
+import { buildSiteJsonLd } from "@/lib/seo/siteJsonLd";
+import { BRAND_CONFIG, SITE_URL } from "@/lib/site/siteConfig";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -28,12 +26,14 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: `${BRAND_CONFIG.name} | Kadın Giyim & Aksesuar`,
+  title: {
+    default: `${BRAND_CONFIG.name} | Kadın Giyim & Aksesuar`,
+    template: `%s | ${BRAND_CONFIG.name}`,
+  },
   description: BRAND_CONFIG.description,
   keywords: "kadın giyim, elbise, aksesuar, moda, online alışveriş, peyker moda",
   icons: {
-    icon: BRAND_CONFIG.logoPath,
-    apple: BRAND_CONFIG.logoPath,
+    apple: "/apple-touch-icon.png",
   },
   metadataBase: new URL(SITE_URL),
   robots: {
@@ -72,83 +72,13 @@ export const metadata: Metadata = {
   },
 };
 
-function buildOrganizationJsonLd(company: CompanyInfoResponse) {
-  const siteUrl = company.websiteUrl?.trim() || SITE_URL;
-  const sameAs = SOCIAL_LINKS.filter(
-    (link) => link.external && link.url.startsWith("http"),
-  ).map((link) => link.url);
-
-  const jsonLd: Record<string, unknown> = {
-    "@context": "https://schema.org",
-    "@type": ["Organization", "OnlineStore"],
-    name: company.tradeName?.trim() || BRAND_CONFIG.name,
-    url: siteUrl,
-    logo: `${siteUrl.replace(/\/+$/, "")}${BRAND_CONFIG.logoPath}`,
-    description: BRAND_CONFIG.description,
-  };
-
-  if (company.legalName?.trim()) {
-    jsonLd.legalName = company.legalName.trim();
-  }
-
-  if (company.email?.trim()) {
-    jsonLd.email = company.email.trim();
-  }
-
-  if (company.phone?.trim()) {
-    jsonLd.telephone = company.phone.trim();
-  }
-
-  if (company.phone?.trim() || company.email?.trim()) {
-    const contactPoint: Record<string, unknown> = {
-      "@type": "ContactPoint",
-      contactType: "customer service",
-      areaServed: "TR",
-      availableLanguage: "Turkish",
-    };
-    if (company.phone?.trim()) {
-      contactPoint.telephone = company.phone.trim();
-    }
-    if (company.email?.trim()) {
-      contactPoint.email = company.email.trim();
-    }
-    jsonLd.contactPoint = contactPoint;
-  }
-
-  if (company.address?.trim() || company.city?.trim()) {
-    const postalAddress: Record<string, unknown> = {
-      "@type": "PostalAddress",
-      addressCountry: "TR",
-    };
-    if (company.address?.trim()) {
-      postalAddress.streetAddress = company.address.trim();
-    }
-    if (company.district?.trim()) {
-      postalAddress.addressRegion = company.district.trim();
-    }
-    if (company.city?.trim()) {
-      postalAddress.addressLocality = company.city.trim();
-    }
-    if (company.postalCode?.trim()) {
-      postalAddress.postalCode = company.postalCode.trim();
-    }
-    jsonLd.address = postalAddress;
-  }
-
-  if (sameAs.length > 0) {
-    jsonLd.sameAs = sameAs;
-  }
-
-  return jsonLd;
-}
-
 export default async function RootLayout({
   children,
 }: Readonly<{
   children: React.ReactNode;
 }>) {
   const companyInfo = await getCompanyInfo();
-  const jsonLd = buildOrganizationJsonLd(companyInfo);
+  const jsonLd = buildSiteJsonLd(companyInfo);
 
   return (
     <html lang="tr">
@@ -171,7 +101,11 @@ export default async function RootLayout({
               <AuthProvider>
                 <CartProvider>
                   <FavoritesProvider>
-                    {children}
+                    <Header />
+                    <div className="flex min-h-screen flex-col">
+                      {children}
+                      <Footer />
+                    </div>
                     <CookieConsentBanner />
                     <Toaster position="top-right" richColors />
                   </FavoritesProvider>

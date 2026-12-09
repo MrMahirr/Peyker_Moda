@@ -1,16 +1,14 @@
 import { Suspense } from "react";
-import type { Metadata } from "next";
 import { Loader2 } from "lucide-react";
+import { buildPageMetadata } from "@/lib/seo/pageMetadata";
 import { VerifyEmailContent } from "./VerifyEmailContent";
 
-export const metadata: Metadata = {
-  title: "E-posta Doğrulama | Peyker Moda",
+export const metadata = buildPageMetadata({
+  title: "E-posta Doğrulama",
   description: "Peyker Moda hesabınızın e-posta adresini doğrulayın.",
-  robots: {
-    index: false,
-    follow: false,
-  },
-};
+  path: "/eposta-dogrula",
+  noindex: true,
+});
 
 export default function VerifyEmailPage() {
   return (

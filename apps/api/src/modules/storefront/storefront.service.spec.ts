@@ -1701,6 +1701,7 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
         salePrice: 950,
         images: ['/img1.jpg'],
         createdAt: new Date('2026-01-01T00:00:00.000Z'),
+        updatedAt: new Date('2026-01-02T12:30:00.000Z'),
         category: { id: 'cat-1', name: 'Elbise', slug: 'elbise' },
         // Simulate accidental extra fields to ensure response mapper also strips them
         cost: 350,
@@ -1739,6 +1740,8 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
       expect(detail).not.toHaveProperty('isFeatured');
       expect(detail.variants[0]).not.toHaveProperty('barcode');
       expect(detail.variants[0]).not.toHaveProperty('cost');
+      expect(STOREFRONT_PRODUCT_DETAIL_SELECT.updatedAt).toBe(true);
+      expect(detail.updatedAt).toBe('2026-01-02T12:30:00.000Z');
       expect(detail.sku).toBe('SKU-IPEK');
       expect(detail.variants[0]).toMatchObject({
         id: 'var-sec-1',

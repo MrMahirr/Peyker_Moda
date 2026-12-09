@@ -2,7 +2,7 @@
 
 import type * as React from "react";
 import Link from "next/link";
-import { motion } from "framer-motion";
+import { m } from "framer-motion";
 import { Heart } from "lucide-react";
 import { EmptyState } from "@/components/shared/states";
 import { Button } from "@/components/ui/button";
@@ -13,7 +13,7 @@ interface EmptyFavoritesStateProps {
 
 export function EmptyFavoritesState({ headingRef }: EmptyFavoritesStateProps) {
   return (
-    <motion.div
+    <m.div
       initial={{ opacity: 0, y: 20 }}
       animate={{ opacity: 1, y: 0 }}
     >
@@ -32,6 +32,6 @@ export function EmptyFavoritesState({ headingRef }: EmptyFavoritesStateProps) {
           </Button>
         }
       />
-    </motion.div>
+    </m.div>
   );
 }

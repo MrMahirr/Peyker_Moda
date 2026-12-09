@@ -1,75 +1,103 @@
-"use client";
-
-import { useEffect, useState } from "react";
-import { useParams } from "next/navigation";
-
+import type { Metadata } from "next";
+import { notFound } from "next/navigation";
 import { CollectionLookbookView } from "@/components/catalog/sections/CollectionLookbookView";
-import Footer from "@/components/layout/Footer";
-import Header from "@/components/layout/Header";
-import { isApiError, storeApi, type CollectionData } from "@/lib/api";
+import { getCollectionForPage } from "@/lib/api/server/catalogData";
+import { buildBreadcrumbJsonLd, buildJsonLdGraph } from "@/lib/seo/jsonLd";
+import { serializeJsonLd } from "@/lib/seo/serializeJsonLd";
+import { buildMetaDescription, toAbsoluteUrl } from "@/lib/seo/url";
+import { getCollectionHref } from "@/lib/site/categoryRoutes";
+import { BRAND_CONFIG } from "@/lib/site/siteConfig";
 
-interface CollectionState {
-  resolvedKey: string;
-  collection: CollectionData | null;
-  error: string | null;
+export const revalidate = 300;
+
+// Build aşamasında API yok; sayfalar ilk istekte üretilip `revalidate` süresince önbellekte tutulur.
+export async function generateStaticParams() {
+  return [];
 }
 
-export default function DynamicCollectionPage() {
-  const params = useParams();
-  const slug = typeof params.slug === "string" ? params.slug : "";
-  const [retryNonce, setRetryNonce] = useState(0);
-  const [state, setState] = useState<CollectionState>({
-    resolvedKey: "",
-    collection: null,
-    error: null,
-  });
+interface CollectionPageProps {
+  params: Promise<{ slug: string }>;
+}
 
-  const requestKey = `${slug}::${retryNonce}`;
+export async function generateMetadata({
+  params,
+}: CollectionPageProps): Promise<Metadata> {
+  const { slug } = await params;
+  const collection = await getCollectionForPage(slug);
 
-  useEffect(() => {
-    if (!slug) return;
-    const controller = new AbortController();
-    let cancelled = false;
-
-    const loadCollection = async () => {
-      try {
-        const data = await storeApi.getCollectionBySlug(slug, {
-          signal: controller.signal,
-        });
-        if (cancelled) return;
-        setState({ resolvedKey: requestKey, collection: data, error: null });
-      } catch (caughtError) {
-        if (cancelled || controller.signal.aborted) return;
-        console.error("Failed to fetch collection metadata:", caughtError);
-        const message =
-          isApiError(caughtError) && caughtError.message
-            ? caughtError.message
-            : "Koleksiyon bilgileri yüklenirken bir hata oluştu.";
-        setState({ resolvedKey: requestKey, collection: null, error: message });
-      }
+  if (!collection) {
+    return {
+      title: "Koleksiyon bulunamadı",
+      robots: { index: false },
     };
+  }
 
-    void loadCollection();
-    return () => {
-      cancelled = true;
-      controller.abort();
-    };
-  }, [requestKey, slug]);
+  const fullTitle = `${collection.title} | ${BRAND_CONFIG.name}`;
+  const description = buildMetaDescription(
+    collection.description,
+    `${BRAND_CONFIG.name} ${collection.title} koleksiyonunu keşfedin.`,
+    155,
+  );
+  const canonicalPath = getCollectionHref(slug);
+  const ogImageUrl = collection.coverImage?.trim()
+    ? toAbsoluteUrl(collection.coverImage)
+    : toAbsoluteUrl(BRAND_CONFIG.ogImagePath);
 
-  const loading = Boolean(slug) && state.resolvedKey !== requestKey;
+  return {
+    title: collection.title,
+    description,
+    alternates: {
+      canonical: canonicalPath,
+    },
+    openGraph: {
+      title: fullTitle,
+      description,
+      url: toAbsoluteUrl(canonicalPath),
+      siteName: BRAND_CONFIG.name,
+      images: [
+        {
+          url: ogImageUrl,
+          alt: collection.title,
+        },
+      ],
+      locale: BRAND_CONFIG.locale,
+      type: "website",
+    },
+    twitter: {
+      card: "summary_large_image",
+      title: fullTitle,
+      description,
+      images: [ogImageUrl],
+    },
+  };
+}
+
+export default async function DynamicCollectionPage({
+  params,
+}: CollectionPageProps) {
+  const { slug } = await params;
+  const collection = await getCollectionForPage(slug);
+
+  if (!collection) {
+    notFound();
+  }
+
+  const jsonLd = buildJsonLdGraph([
+    buildBreadcrumbJsonLd([
+      { name: "Ana Sayfa", path: "/" },
+      { name: collection.title, path: getCollectionHref(slug) },
+    ]),
+  ]);
 
   return (
-    <div className="min-h-screen bg-[#F8F5F2] font-sans text-stone-900 selection:bg-stone-300">
-      <Header />
+    <div className="flex-1 bg-[#F8F5F2] font-sans text-stone-900 selection:bg-stone-300">
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: serializeJsonLd(jsonLd) }}
+      />
       <main id="main-content" tabIndex={-1} className="outline-none">
-        <CollectionLookbookView
-          collection={state.collection}
-          loading={loading}
-          error={state.error}
-          onRetry={() => setRetryNonce((prev) => prev + 1)}
-        />
+        <CollectionLookbookView slug={slug} collection={collection} />
       </main>
-      <Footer />
     </div>
   );
 }

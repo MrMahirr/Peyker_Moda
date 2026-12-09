@@ -1,8 +1,6 @@
 "use client";
 
 import { useSearchParams } from "next/navigation";
-import Footer from "@/components/layout/Footer";
-import Header from "@/components/layout/Header";
 import {
   PaymentResultCard,
   usePaymentResult,
@@ -45,8 +43,7 @@ export default function PaymentResultContent() {
   };
 
   return (
-    <div className="min-h-screen bg-stone-50 font-sans text-stone-900">
-      <Header />
+    <div className="flex-1 bg-stone-50 font-sans text-stone-900">
       <main
         id="main-content"
         tabIndex={-1}
@@ -67,7 +64,6 @@ export default function PaymentResultContent() {
           onRecheckStatus={recheckStatus}
         />
       </main>
-      <Footer />
     </div>
   );
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import Image from "next/image";
+import { AppImage } from "@/components/ui/app-image";
 import { RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { CartCalculation } from "@/lib/api";
@@ -52,10 +52,11 @@ export function CheckoutOrderSummary({
             return (
               <div key={item.id} className="flex gap-3">
                 <div className="relative h-16 w-16 flex-shrink-0 overflow-hidden rounded-md bg-stone-100">
-                  <Image
+                  <AppImage
                     src={item.image}
                     alt={item.name}
                     fill
+                    sizes="64px"
                     className="object-cover"
                   />
                   <span className="absolute -right-1 -top-1 flex h-5 w-5 items-center justify-center rounded-full bg-amber-500 text-xs font-medium text-white">

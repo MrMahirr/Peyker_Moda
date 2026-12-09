@@ -2,7 +2,7 @@
 
 import React, { useEffect, useMemo, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { motion } from "framer-motion";
+import { m } from "framer-motion";
 import {
   Heart,
   Loader2,
@@ -14,8 +14,6 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { EmailVerificationBanner } from "@/components/auth";
-import Footer from "@/components/layout/Footer";
-import Header from "@/components/layout/Header";
 import AddressesContent from "@/components/profile/AddressesContent";
 import FavoritesContent from "@/components/profile/FavoritesContent";
 import OrdersContent from "@/components/profile/OrdersContent";
@@ -148,9 +146,7 @@ function ProfileContentBody() {
   };
 
   return (
-    <div className="min-h-screen bg-stone-50 font-sans text-stone-900 selection:bg-amber-200">
-      <Header />
-
+    <div className="flex-1 bg-stone-50 font-sans text-stone-900 selection:bg-amber-200">
       <main
         id="main-content"
         tabIndex={-1}
@@ -214,7 +210,7 @@ function ProfileContentBody() {
             )}
 
             {activeTab === "profile" && !profileLoading && (
-              <motion.div
+              <m.div
                 initial={{ opacity: 0, y: 10 }}
                 animate={{ opacity: 1, y: 0 }}
                 className="rounded-xl border border-stone-100 bg-white p-6 shadow-sm md:p-8"
@@ -357,7 +353,7 @@ function ProfileContentBody() {
                     </Button>
                   </div>
                 </form>
-              </motion.div>
+              </m.div>
             )}
 
             {activeTab === "orders" && <OrdersContent />}
@@ -367,8 +363,6 @@ function ProfileContentBody() {
           </div>
         </div>
       </main>
-
-      <Footer />
     </div>
   );
 }

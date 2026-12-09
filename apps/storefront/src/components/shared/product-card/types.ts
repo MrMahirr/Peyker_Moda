@@ -14,4 +14,5 @@ export interface ProductCardProduct {
 
 export interface ProductCardProps {
   product: ProductCardProduct;
+  imageSizes?: string;
 }

@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { motion } from "framer-motion";
+import { m } from "framer-motion";
 
 import { Button } from "@/components/ui/button";
 import { fadeInUp } from "@/lib/utils";
@@ -25,29 +25,29 @@ export function HeroSlideContent({
 }: HeroSlideContentProps) {
   return (
     <div className="container absolute inset-0 z-20 mx-auto flex flex-col justify-center px-4 md:px-17">
-      <motion.div
+      <m.div
         initial={isInitialSlide ? false : "hidden"}
         animate="visible"
         variants={heroContentAnimation}
         className="max-w-3xl text-white"
       >
-        <motion.h2
+        <m.h2
           variants={fadeInUp}
           className="mb-6 font-serif text-5xl font-bold leading-none md:text-7xl lg:text-8xl"
         >
           {slide.title}
-        </motion.h2>
+        </m.h2>
 
         {slide.subtitle && (
-          <motion.p
+          <m.p
             variants={fadeInUp}
             className="mb-10 max-w-lg text-lg font-light leading-relaxed text-stone-200 md:text-2xl"
           >
             {slide.subtitle}
-          </motion.p>
+          </m.p>
         )}
 
-        <motion.div variants={fadeInUp}>
+        <m.div variants={fadeInUp}>
           <Button
             asChild
             size="lg"
@@ -55,8 +55,8 @@ export function HeroSlideContent({
           >
             <Link href={slide.link || "/giyim"}>{slide.cta}</Link>
           </Button>
-        </motion.div>
-      </motion.div>
+        </m.div>
+      </m.div>
     </div>
   );
 }

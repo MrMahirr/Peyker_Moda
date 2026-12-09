@@ -1,9 +1,9 @@
 "use client";
 
 import type * as React from "react";
-import Image from "next/image";
+import { AppImage } from "@/components/ui/app-image";
 import Link from "next/link";
-import { motion } from "framer-motion";
+import { m } from "framer-motion";
 import { ShoppingBag, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { calculateDiscount, formatPrice } from "@/lib/utils";
@@ -26,7 +26,7 @@ export function FavoriteCard({
     item.compareAtPrice !== undefined && item.compareAtPrice > item.price;
 
   return (
-    <motion.div
+    <m.div
       layout
       initial={{ opacity: 0, scale: 0.95 }}
       animate={{ opacity: 1, scale: 1 }}
@@ -35,10 +35,11 @@ export function FavoriteCard({
     >
       <Link href={`/urun/${item.slug}`}>
         <div className="relative aspect-[3/4] bg-stone-100">
-          <Image
+          <AppImage
             src={item.image}
             alt={item.name}
             fill
+            sizes="(min-width: 1024px) 33vw, (min-width: 640px) 50vw, 100vw"
             className="object-cover transition-transform duration-500 group-hover:scale-105"
           />
           {hasDiscount && (
@@ -98,6 +99,6 @@ export function FavoriteCard({
           </Button>
         </div>
       </div>
-    </motion.div>
+    </m.div>
   );
 }

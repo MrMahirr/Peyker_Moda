@@ -2,7 +2,7 @@
 
 import { useEffect, useRef } from "react";
 import Link from "next/link";
-import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
+import { AnimatePresence, m, useReducedMotion } from "framer-motion";
 import { Cookie, SlidersHorizontal } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { LEGAL_LINKS } from "@/lib/site/siteConfig";
@@ -62,7 +62,7 @@ export function CookieConsentBanner() {
       >
         <AnimatePresence>
           {isBannerVisible && (
-            <motion.div
+            <m.div
               ref={bannerRef}
               initial={
                 prefersReducedMotion ? { opacity: 1 } : { opacity: 0, y: 20 }
@@ -131,7 +131,7 @@ export function CookieConsentBanner() {
                   </div>
                 </div>
               </div>
-            </motion.div>
+            </m.div>
           )}
         </AnimatePresence>
       </div>

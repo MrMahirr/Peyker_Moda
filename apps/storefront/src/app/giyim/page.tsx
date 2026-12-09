@@ -1,34 +1,13 @@
-"use client";
+import { buildPageMetadata } from "@/lib/seo/pageMetadata";
+import { ClothingPageContent } from "./ClothingPageContent";
 
-import {
-  CatalogPage,
-  CLOTHING_SORT_OPTIONS,
-  type CatalogDataSource,
-} from "@/components/catalog";
-
-const CLOTHING_DATA_SOURCE: CatalogDataSource = {
-  type: "products",
-  categorySlug: "giyim",
-  limit: 12,
-};
+export const metadata = buildPageMetadata({
+  title: "Kadın Giyim",
+  description:
+    "Sezonluk kadın giyim koleksiyonumuzda elbise, üst giyim, dış giyim ve alt giyim tasarımlarını keşfedin.",
+  path: "/giyim",
+});
 
 export default function ClothingPage() {
-  return (
-    <CatalogPage
-      dataSource={CLOTHING_DATA_SOURCE}
-      pageHeaderSlug="giyim"
-      allowCategoryQueryParam
-      defaultTitle="Giyim Koleksiyonu"
-      defaultSubtitle="Sezonun en trend parçalarını ve zamansız tasarımlarını keşfedin."
-      enableFilters
-      stickyToolbarOnMobile
-      sortOptions={CLOTHING_SORT_OPTIONS}
-      defaultSortBy="newest"
-      emptyState={{
-        title: "Ürün bulunamadı",
-        description:
-          "Seçtiğiniz filtrelere uygun ürün bulunamadı. Farklı filtreler deneyebilirsiniz.",
-      }}
-    />
-  );
+  return <ClothingPageContent />;
 }

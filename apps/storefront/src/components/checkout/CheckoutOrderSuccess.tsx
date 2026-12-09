@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { motion, useReducedMotion, type Variants } from "framer-motion";
+import { m, useReducedMotion, type Variants } from "framer-motion";
 import { CheckCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { CheckoutGuestAccountNotice } from "./CheckoutGuestAccountNotice";
@@ -31,7 +31,7 @@ export function CheckoutOrderSuccess({
   const shouldReduceMotion = useReducedMotion();
 
   return (
-    <motion.div
+    <m.div
       variants={shouldReduceMotion ? undefined : checkoutCardVariants}
       initial={shouldReduceMotion ? false : "hidden"}
       animate="visible"
@@ -92,6 +92,6 @@ export function CheckoutOrderSuccess({
           </Button>
         </Link>
       </div>
-    </motion.div>
+    </m.div>
   );
 }

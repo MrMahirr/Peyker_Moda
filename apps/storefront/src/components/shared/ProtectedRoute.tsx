@@ -11,7 +11,8 @@ export default function ProtectedRoute({
 }: ProtectedRouteProps) {
   const { authStatus, isRetrying, onRetry } = useProtectedRoute(redirectTo);
 
-  if (authStatus === "checking") {
+  // "unauthenticated": yönlendirme tamamlanana kadar da yükleme ekranı gösterilir.
+  if (authStatus === "checking" || authStatus === "unauthenticated") {
     return <ProtectedRouteLoader />;
   }
 
@@ -22,10 +23,6 @@ export default function ProtectedRoute({
         onRetry={onRetry}
       />
     );
-  }
-
-  if (authStatus === "unauthenticated") {
-    return null;
   }
 
   return <>{children}</>;

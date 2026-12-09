@@ -1,7 +1,7 @@
 "use client";
 
 import * as DialogPrimitive from "@radix-ui/react-dialog";
-import { AnimatePresence, motion } from "framer-motion";
+import { AnimatePresence, m } from "framer-motion";
 import { CreditCard, MapPin, Package, Truck, X } from "lucide-react";
 import { ReactNode } from "react";
 import {
@@ -43,7 +43,7 @@ export function OrderDetailModal({
         {isOpen && (
           <DialogPortal key={`order-detail-portal-${order.id}`} forceMount>
             <DialogPrimitive.Overlay asChild forceMount>
-              <motion.div
+              <m.div
                 className="fixed inset-0 z-50 bg-stone-950/50 backdrop-blur-sm"
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
@@ -57,7 +57,7 @@ export function OrderDetailModal({
               onCloseAutoFocus={onCloseAutoFocus}
               className="fixed top-1/2 left-1/2 z-50 w-full max-w-[min(56rem,calc(100%-2rem))] -translate-x-1/2 -translate-y-1/2 focus:outline-none"
             >
-              <motion.div
+              <m.div
                 className="max-h-[90vh] w-full overflow-hidden rounded-xl bg-white shadow-2xl"
                 initial={{ opacity: 0, y: 24, scale: 0.98 }}
                 animate={{ opacity: 1, y: 0, scale: 1 }}
@@ -181,7 +181,7 @@ export function OrderDetailModal({
                     </aside>
                   </div>
                 </div>
-              </motion.div>
+              </m.div>
             </DialogPrimitive.Content>
           </DialogPortal>
         )}

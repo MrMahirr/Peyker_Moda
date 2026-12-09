@@ -2,7 +2,7 @@
 
 import { ReactNode } from "react";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
-import { AnimatePresence, motion } from "framer-motion";
+import { AnimatePresence, m } from "framer-motion";
 import { X } from "lucide-react";
 
 import {
@@ -45,7 +45,7 @@ export function SearchModalPanel({
         {isOpen && (
           <DialogPortal key="search-modal-portal" forceMount>
             <DialogPrimitive.Overlay asChild forceMount>
-              <motion.div
+              <m.div
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
                 exit={{ opacity: 0 }}
@@ -60,7 +60,7 @@ export function SearchModalPanel({
               onOpenAutoFocus={handleOpenAutoFocus}
               onCloseAutoFocus={onCloseAutoFocus}
             >
-              <motion.div
+              <m.div
                 initial={{ opacity: 0, y: -16 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -12 }}
@@ -85,7 +85,7 @@ export function SearchModalPanel({
                   </DialogClose>
                 </div>
                 {children}
-              </motion.div>
+              </m.div>
             </DialogPrimitive.Content>
           </DialogPortal>
         )}

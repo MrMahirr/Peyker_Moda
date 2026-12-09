@@ -30,6 +30,7 @@ export interface Product {
   variants?: ProductVariant[];
   tags?: string[];
   createdAt: string;
+  updatedAt?: string;
 }
 
 export interface ProductVariant {
@@ -397,6 +398,7 @@ export interface CollectionSummary {
   name: string;
   slug: string;
   imageUrl?: string;
+  updatedAt?: string;
 }
 
 export interface AttributeResponse {

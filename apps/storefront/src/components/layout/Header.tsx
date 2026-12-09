@@ -1,6 +1,6 @@
 "use client";
 
-import { motion } from "framer-motion";
+import { m } from "framer-motion";
 import { EmailVerificationBanner } from "@/components/auth";
 import SearchModal from "@/components/shared/SearchModal";
 import { useCart } from "@/lib/CartContext";
@@ -29,7 +29,7 @@ export default function Header() {
 
   return (
     <>
-      <motion.header
+      <m.header
         className={`fixed top-0 z-50 w-full border-b transition-all duration-500 ${
           shouldApplyScrolledStyle
             ? "border-stone-200 bg-white/70 shadow-sm backdrop-blur-md"
@@ -72,7 +72,7 @@ export default function Header() {
         </div>
 
         <EmailVerificationBanner variant="header" />
-      </motion.header>
+      </m.header>
 
       <SearchModal isOpen={isSearchOpen} onClose={closeSearch} />
     </>

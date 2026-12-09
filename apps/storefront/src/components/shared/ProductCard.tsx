@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { motion } from "framer-motion";
+import { m } from "framer-motion";
 
 import { useFavorites } from "@/lib/FavoritesContext";
 import { slideInUp } from "@/lib/utils";
@@ -13,7 +13,10 @@ import { ProductCardProps } from "./product-card/types";
 import { useProductVariantPicker } from "./product-card/hooks/useProductVariantPicker";
 import { VariantPickerModal } from "./product-card/VariantPickerModal";
 
-export default function ProductCard({ product }: ProductCardProps) {
+export default function ProductCard({
+  product,
+  imageSizes,
+}: ProductCardProps) {
   const { toggleFavorite, isFavorite } = useFavorites();
   const picker = useProductVariantPicker({ product });
 
@@ -26,7 +29,7 @@ export default function ProductCard({ product }: ProductCardProps) {
   };
 
   return (
-    <motion.div
+    <m.div
       initial="hidden"
       whileInView="visible"
       viewport={{ once: true, margin: "-50px" }}
@@ -37,7 +40,11 @@ export default function ProductCard({ product }: ProductCardProps) {
         href={`/urun/${productSlug}`}
         className="block rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 focus-visible:ring-offset-2"
       >
-        <ProductImageArea product={product} isSale={isSale} />
+        <ProductImageArea
+          product={product}
+          isSale={isSale}
+          imageSizes={imageSizes}
+        />
         <ProductInfo product={product} isSale={isSale} />
       </Link>
 
@@ -71,6 +78,6 @@ export default function ProductCard({ product }: ProductCardProps) {
         onIncreaseQuantity={picker.increaseQuantity}
         onAddToCart={picker.addSelectedItemToCart}
       />
-    </motion.div>
+    </m.div>
   );
 }

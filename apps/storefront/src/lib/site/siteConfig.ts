@@ -1,5 +1,3 @@
-import type { Metadata } from "next";
-
 export enum SocialPlatform {
   INSTAGRAM = "Instagram",
   PINTEREST = "Pinterest",
@@ -36,8 +34,8 @@ export const BRAND_CONFIG = {
     "Zarafet ve modernliği buluşturan zamansız kadın giyim ve aksesuar koleksiyonları.",
   description:
     "Zarif kadın giyim, aksesuar ve en yeni moda trendleri. Güvenli ödeme ve kolay iade.",
-  logoPath: "/peykermodalogo.png",
-  ogImagePath: "/og-image.png",
+  logoPath: "/peykermoda-logo-512.png",
+  ogImagePath: "/og-image.jpg",
   locale: "tr_TR",
   twitterHandle: "@peykermoda",
 } as const;
@@ -188,34 +186,4 @@ export function getSitemapInfoRoutes(): string[] {
 export function buildCanonicalUrl(path: string): string {
   const normalizedPath = path.startsWith("/") ? path : `/${path}`;
   return `${SITE_URL}${normalizedPath}`;
-}
-
-export function buildPageMetadata(params: {
-  title: string;
-  description: string;
-  path: string;
-}): Metadata {
-  const fullTitle = `${params.title} | ${BRAND_CONFIG.name}`;
-  const canonical = buildCanonicalUrl(params.path);
-
-  return {
-    title: fullTitle,
-    description: params.description,
-    alternates: {
-      canonical,
-    },
-    openGraph: {
-      title: fullTitle,
-      description: params.description,
-      url: canonical,
-      siteName: BRAND_CONFIG.name,
-      locale: BRAND_CONFIG.locale,
-      type: "website",
-    },
-    twitter: {
-      card: "summary",
-      title: fullTitle,
-      description: params.description,
-    },
-  };
 }

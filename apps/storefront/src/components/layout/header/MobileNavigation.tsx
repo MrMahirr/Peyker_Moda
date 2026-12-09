@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { useState } from "react";
 import { Menu, Search, ChevronDown, ChevronUp } from "lucide-react";
 import {
@@ -23,16 +24,26 @@ export function MobileNavigation({
   hasSaleProducts = false,
   onSearchClick,
 }: MobileNavigationProps) {
-  const [isOpen, setIsOpen] = useState(false);
+  const pathname = usePathname();
+  const [openedAt, setOpenedAt] = useState<string | null>(null);
   const [isCollectionsOpen, setIsCollectionsOpen] = useState(false);
 
+  // Route değişince menüyü kapat (bkz. useHeaderState'teki aynı desen).
+  if (openedAt !== null && openedAt !== pathname) {
+    setOpenedAt(null);
+  }
+  const isOpen = openedAt === pathname;
+
   const closeMenu = () => {
-    setIsOpen(false);
+    setOpenedAt(null);
   };
 
   return (
     <div className="-ml-2 flex items-center md:hidden">
-      <Sheet open={isOpen} onOpenChange={setIsOpen}>
+      <Sheet
+        open={isOpen}
+        onOpenChange={(open) => setOpenedAt(open ? pathname : null)}
+      >
         <SheetTrigger asChild>
           <button
             type="button"

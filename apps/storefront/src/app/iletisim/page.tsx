@@ -6,7 +6,8 @@ import {
   LegalPlaceholderBadge,
 } from "@/components/legal";
 import { getCompanyInfo } from "@/lib/api/companyService";
-import { buildPageMetadata, LEGAL_LINKS } from "@/lib/site/siteConfig";
+import { buildPageMetadata } from "@/lib/seo/pageMetadata";
+import { LEGAL_LINKS } from "@/lib/site/siteConfig";
 
 export const revalidate = 60;
 

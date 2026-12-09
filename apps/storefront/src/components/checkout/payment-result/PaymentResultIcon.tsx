@@ -1,6 +1,6 @@
 "use client";
 
-import { motion, useReducedMotion } from "framer-motion";
+import { m, useReducedMotion } from "framer-motion";
 import {
   AlertCircle,
   Ban,
@@ -60,7 +60,7 @@ export function PaymentResultIcon({ viewState }: PaymentResultIconProps) {
   };
 
   return (
-    <motion.div
+    <m.div
       key={viewState}
       variants={shouldReduceMotion ? undefined : paymentResultIconVariants}
       initial={shouldReduceMotion ? false : "hidden"}
@@ -68,6 +68,6 @@ export function PaymentResultIcon({ viewState }: PaymentResultIconProps) {
       className={`mx-auto mb-6 flex h-24 w-24 items-center justify-center rounded-full ${ICON_CONTAINER_STYLES[viewState]}`}
     >
       {renderIcon()}
-    </motion.div>
+    </m.div>
   );
 }

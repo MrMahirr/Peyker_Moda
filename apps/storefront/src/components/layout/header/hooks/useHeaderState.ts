@@ -17,12 +17,21 @@ export function useHeaderState() {
   const { status, customer, logout: authLogout } = useAuth();
   const [isScrolled, setIsScrolled] = useState(false);
   const [mounted, setMounted] = useState(false);
-  const [isSearchOpen, setIsSearchOpen] = useState(false);
+  const [searchOpenedAt, setSearchOpenedAt] = useState<string | null>(null);
   const [collections, setCollections] = useState<CollectionLink[]>([]);
   const { hasSaleProducts } = useSaleProducts();
 
-  const closeSearch = useCallback(() => setIsSearchOpen(false), []);
-  const openSearch = useCallback(() => setIsSearchOpen(true), []);
+  // Route değişince açık arama modalını kapat. Render sırasında koşullu state
+  // güncellemesi (React'in "önceki prop'a göre state ayarlama" deseni); effect gerekmez.
+  // Radix kontrollü modda open prop'u dışarıdan değişince onOpenChange çağrılmadığı
+  // için eski değeri burada temizliyoruz; aksi halde aynı sayfaya dönünce modal yeniden açılır.
+  if (searchOpenedAt !== null && searchOpenedAt !== pathname) {
+    setSearchOpenedAt(null);
+  }
+  const isSearchOpen = searchOpenedAt === pathname;
+
+  const closeSearch = useCallback(() => setSearchOpenedAt(null), []);
+  const openSearch = useCallback(() => setSearchOpenedAt(pathname), [pathname]);
 
   const logout = useCallback(async () => {
     await authLogout();
@@ -38,6 +47,13 @@ export function useHeaderState() {
     const handleScroll = () => setIsScrolled(window.scrollY > 20);
     window.addEventListener("scroll", handleScroll);
 
+    return () => {
+      window.clearTimeout(initialSyncId);
+      window.removeEventListener("scroll", handleScroll);
+    };
+  }, []);
+
+  useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if ((event.ctrlKey || event.metaKey) && event.key === "k") {
         event.preventDefault();
@@ -47,8 +63,6 @@ export function useHeaderState() {
     window.addEventListener("keydown", handleKeyDown);
 
     return () => {
-      window.clearTimeout(initialSyncId);
-      window.removeEventListener("scroll", handleScroll);
       window.removeEventListener("keydown", handleKeyDown);
     };
   }, [openSearch]);

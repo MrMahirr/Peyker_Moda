@@ -1,5 +1,4 @@
 import { ProductGridSkeleton } from "./ProductGridSkeleton";
-import { StorefrontHeaderSkeleton } from "./StorefrontHeaderSkeleton";
 
 export interface CatalogPageSkeletonProps {
   count?: number;
@@ -20,8 +19,6 @@ export function CatalogPageSkeleton({
       aria-busy="true"
       className="min-h-screen bg-stone-50 font-sans text-stone-900"
     >
-      <StorefrontHeaderSkeleton />
-
       <main
         id="main-content"
         tabIndex={-1}

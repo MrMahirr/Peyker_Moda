@@ -1,4 +1,4 @@
-import Image from "next/image";
+import { AppImage } from "@/components/ui/app-image";
 import { Button } from "@/components/ui/button";
 import { formatPrice } from "@/lib/utils";
 import { OrderItem } from "./types";
@@ -27,10 +27,11 @@ export function OrderItemsList({
             className="flex gap-4 rounded-lg border border-stone-100 p-3"
           >
             <div className="relative h-20 w-16 flex-shrink-0 overflow-hidden rounded-md bg-stone-100">
-              <Image
+              <AppImage
                 src={item.image}
                 alt={item.name}
                 fill
+                sizes="64px"
                 className="object-cover"
               />
             </div>
@@ -64,10 +65,11 @@ export function OrderItemsList({
       {items.map((item) => (
         <div key={`${orderId}-${item.id}`} className="flex gap-4 items-start">
           <div className="relative w-20 h-24 bg-stone-100 rounded-md overflow-hidden flex-shrink-0 border border-stone-100">
-            <Image
+            <AppImage
               src={item.image}
               alt={item.name}
               fill
+              sizes="80px"
               className="object-cover"
             />
           </div>

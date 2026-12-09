@@ -1,15 +1,22 @@
-import Image from "next/image";
+import { AppImage } from "@/components/ui/app-image";
 
 import { Badge } from "@/components/ui/badge";
 
 import { ProductCardProduct } from "./types";
 
+const DEFAULT_PRODUCT_IMAGE_SIZES = "(min-width: 1024px) 25vw, 50vw";
+
 type ProductImageAreaProps = {
   product: ProductCardProduct;
   isSale: boolean;
+  imageSizes?: string;
 };
 
-export function ProductImageArea({ product, isSale }: ProductImageAreaProps) {
+export function ProductImageArea({
+  product,
+  isSale,
+  imageSizes = DEFAULT_PRODUCT_IMAGE_SIZES,
+}: ProductImageAreaProps) {
   return (
     <div className="relative mb-4 aspect-[3/4] overflow-hidden rounded-md bg-stone-100">
       {product.tag && (
@@ -25,10 +32,11 @@ export function ProductImageArea({ product, isSale }: ProductImageAreaProps) {
       )}
 
       {product.image ? (
-        <Image
+        <AppImage
           src={product.image}
           alt={product.name}
           fill
+          sizes={imageSizes}
           className="object-cover transition-transform duration-700 group-hover:scale-105"
         />
       ) : (

@@ -1,7 +1,8 @@
 import Link from "next/link";
 import { ArrowRight } from "lucide-react";
 import { LegalDocumentPageView } from "@/components/legal";
-import { buildPageMetadata, LEGAL_LINKS } from "@/lib/site/siteConfig";
+import { buildPageMetadata } from "@/lib/seo/pageMetadata";
+import { LEGAL_LINKS } from "@/lib/site/siteConfig";
 
 export const revalidate = 60;
 

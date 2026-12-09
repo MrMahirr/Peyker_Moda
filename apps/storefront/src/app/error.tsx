@@ -4,7 +4,7 @@ import { useEffect } from "react";
 import Link from "next/link";
 import { AlertTriangle, Home, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { BRAND_CONFIG, LEGAL_LINKS } from "@/lib/site/siteConfig";
+import { LEGAL_LINKS } from "@/lib/site/siteConfig";
 
 interface ErrorPageProps {
   error: Error & { digest?: string };
@@ -17,22 +17,11 @@ export default function StorefrontError({ error, reset }: ErrorPageProps) {
   }, [error]);
 
   return (
-    <div className="flex min-h-screen flex-col bg-stone-50 font-sans text-stone-900 selection:bg-amber-200">
-      <header className="border-b border-stone-200/80 bg-white/90 backdrop-blur-sm">
-        <div className="container mx-auto flex h-[76px] items-center justify-center px-4 md:px-8">
-          <Link
-            href="/"
-            className="font-serif text-lg font-bold tracking-[0.22em] text-stone-900 transition-colors hover:text-amber-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500"
-          >
-            {BRAND_CONFIG.shortName}
-          </Link>
-        </div>
-      </header>
-
+    <div className="flex flex-1 flex-col bg-stone-50 font-sans text-stone-900 selection:bg-amber-200">
       <main
         id="main-content"
         tabIndex={-1}
-        className="container mx-auto flex flex-1 items-center justify-center px-4 py-16 outline-none md:px-8"
+        className="container mx-auto flex flex-1 items-center justify-center px-4 pb-16 pt-28 outline-none md:px-8"
       >
         <div
           role="alert"
@@ -73,6 +62,17 @@ export default function StorefrontError({ error, reset }: ErrorPageProps) {
             </Button>
           </div>
 
+          <p className="mt-6 text-xs text-stone-500">
+            Sorun devam ederse{" "}
+            <Link
+              href={LEGAL_LINKS.ILETISIM}
+              className="font-medium text-stone-700 underline underline-offset-4 hover:text-amber-700"
+            >
+              iletişim sayfamızdan
+            </Link>{" "}
+            bize ulaşabilirsiniz.
+          </p>
+
           {error.digest && (
             <p className="mt-8 border-t border-stone-100 pt-5 text-xs text-stone-500">
               Referans kodu:{" "}
@@ -83,19 +83,6 @@ export default function StorefrontError({ error, reset }: ErrorPageProps) {
           )}
         </div>
       </main>
-
-      <footer className="border-t border-stone-200/80 bg-white py-6 text-center text-xs text-stone-500">
-        <p>
-          Sorun devam ederse{" "}
-          <Link
-            href={LEGAL_LINKS.ILETISIM}
-            className="font-medium text-stone-700 underline underline-offset-4 hover:text-amber-700"
-          >
-            iletişim sayfamızdan
-          </Link>{" "}
-          bize ulaşabilirsiniz.
-        </p>
-      </footer>
     </div>
   );
 }

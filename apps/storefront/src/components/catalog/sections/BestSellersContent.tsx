@@ -1,6 +1,6 @@
 "use client";
 
-import Image from "next/image";
+import { AppImage } from "@/components/ui/app-image";
 import Link from "next/link";
 import { TrendingUp, Trophy } from "lucide-react";
 
@@ -67,10 +67,11 @@ export function BestSellersContent({
                       Numara
                     </span>
                   </div>
-                  <Image
+                  <AppImage
                     src={topThree[1].image}
                     alt={topThree[1].name}
                     fill
+                    sizes="(min-width: 1024px) 33vw, 100vw"
                     className="object-cover"
                   />
                   <div className="absolute inset-0 bg-black/10 transition-colors group-hover:bg-transparent" />
@@ -107,10 +108,11 @@ export function BestSellersContent({
                       Numara
                     </span>
                   </div>
-                  <Image
+                  <AppImage
                     src={topThree[0].image}
                     alt={topThree[0].name}
                     fill
+                    sizes="(min-width: 1024px) 33vw, 100vw"
                     className="object-cover"
                   />
                 </div>
@@ -141,10 +143,11 @@ export function BestSellersContent({
                       Numara
                     </span>
                   </div>
-                  <Image
+                  <AppImage
                     src={topThree[2].image}
                     alt={topThree[2].name}
                     fill
+                    sizes="(min-width: 1024px) 33vw, 100vw"
                     className="object-cover"
                   />
                   <div className="absolute inset-0 bg-black/10 transition-colors group-hover:bg-transparent" />

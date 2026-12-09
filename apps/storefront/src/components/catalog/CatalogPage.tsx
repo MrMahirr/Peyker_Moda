@@ -4,8 +4,6 @@ import { Suspense } from "react";
 import type * as React from "react";
 import { useSearchParams } from "next/navigation";
 
-import Footer from "@/components/layout/Footer";
-import Header from "@/components/layout/Header";
 import { ProductGridSkeleton } from "@/components/shared/states";
 
 import { CatalogHeader } from "./CatalogHeader";
@@ -150,7 +148,7 @@ export function CatalogPage({
   renderContent,
   emptyState,
   mainContainerClassName = "container mx-auto px-4 py-12 md:px-8",
-  pageClassName = "min-h-screen bg-stone-50 font-sans text-stone-900 selection:bg-amber-200",
+  pageClassName = "flex-1 bg-stone-50 font-sans text-stone-900 selection:bg-amber-200",
 }: CatalogPageProps) {
   const { headerData } = useCatalogHeader({ pageHeaderSlug });
 
@@ -173,8 +171,6 @@ export function CatalogPage({
 
   return (
     <div className={pageClassName}>
-      <Header />
-
       <main id="main-content" tabIndex={-1} className="outline-none">
         {allowCategoryQueryParam && !renderHero ? (
           <Suspense fallback={staticHero}>
@@ -235,8 +231,6 @@ export function CatalogPage({
           )}
         </div>
       </main>
-
-      <Footer />
     </div>
   );
 }

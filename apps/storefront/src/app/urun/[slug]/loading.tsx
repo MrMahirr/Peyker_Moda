@@ -1,5 +1,3 @@
-import { StorefrontHeaderSkeleton } from "@/components/shared/states";
-
 export default function ProductDetailLoading() {
   return (
     <div
@@ -7,8 +5,6 @@ export default function ProductDetailLoading() {
       aria-busy="true"
       className="min-h-screen bg-stone-50 font-sans text-stone-900"
     >
-      <StorefrontHeaderSkeleton />
-
       <main
         id="main-content"
         tabIndex={-1}

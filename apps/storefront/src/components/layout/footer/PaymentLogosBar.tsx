@@ -1,9 +1,9 @@
-import Image from "next/image";
+import { AppImage } from "@/components/ui/app-image";
 
 export function PaymentLogosBar() {
   return (
     <div className="flex items-center">
-      <Image
+      <AppImage
         src="/images/payment/logo_band_white.svg"
         alt="iyzico ile Öde, Mastercard, Visa, American Express ve Troy ile güvenli ödeme"
         width={456}

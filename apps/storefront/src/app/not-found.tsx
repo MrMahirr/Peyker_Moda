@@ -1,26 +1,19 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { ArrowRight, Home, PackageSearch, Search, Sparkles } from "lucide-react";
-import Footer from "@/components/layout/Footer";
-import Header from "@/components/layout/Header";
 import { Button } from "@/components/ui/button";
-import { BRAND_CONFIG, LEGAL_LINKS } from "@/lib/site/siteConfig";
+import { LEGAL_LINKS } from "@/lib/site/siteConfig";
 
+// Next 404 yanıtına kendi noindex etiketini ekler; burada ayrıca robots vermiyoruz.
 export const metadata: Metadata = {
-  title: `Sayfa bulunamadı | ${BRAND_CONFIG.name}`,
+  title: "Sayfa bulunamadı",
   description:
     "Aradığınız sayfa bulunamadı. Mağazamızda arama yapabilir veya yeni gelen koleksiyonlarımızı keşfedebilirsiniz.",
-  robots: {
-    index: false,
-    follow: false,
-  },
 };
 
 export default function NotFound() {
   return (
-    <div className="flex min-h-screen flex-col bg-stone-50 font-sans text-stone-900 selection:bg-amber-200">
-      <Header />
-
+    <div className="flex flex-1 flex-col bg-stone-50 font-sans text-stone-900 selection:bg-amber-200">
       <main
         id="main-content"
         tabIndex={-1}
@@ -119,8 +112,6 @@ export default function NotFound() {
           </nav>
         </div>
       </main>
-
-      <Footer />
     </div>
   );
 }

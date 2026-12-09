@@ -1,5 +1,3 @@
-export const dynamic = "force-dynamic";
-
 import type { MetadataRoute } from "next";
 import { storeApi, type Product } from "@/lib/api";
 import {
@@ -8,8 +6,19 @@ import {
 } from "@/lib/site/categoryRoutes";
 import { getSitemapInfoRoutes, SITE_URL } from "@/lib/site/siteConfig";
 
+export const revalidate = 3600;
+
+// API `getPaginationParams` üst sınırı 100 (Math.min(100, ...)); StoreProductQueryDto daha düşük üst sınır koymuyor.
 const SITEMAP_PRODUCT_PAGE_SIZE = 100;
 const SITEMAP_MAX_PAGES = 500;
+
+function parseValidDate(
+  value: string | Date | null | undefined,
+): Date | undefined {
+  if (!value) return undefined;
+  const date = value instanceof Date ? value : new Date(value);
+  return Number.isNaN(date.getTime()) ? undefined : date;
+}
 
 async function fetchAllSitemapProducts(): Promise<Product[]> {
   const allProducts: Product[] = [];
@@ -51,7 +60,6 @@ async function fetchAllSitemapProducts(): Promise<Product[]> {
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const sitemapItems: MetadataRoute.Sitemap = [];
   const seenUrls = new Set<string>();
-  const now = new Date();
 
   const pushEntry = (entry: MetadataRoute.Sitemap[number]) => {
     if (seenUrls.has(entry.url)) return;
@@ -72,7 +80,6 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   coreRoutes.forEach((route) => {
     pushEntry({
       url: `${SITE_URL}${route}`,
-      lastModified: now,
       changeFrequency: route === "" ? "daily" : "weekly",
       priority: route === "" ? 1.0 : 0.8,
     });
@@ -82,7 +89,6 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   getSitemapInfoRoutes().forEach((route) => {
     pushEntry({
       url: `${SITE_URL}${route}`,
-      lastModified: now,
       changeFrequency: "monthly",
       priority: 0.6,
     });
@@ -93,9 +99,10 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     const collections = await storeApi.getCollections();
     collections.forEach((collection) => {
       if (collection.slug) {
+        const lastModified = parseValidDate(collection.updatedAt);
         pushEntry({
           url: `${SITE_URL}${getCollectionHref(collection.slug)}`,
-          lastModified: now,
+          ...(lastModified ? { lastModified } : {}),
           changeFrequency: "weekly",
           priority: 0.75,
         });
@@ -105,14 +112,17 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     console.error("Sitemap: Koleksiyonlar çekilirken hata:", error);
   }
 
-  // 4. Categories (mapped to valid listing routes, not /koleksiyonlar/:slug)
+  // 4. Categories (yalnızca query içermeyen kanonik rota URL'leri)
   try {
     const categories = await storeApi.getCategories();
     categories.forEach((category) => {
       if (category.slug) {
+        const href = getCategoryHref(category.slug);
+        if (href.includes("?")) {
+          return;
+        }
         pushEntry({
-          url: `${SITE_URL}${getCategoryHref(category.slug)}`,
-          lastModified: now,
+          url: `${SITE_URL}${href}`,
           changeFrequency: "weekly",
           priority: 0.7,
         });
@@ -127,11 +137,14 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     const allProducts = await fetchAllSitemapProducts();
     allProducts.forEach((product) => {
       if (product.slug) {
+        const lastModified = parseValidDate(
+          product.updatedAt ?? product.createdAt,
+        );
         pushEntry({
           url: `${SITE_URL}/urun/${encodeURIComponent(product.slug)}`,
-          lastModified: new Date(product.createdAt || now),
-          changeFrequency: "daily",
-          priority: 0.9,
+          ...(lastModified ? { lastModified } : {}),
+          changeFrequency: "weekly",
+          priority: 0.8,
         });
       }
     });

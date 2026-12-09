@@ -13,8 +13,6 @@ import {
   useCatalogFilters,
   type CatalogDataSource,
 } from "@/components/catalog";
-import Footer from "@/components/layout/Footer";
-import Header from "@/components/layout/Header";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
@@ -97,9 +95,7 @@ export default function SearchPageContent() {
     (!error || products.length > 0);
 
   return (
-    <div className="min-h-screen bg-stone-50 font-sans text-stone-900">
-      <Header />
-
+    <div className="flex-1 bg-stone-50 font-sans text-stone-900">
       <main
         id="main-content"
         tabIndex={-1}
@@ -208,8 +204,6 @@ export default function SearchPageContent() {
           />
         )}
       </main>
-
-      <Footer />
     </div>
   );
 }

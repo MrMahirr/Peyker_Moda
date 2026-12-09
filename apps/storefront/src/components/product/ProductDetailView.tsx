@@ -2,8 +2,6 @@
 
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
-import Footer from "@/components/layout/Footer";
-import Header from "@/components/layout/Header";
 import { ProductPriceDisplay } from "@/components/shop/ProductPriceDisplay";
 import { useCustomerPricedProduct } from "@/hooks/useCustomerPricedData";
 import {
@@ -183,13 +181,11 @@ export function ProductDetailView({
   };
 
   return (
-    <div className="min-h-screen bg-stone-50 font-sans text-stone-900">
-      <Header />
-
+    <div className="flex-1 bg-stone-50 font-sans text-stone-900">
       <main
         id="main-content"
         tabIndex={-1}
-        className="container mx-auto px-4 py-8 outline-none md:px-8 md:py-16"
+        className="container mx-auto px-4 pt-28 pb-16 outline-none md:px-8 md:pt-32"
       >
         <ProductBreadcrumb
           category={pricedProduct.category}
@@ -258,8 +254,6 @@ export function ProductDetailView({
           </div>
         </div>
       </main>
-
-      <Footer />
     </div>
   );
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import { motion } from "framer-motion";
+import { m } from "framer-motion";
 import { Percent, Tag } from "lucide-react";
 
 import { AppImage } from "@/components/ui/app-image";
@@ -34,7 +34,7 @@ export function SaleHeroBanner({ headerData }: SaleHeroBannerProps) {
         </div>
       </div>
 
-      <motion.div
+      <m.div
         initial={{ opacity: 0, scale: 0.9 }}
         animate={{ opacity: 1, scale: 1 }}
         className="relative z-10 px-4 text-center text-white"
@@ -53,7 +53,7 @@ export function SaleHeroBanner({ headerData }: SaleHeroBannerProps) {
           {headerData?.subtitle ||
             "%50'ye varan indirimlerle favori parçalarınızı yakalayın!"}
         </p>
-      </motion.div>
+      </m.div>
     </div>
   );
 }

@@ -2,7 +2,7 @@
 
 import { AppImage } from "@/components/ui/app-image";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
-import { AnimatePresence, motion } from "framer-motion";
+import { AnimatePresence, m } from "framer-motion";
 import { ShoppingBag, X } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -81,7 +81,7 @@ export function VariantPickerModal({
         {isOpen && (
           <DialogPortal key={`variant-picker-portal-${product.id}`} forceMount>
             <DialogPrimitive.Overlay asChild forceMount>
-              <motion.div
+              <m.div
                 className="fixed inset-0 z-50 bg-stone-950/55 backdrop-blur-sm"
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
@@ -95,7 +95,7 @@ export function VariantPickerModal({
               onCloseAutoFocus={onCloseAutoFocus}
               className="fixed top-1/2 left-1/2 z-50 w-full max-w-[min(32rem,calc(100%-2rem))] -translate-x-1/2 -translate-y-1/2 focus:outline-none"
             >
-              <motion.div
+              <m.div
                 className="max-h-[90vh] w-full overflow-y-auto rounded-xl bg-white shadow-2xl"
                 initial={{ opacity: 0, y: 24, scale: 0.98 }}
                 animate={{ opacity: 1, y: 0, scale: 1 }}
@@ -205,7 +205,7 @@ export function VariantPickerModal({
                       : statusMessage || UNAVAILABLE_COMBINATION_MESSAGE}
                   </Button>
                 </div>
-              </motion.div>
+              </m.div>
             </DialogPrimitive.Content>
           </DialogPortal>
         )}

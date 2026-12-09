@@ -1,6 +1,6 @@
 "use client";
 
-import { motion } from "framer-motion";
+import { m } from "framer-motion";
 import { Trophy } from "lucide-react";
 
 import { AppImage } from "@/components/ui/app-image";
@@ -24,7 +24,7 @@ export function BestSellersHero({ headerData }: BestSellersHeroProps) {
       />
       <div className="absolute inset-0 bg-gradient-to-t from-[#1a1a1a] via-transparent to-transparent" />
 
-      <motion.div
+      <m.div
         initial={{ opacity: 0, scale: 0.9 }}
         animate={{ opacity: 1, scale: 1 }}
         transition={{ duration: 0.8 }}
@@ -43,7 +43,7 @@ export function BestSellersHero({ headerData }: BestSellersHeroProps) {
         <p className="mx-auto max-w-lg text-lg font-light text-stone-300 md:text-xl">
           {headerData?.subtitle || "En çok tercih edilen favori parçalar."}
         </p>
-      </motion.div>
+      </m.div>
     </div>
   );
 }

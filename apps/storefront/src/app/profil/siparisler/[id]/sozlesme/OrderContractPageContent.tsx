@@ -10,8 +10,6 @@ import {
   FileText,
   Loader2,
 } from "lucide-react";
-import Header from "@/components/layout/Header";
-import Footer from "@/components/layout/Footer";
 import { LegalDocument, LegalPrintButton } from "@/components/legal";
 import ProtectedRoute from "@/components/shared/ProtectedRoute";
 import { Button } from "@/components/ui/button";
@@ -211,8 +209,7 @@ export function OrderContractPageContent() {
 
   return (
     <ProtectedRoute>
-      <div className="min-h-screen bg-stone-50 font-sans text-stone-900 selection:bg-amber-200/70">
-        <Header />
+      <div className="flex-1 bg-stone-50 font-sans text-stone-900 selection:bg-amber-200/70">
         <main
           id="main-content"
           tabIndex={-1}
@@ -228,7 +225,6 @@ export function OrderContractPageContent() {
             </div>
           )}
         </main>
-        <Footer />
       </div>
     </ProtectedRoute>
   );

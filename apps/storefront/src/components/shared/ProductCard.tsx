@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { motion } from "framer-motion";
+import { m } from "framer-motion";
 
 import { useFavorites } from "@/lib/FavoritesContext";
 import { slideInUp } from "@/lib/utils";
@@ -29,7 +29,7 @@ export default function ProductCard({
   };
 
   return (
-    <motion.div
+    <m.div
       initial="hidden"
       whileInView="visible"
       viewport={{ once: true, margin: "-50px" }}
@@ -78,6 +78,6 @@ export default function ProductCard({
         onIncreaseQuantity={picker.increaseQuantity}
         onAddToCart={picker.addSelectedItemToCart}
       />
-    </motion.div>
+    </m.div>
   );
 }

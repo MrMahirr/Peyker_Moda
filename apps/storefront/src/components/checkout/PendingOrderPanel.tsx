@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { motion, useReducedMotion, type Variants } from "framer-motion";
+import { m, useReducedMotion, type Variants } from "framer-motion";
 import {
   AlertTriangle,
   ArrowRight,
@@ -64,7 +64,7 @@ export function PendingOrderPanel({
 
   if (isGuest && pendingOrder.sessionExpired) {
     return (
-      <motion.div
+      <m.div
         variants={shouldReduceMotion ? undefined : pendingCardVariants}
         initial={shouldReduceMotion ? false : "hidden"}
         animate="visible"
@@ -123,13 +123,13 @@ export function PendingOrderPanel({
             </Button>
           )}
         </div>
-      </motion.div>
+      </m.div>
     );
   }
 
   if (pendingOrder.checkError) {
     return (
-      <motion.div
+      <m.div
         variants={shouldReduceMotion ? undefined : pendingCardVariants}
         initial={shouldReduceMotion ? false : "hidden"}
         animate="visible"
@@ -203,12 +203,12 @@ export function PendingOrderPanel({
             <Link href={ordersHref}>{ordersLabel}</Link>
           </Button>
         </div>
-      </motion.div>
+      </m.div>
     );
   }
 
   return (
-    <motion.div
+    <m.div
       variants={shouldReduceMotion ? undefined : pendingCardVariants}
       initial={shouldReduceMotion ? false : "hidden"}
       animate="visible"
@@ -361,6 +361,6 @@ export function PendingOrderPanel({
           </div>
         )}
       </div>
-    </motion.div>
+    </m.div>
   );
 }

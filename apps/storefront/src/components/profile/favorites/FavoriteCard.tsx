@@ -3,7 +3,7 @@
 import type * as React from "react";
 import { AppImage } from "@/components/ui/app-image";
 import Link from "next/link";
-import { motion } from "framer-motion";
+import { m } from "framer-motion";
 import { ShoppingBag, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { calculateDiscount, formatPrice } from "@/lib/utils";
@@ -26,7 +26,7 @@ export function FavoriteCard({
     item.compareAtPrice !== undefined && item.compareAtPrice > item.price;
 
   return (
-    <motion.div
+    <m.div
       layout
       initial={{ opacity: 0, scale: 0.95 }}
       animate={{ opacity: 1, scale: 1 }}
@@ -99,6 +99,6 @@ export function FavoriteCard({
           </Button>
         </div>
       </div>
-    </motion.div>
+    </m.div>
   );
 }

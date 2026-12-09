@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { motion } from "framer-motion";
+import { m } from "framer-motion";
 import { AppImage } from "@/components/ui/app-image";
 
 export interface ProductGalleryProps {
@@ -20,7 +20,7 @@ export function ProductGallery({
 
   return (
     <div className="space-y-4">
-      <motion.div
+      <m.div
         key={selectedImage}
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
@@ -45,7 +45,7 @@ export function ProductGallery({
             %{discountPercent} İndirim
           </span>
         )}
-      </motion.div>
+      </m.div>
 
       {images.length > 1 && (
         <div className="flex gap-3">

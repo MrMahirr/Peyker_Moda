@@ -3,8 +3,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { ArrowLeft, Loader2 } from "lucide-react";
-import Header from "@/components/layout/Header";
-import Footer from "@/components/layout/Footer";
 import { CheckoutAlerts } from "@/components/checkout/CheckoutAlerts";
 import { CheckoutEmptyState } from "@/components/checkout/CheckoutEmptyState";
 import { CheckoutForm } from "@/components/checkout/CheckoutForm";
@@ -310,8 +308,7 @@ export function CheckoutPageContent() {
 
   if (pending.pendingCardOrder && showPendingPanel) {
     return (
-      <div className="min-h-screen bg-stone-50 font-sans text-stone-900">
-        <Header />
+      <div className="flex-1 bg-stone-50 font-sans text-stone-900">
         <main
           id="main-content"
           tabIndex={-1}
@@ -332,7 +329,6 @@ export function CheckoutPageContent() {
             onDismissGuestPending={pending.openDismissGuestDialog}
           />
         </main>
-        <Footer />
         {pendingDialog}
       </div>
     );
@@ -351,8 +347,7 @@ export function CheckoutPageContent() {
 
   if (step === "success") {
     return (
-      <div className="min-h-screen bg-stone-50 font-sans text-stone-900">
-        <Header />
+      <div className="flex-1 bg-stone-50 font-sans text-stone-900">
         <main
           id="main-content"
           tabIndex={-1}
@@ -365,7 +360,6 @@ export function CheckoutPageContent() {
             accountExists={guestAccountExists}
           />
         </main>
-        <Footer />
       </div>
     );
   }
@@ -384,8 +378,7 @@ export function CheckoutPageContent() {
     (turnstile.turnstileRequired && !turnstile.turnstileToken);
 
   return (
-    <div className="min-h-screen bg-stone-50 font-sans text-stone-900">
-      <Header />
+    <div className="flex-1 bg-stone-50 font-sans text-stone-900">
       <main
         id="main-content"
         tabIndex={-1}
@@ -502,7 +495,6 @@ export function CheckoutPageContent() {
           />
         </div>
       </main>
-      <Footer />
       {pendingDialog}
     </div>
   );

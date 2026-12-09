@@ -8,4 +8,3 @@ export {
   ProductGridSkeleton,
   type ProductGridSkeletonProps,
 } from "./ProductGridSkeleton";
-export { StorefrontHeaderSkeleton } from "./StorefrontHeaderSkeleton";

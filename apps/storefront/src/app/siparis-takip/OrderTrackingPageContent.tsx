@@ -2,10 +2,8 @@
 
 import { useEffect } from "react";
 import { useRouter } from "next/navigation";
-import { motion, useReducedMotion, type Variants } from "framer-motion";
+import { m, useReducedMotion, type Variants } from "framer-motion";
 import { AlertCircle, Loader2, ShieldCheck } from "lucide-react";
-import Header from "@/components/layout/Header";
-import Footer from "@/components/layout/Footer";
 import { OrderTrackingRequestForm } from "@/components/order-tracking/OrderTrackingRequestForm";
 import { OrderTrackingVerifyForm } from "@/components/order-tracking/OrderTrackingVerifyForm";
 import { TrackedOrderResultCard } from "@/components/order-tracking/TrackedOrderResultCard";
@@ -85,9 +83,7 @@ export function OrderTrackingPageContent() {
   }
 
   return (
-    <div className="min-h-screen bg-stone-50 font-sans text-stone-900">
-      <Header />
-
+    <div className="flex-1 bg-stone-50 font-sans text-stone-900">
       <main
         id="main-content"
         tabIndex={-1}
@@ -158,7 +154,7 @@ export function OrderTrackingPageContent() {
           )}
 
           {error && (
-            <motion.div
+            <m.div
               variants={shouldReduceMotion ? undefined : alertVariants}
               initial={shouldReduceMotion ? false : "hidden"}
               animate="visible"
@@ -170,7 +166,7 @@ export function OrderTrackingPageContent() {
                 aria-hidden="true"
               />
               <span>{error}</span>
-            </motion.div>
+            </m.div>
           )}
 
           {order ? (
@@ -217,8 +213,6 @@ export function OrderTrackingPageContent() {
           )}
         </div>
       </main>
-
-      <Footer />
     </div>
   );
 }

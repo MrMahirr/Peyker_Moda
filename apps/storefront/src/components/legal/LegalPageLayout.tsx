@@ -1,8 +1,6 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
 import { Calendar, ChevronRight } from "lucide-react";
-import Header from "@/components/layout/Header";
-import Footer from "@/components/layout/Footer";
 import {
   formatLegalVersionDate,
   getLegalRoutePath,
@@ -73,9 +71,7 @@ export function LegalPageLayout({
   const hasToc = tocItems.length > 0;
 
   return (
-    <div className="min-h-screen bg-stone-50 font-sans text-stone-900 selection:bg-amber-200/70">
-      <Header />
-
+    <div className="flex-1 bg-stone-50 font-sans text-stone-900 selection:bg-amber-200/70">
       <main id="main-content" tabIndex={-1} className="outline-none">
       {/* Editorial Header Band */}
       <div className="border-b border-stone-200/80 bg-white pt-28 pb-10 md:pt-32 md:pb-12">
@@ -171,8 +167,6 @@ export function LegalPageLayout({
         </div>
       </div>
       </main>
-
-      <Footer />
     </div>
   );
 }

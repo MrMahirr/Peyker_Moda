@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { AppImage } from "@/components/ui/app-image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { motion, AnimatePresence } from "framer-motion";
+import { m, AnimatePresence } from "framer-motion";
 import {
   Trash2,
   Plus,
@@ -20,8 +20,6 @@ import {
   AlertTriangle,
   RefreshCw,
 } from "lucide-react";
-import Header from "@/components/layout/Header";
-import Footer from "@/components/layout/Footer";
 import { useCompanyInfo } from "@/components/providers/CompanyInfoProvider";
 import { Button } from "@/components/ui/button";
 import { useConfirm } from "@/components/ui/confirm-dialog";
@@ -215,9 +213,7 @@ export function CartPageContent() {
     displayTotal === null;
 
   return (
-    <div className="min-h-screen bg-stone-50 font-sans text-stone-900 selection:bg-amber-200">
-      <Header />
-
+    <div className="flex-1 bg-stone-50 font-sans text-stone-900 selection:bg-amber-200">
       <main
         id="main-content"
         tabIndex={-1}
@@ -272,7 +268,7 @@ export function CartPageContent() {
                   const isAtMaxQty = item.quantity >= maxAllowedQty;
 
                   return (
-                    <motion.div
+                    <m.div
                       key={item.id}
                       layout
                       initial={{ opacity: 0, x: -20 }}
@@ -415,7 +411,7 @@ export function CartPageContent() {
                           </div>
                         </div>
                       )}
-                    </motion.div>
+                    </m.div>
                   );
                 })}
               </AnimatePresence>
@@ -633,7 +629,7 @@ export function CartPageContent() {
           </div>
         ) : (
           // --- BOŞ SEPET DURUMU ---
-          <motion.div
+          <m.div
             initial={{ opacity: 0, scale: 0.95 }}
             animate={{ opacity: 1, scale: 1 }}
             className="flex flex-col items-center justify-center py-20 text-center"
@@ -657,13 +653,11 @@ export function CartPageContent() {
                 Dön
               </Link>
             </Button>
-          </motion.div>
+          </m.div>
         )}
       </main>
 
       {confirmDialog}
-
-      <Footer />
     </div>
   );
 }

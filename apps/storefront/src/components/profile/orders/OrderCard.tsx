@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { motion, type Variants } from "framer-motion";
+import { m, type Variants } from "framer-motion";
 import { CreditCard, MapPin } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
@@ -83,7 +83,7 @@ export function OrderCard({ order, onOrderUpdated }: OrderCardProps) {
         onOpenChange={handleReturnDialogOpenChange}
         onSubmit={submitReturn}
       />
-      <motion.div
+      <m.div
         variants={orderCardVariants}
         initial="hidden"
         animate="visible"
@@ -182,7 +182,7 @@ export function OrderCard({ order, onOrderUpdated }: OrderCardProps) {
             />
           </div>
         </div>
-      </motion.div>
+      </m.div>
     </>
   );
 }

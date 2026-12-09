@@ -1,8 +1,6 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { CollectionLookbookView } from "@/components/catalog/sections/CollectionLookbookView";
-import Footer from "@/components/layout/Footer";
-import Header from "@/components/layout/Header";
 import { getCollectionForPage } from "@/lib/api/server/catalogData";
 import { buildBreadcrumbJsonLd, buildJsonLdGraph } from "@/lib/seo/jsonLd";
 import { serializeJsonLd } from "@/lib/seo/serializeJsonLd";
@@ -92,16 +90,14 @@ export default async function DynamicCollectionPage({
   ]);
 
   return (
-    <div className="min-h-screen bg-[#F8F5F2] font-sans text-stone-900 selection:bg-stone-300">
+    <div className="flex-1 bg-[#F8F5F2] font-sans text-stone-900 selection:bg-stone-300">
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: serializeJsonLd(jsonLd) }}
       />
-      <Header />
       <main id="main-content" tabIndex={-1} className="outline-none">
         <CollectionLookbookView slug={slug} collection={collection} />
       </main>
-      <Footer />
     </div>
   );
 }

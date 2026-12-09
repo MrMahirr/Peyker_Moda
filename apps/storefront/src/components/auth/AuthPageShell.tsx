@@ -1,9 +1,7 @@
 "use client";
 
 import type { ReactNode } from "react";
-import { motion } from "framer-motion";
-import Footer from "@/components/layout/Footer";
-import Header from "@/components/layout/Header";
+import { m } from "framer-motion";
 import { cn } from "@/lib/utils";
 
 interface AuthPageShellProps {
@@ -22,15 +20,13 @@ export function AuthPageShell({
   children,
 }: AuthPageShellProps) {
   return (
-    <div className="min-h-screen bg-stone-50 font-sans text-stone-900">
-      <Header />
-
+    <div className="flex-1 bg-stone-50 font-sans text-stone-900">
       <main
         id="main-content"
         tabIndex={-1}
         className="container mx-auto px-4 py-24 outline-none md:py-32"
       >
-        <motion.div
+        <m.div
           initial={{ opacity: 0, y: 20 }}
           animate={{ opacity: 1, y: 0 }}
           className={cn("mx-auto", maxWidth === "lg" ? "max-w-lg" : "max-w-md")}
@@ -50,10 +46,8 @@ export function AuthPageShell({
 
             {children}
           </div>
-        </motion.div>
+        </m.div>
       </main>
-
-      <Footer />
     </div>
   );
 }

@@ -2,8 +2,6 @@
 
 import type { RefObject } from "react";
 import Link from "next/link";
-import Footer from "@/components/layout/Footer";
-import Header from "@/components/layout/Header";
 import { Button } from "@/components/ui/button";
 import { PaidPreviousOrderBanner } from "./PendingOrderBanner";
 import type { PaidPreviousOrderNotice } from "./types";
@@ -22,8 +20,7 @@ export function CheckoutEmptyState({
   onDismissPaidPreviousOrder,
 }: CheckoutEmptyStateProps) {
   return (
-    <div className="min-h-screen bg-stone-50 font-sans text-stone-900">
-      <Header />
+    <div className="flex-1 bg-stone-50 font-sans text-stone-900">
       <main
         id="main-content"
         tabIndex={-1}
@@ -55,7 +52,6 @@ export function CheckoutEmptyState({
           </Button>
         </Link>
       </main>
-      <Footer />
     </div>
   );
 }

@@ -2,7 +2,7 @@
 
 import { useEffect, useRef } from "react";
 import { AppImage } from "@/components/ui/app-image";
-import { motion, useReducedMotion, type Variants } from "framer-motion";
+import { m, useReducedMotion, type Variants } from "framer-motion";
 import {
   CheckCircle,
   CheckCircle2,
@@ -96,7 +96,7 @@ export function TrackedOrderResultCard({
   };
 
   return (
-    <motion.div
+    <m.div
       variants={shouldReduceMotion ? undefined : resultCardVariants}
       initial={shouldReduceMotion ? false : "hidden"}
       animate="visible"
@@ -379,6 +379,6 @@ export function TrackedOrderResultCard({
           </Button>
         </div>
       </div>
-    </motion.div>
+    </m.div>
   );
 }

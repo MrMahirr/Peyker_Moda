@@ -2,6 +2,8 @@ import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import { Toaster } from "sonner";
 import { CookieConsentBanner, ConsentProvider } from "@/components/consent";
+import Footer from "@/components/layout/Footer";
+import Header from "@/components/layout/Header";
 import { CompanyInfoProvider } from "@/components/providers/CompanyInfoProvider";
 import { MotionProvider } from "@/components/providers/MotionProvider";
 import { getCompanyInfo } from "@/lib/api/companyService";
@@ -99,7 +101,11 @@ export default async function RootLayout({
               <AuthProvider>
                 <CartProvider>
                   <FavoritesProvider>
-                    {children}
+                    <Header />
+                    <div className="flex min-h-screen flex-col">
+                      {children}
+                      <Footer />
+                    </div>
                     <CookieConsentBanner />
                     <Toaster position="top-right" richColors />
                   </FavoritesProvider>

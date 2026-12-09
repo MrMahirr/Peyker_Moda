@@ -2,7 +2,7 @@
 
 import { AppImage } from "@/components/ui/app-image";
 import Link from "next/link";
-import { motion } from "framer-motion";
+import { m } from "framer-motion";
 import { ArrowDown, ArrowRight, Sparkles } from "lucide-react";
 
 import { EmptyState } from "@/components/shared/states";
@@ -42,7 +42,7 @@ export function CollectionLookbookView({
           <Sparkles className="h-64 w-64 text-white duration-[3s] motion-safe:animate-pulse" />
         </div>
 
-        <motion.div
+        <m.div
           initial="hidden"
           animate="visible"
           variants={slideInUp}
@@ -60,12 +60,12 @@ export function CollectionLookbookView({
               aria-hidden="true"
             />
           </div>
-        </motion.div>
+        </m.div>
       </div>
 
       {/* Editorial Intro */}
       <section className="mx-auto max-w-4xl px-4 py-24 text-center md:px-8">
-        <motion.div
+        <m.div
           initial={{ opacity: 0, y: 30 }}
           whileInView={{ opacity: 1, y: 0 }}
           viewport={{ once: true }}
@@ -77,7 +77,7 @@ export function CollectionLookbookView({
           <div
             className={`mx-auto h-1 w-24 rounded-full ${pricedCollection.accentColor}`}
           />
-        </motion.div>
+        </m.div>
       </section>
 
       {/* Product Lookbook */}
@@ -105,7 +105,7 @@ export function CollectionLookbookView({
               key={product.id}
               className={`mb-24 flex flex-col items-center gap-8 md:flex-row md:gap-20 ${index % 2 !== 0 ? "md:flex-row-reverse" : ""}`}
             >
-              <motion.div
+              <m.div
                 initial={{ opacity: 0, scale: 0.95 }}
                 whileInView={{ opacity: 1, scale: 1 }}
                 viewport={{ once: true, margin: "-100px" }}
@@ -128,9 +128,9 @@ export function CollectionLookbookView({
                 >
                   {(index + 1).toString().padStart(2, "0")}
                 </div>
-              </motion.div>
+              </m.div>
 
-              <motion.div
+              <m.div
                 initial={{ opacity: 0, x: index % 2 === 0 ? 50 : -50 }}
                 whileInView={{ opacity: 1, x: 0 }}
                 viewport={{ once: true, margin: "-100px" }}
@@ -164,7 +164,7 @@ export function CollectionLookbookView({
                     </Link>
                   </Button>
                 </div>
-              </motion.div>
+              </m.div>
             </div>
           ))
         )}

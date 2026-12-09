@@ -1,6 +1,6 @@
 import { AppImage } from "@/components/ui/app-image";
 import Link from "next/link";
-import { motion } from "framer-motion";
+import { m } from "framer-motion";
 import { ArrowRight } from "lucide-react";
 
 import { CollectionDisplay } from "./types";
@@ -14,7 +14,7 @@ type CollectionCardProps = {
 export function CollectionCard({ collection, index }: CollectionCardProps) {
   return (
     <Link href={getCollectionLink(collection.slug)}>
-      <motion.div
+      <m.div
         initial={{ opacity: 0, y: 50 }}
         whileInView={{ opacity: 1, y: 0 }}
         viewport={{ once: true }}
@@ -38,7 +38,7 @@ export function CollectionCard({ collection, index }: CollectionCardProps) {
             İncele <ArrowRight className="h-4 w-4" />
           </p>
         </div>
-      </motion.div>
+      </m.div>
     </Link>
   );
 }

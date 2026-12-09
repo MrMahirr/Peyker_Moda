@@ -1,7 +1,7 @@
 "use client";
 
 import type * as React from "react";
-import { motion } from "framer-motion";
+import { m } from "framer-motion";
 
 import { AppImage } from "@/components/ui/app-image";
 
@@ -31,7 +31,7 @@ export function CatalogHeader({
       />
       <div className="absolute inset-0 bg-gradient-to-t from-stone-900 to-transparent" />
 
-      <motion.div
+      <m.div
         initial={{ opacity: 0, y: 20 }}
         animate={{ opacity: 1, y: 0 }}
         className="relative z-10 px-4 text-center text-white"
@@ -52,7 +52,7 @@ export function CatalogHeader({
             {subtitle}
           </p>
         )}
-      </motion.div>
+      </m.div>
     </div>
   );
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import { AnimatePresence, motion } from "framer-motion";
+import { AnimatePresence, m } from "framer-motion";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { AddressForm } from "./addresses/AddressForm";
@@ -73,7 +73,7 @@ export default function AddressesContent() {
   }
 
   return (
-    <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }}>
+    <m.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }}>
       <AddressesHeader isFormOpen={isOpen} onAddClick={openCreateForm} />
 
       <AnimatePresence>
@@ -100,6 +100,6 @@ export default function AddressesContent() {
           onSetDefault={setDefaultAddress}
         />
       )}
-    </motion.div>
+    </m.div>
   );
 }

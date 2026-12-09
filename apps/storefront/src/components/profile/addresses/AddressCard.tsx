@@ -1,6 +1,6 @@
 "use client";
 
-import { motion } from "framer-motion";
+import { m } from "framer-motion";
 import { Building2, Check, Home, Pencil, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Address } from "./types";
@@ -19,7 +19,7 @@ export function AddressCard({
   onSetDefault,
 }: AddressCardProps) {
   return (
-    <motion.div
+    <m.div
       layout
       className={`bg-white rounded-xl p-5 shadow-sm border-2 transition-colors relative ${
         address.isDefault ? "border-amber-400" : "border-stone-100"
@@ -78,7 +78,7 @@ export function AddressCard({
           <Trash2 className="w-4 h-4" aria-hidden="true" />
         </Button>
       </div>
-    </motion.div>
+    </m.div>
   );
 }
 

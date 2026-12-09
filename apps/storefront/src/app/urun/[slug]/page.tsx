@@ -44,7 +44,7 @@ export async function generateMetadata({
     };
   }
 
-  const title = `${product.name} | ${BRAND_CONFIG.name}`;
+  const fullTitle = `${product.name} | ${BRAND_CONFIG.name}`;
   const description = buildMetaDescription(
     product.description,
     buildProductFallbackDescription(product.name),
@@ -69,13 +69,13 @@ export async function generateMetadata({
       };
 
   return {
-    title,
+    title: product.name,
     description,
     alternates: {
       canonical: canonicalPath,
     },
     openGraph: {
-      title,
+      title: fullTitle,
       description,
       url: toAbsoluteUrl(canonicalPath),
       siteName: BRAND_CONFIG.name,
@@ -85,7 +85,7 @@ export async function generateMetadata({
     },
     twitter: {
       card: "summary_large_image",
-      title,
+      title: fullTitle,
       description,
       images: [ogImageUrl],
     },

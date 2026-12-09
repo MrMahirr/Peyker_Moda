@@ -4,16 +4,13 @@ import { ArrowRight, Home, PackageSearch, Search, Sparkles } from "lucide-react"
 import Footer from "@/components/layout/Footer";
 import Header from "@/components/layout/Header";
 import { Button } from "@/components/ui/button";
-import { BRAND_CONFIG, LEGAL_LINKS } from "@/lib/site/siteConfig";
+import { LEGAL_LINKS } from "@/lib/site/siteConfig";
 
+// Next 404 yanıtına kendi noindex etiketini ekler; burada ayrıca robots vermiyoruz.
 export const metadata: Metadata = {
-  title: `Sayfa bulunamadı | ${BRAND_CONFIG.name}`,
+  title: "Sayfa bulunamadı",
   description:
     "Aradığınız sayfa bulunamadı. Mağazamızda arama yapabilir veya yeni gelen koleksiyonlarımızı keşfedebilirsiniz.",
-  robots: {
-    index: false,
-    follow: false,
-  },
 };
 
 export default function NotFound() {

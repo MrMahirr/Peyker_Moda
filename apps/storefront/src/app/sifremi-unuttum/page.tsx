@@ -1,14 +1,12 @@
-import type { Metadata } from "next";
+import { buildPageMetadata } from "@/lib/seo/pageMetadata";
 import { ForgotPasswordContent } from "./ForgotPasswordContent";
 
-export const metadata: Metadata = {
-  title: "Şifremi Unuttum | Peyker Moda",
+export const metadata = buildPageMetadata({
+  title: "Şifremi Unuttum",
   description: "Peyker Moda hesabınız için şifre sıfırlama bağlantısı isteyin.",
-  robots: {
-    index: false,
-    follow: false,
-  },
-};
+  path: "/sifremi-unuttum",
+  noindex: true,
+});
 
 export default function ForgotPasswordPage() {
   return <ForgotPasswordContent />;

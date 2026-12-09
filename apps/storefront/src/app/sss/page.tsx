@@ -6,8 +6,9 @@ import {
 } from "@/components/legal";
 import { getLegalDocument } from "@/lib/api/legalService";
 import { buildFaqJsonLdFromDocument } from "@/lib/legal";
+import { buildPageMetadata } from "@/lib/seo/pageMetadata";
 import { serializeJsonLd } from "@/lib/seo/serializeJsonLd";
-import { buildPageMetadata, LEGAL_LINKS } from "@/lib/site/siteConfig";
+import { LEGAL_LINKS } from "@/lib/site/siteConfig";
 
 export const revalidate = 60;
 

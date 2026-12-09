@@ -152,6 +152,16 @@ export const STOREFRONT_ACTIVE_IN_STOCK_VARIANT_WHERE = {
   stock: { gt: 0 },
 } as const satisfies Prisma.VariantWhereInput;
 
+export function toIsoDateString(
+  value: Date | string | null | undefined,
+): string | undefined {
+  if (!value) {
+    return undefined;
+  }
+  const date = value instanceof Date ? value : new Date(value);
+  return Number.isNaN(date.getTime()) ? undefined : date.toISOString();
+}
+
 const STOREFRONT_PRODUCT_BASE_SELECT = {
   id: true,
   name: true,
@@ -163,6 +173,7 @@ const STOREFRONT_PRODUCT_BASE_SELECT = {
   salePrice: true,
   images: true,
   createdAt: true,
+  updatedAt: true,
   category: { select: STOREFRONT_CATEGORY_SELECT },
 } as const satisfies Prisma.ProductSelect;
 

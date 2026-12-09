@@ -1,11 +1,15 @@
 import { CollectionData, Product } from "./types";
 
-type BackendProduct = Omit<Product, "price" | "compareAtPrice" | "stock"> & {
+type BackendProduct = Omit<
+  Product,
+  "price" | "compareAtPrice" | "stock" | "updatedAt"
+> & {
   price?: string | number;
   compareAtPrice?: string | number | null;
   basePrice?: string | number;
   salePrice?: string | number | null;
   stock?: string | number;
+  updatedAt?: string | Date | null;
 };
 
 const toNumber = (value: string | number | null | undefined): number => {
@@ -46,6 +50,13 @@ export const mapProduct = (product: unknown): Product => {
       }))
     : source.variants;
 
+  const updatedAt =
+    typeof source.updatedAt === "string"
+      ? source.updatedAt
+      : source.updatedAt instanceof Date
+        ? source.updatedAt.toISOString()
+        : undefined;
+
   return {
     ...source,
     price: apiPrice,
@@ -54,6 +65,7 @@ export const mapProduct = (product: unknown): Product => {
         ? apiCompareAtPrice
         : undefined,
     stock: Math.max(0, Math.floor(toNumber(source.stock))),
+    updatedAt,
     ...(mappedVariants !== undefined ? { variants: mappedVariants } : {}),
   };
 };

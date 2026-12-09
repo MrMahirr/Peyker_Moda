@@ -1,16 +1,14 @@
 import { Suspense } from "react";
-import type { Metadata } from "next";
 import { Loader2 } from "lucide-react";
+import { buildPageMetadata } from "@/lib/seo/pageMetadata";
 import { ResetPasswordContent } from "./ResetPasswordContent";
 
-export const metadata: Metadata = {
-  title: "Şifre Sıfırla | Peyker Moda",
+export const metadata = buildPageMetadata({
+  title: "Şifre Sıfırla",
   description: "Peyker Moda hesabınız için yeni şifre belirleyin.",
-  robots: {
-    index: false,
-    follow: false,
-  },
-};
+  path: "/sifre-sifirla",
+  noindex: true,
+});
 
 export default function ResetPasswordPage() {
   return (

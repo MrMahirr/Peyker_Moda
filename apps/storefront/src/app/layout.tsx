@@ -24,7 +24,10 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: `${BRAND_CONFIG.name} | Kadın Giyim & Aksesuar`,
+  title: {
+    default: `${BRAND_CONFIG.name} | Kadın Giyim & Aksesuar`,
+    template: `%s | ${BRAND_CONFIG.name}`,
+  },
   description: BRAND_CONFIG.description,
   keywords: "kadın giyim, elbise, aksesuar, moda, online alışveriş, peyker moda",
   icons: {

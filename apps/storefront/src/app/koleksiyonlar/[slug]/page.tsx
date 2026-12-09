@@ -34,7 +34,7 @@ export async function generateMetadata({
     };
   }
 
-  const title = `${collection.title} | ${BRAND_CONFIG.name}`;
+  const fullTitle = `${collection.title} | ${BRAND_CONFIG.name}`;
   const description = buildMetaDescription(
     collection.description,
     `${BRAND_CONFIG.name} ${collection.title} koleksiyonunu keşfedin.`,
@@ -46,13 +46,13 @@ export async function generateMetadata({
     : toAbsoluteUrl(BRAND_CONFIG.ogImagePath);
 
   return {
-    title,
+    title: collection.title,
     description,
     alternates: {
       canonical: canonicalPath,
     },
     openGraph: {
-      title,
+      title: fullTitle,
       description,
       url: toAbsoluteUrl(canonicalPath),
       siteName: BRAND_CONFIG.name,
@@ -67,7 +67,7 @@ export async function generateMetadata({
     },
     twitter: {
       card: "summary_large_image",
-      title,
+      title: fullTitle,
       description,
       images: [ogImageUrl],
     },

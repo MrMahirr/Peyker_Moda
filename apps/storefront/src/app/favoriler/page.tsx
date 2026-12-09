@@ -1,6 +1,13 @@
 import Header from "@/components/layout/Header";
 import Footer from "@/components/layout/Footer";
 import FavoritesContent from "@/components/profile/FavoritesContent";
+import { buildPageMetadata } from "@/lib/seo/pageMetadata";
+
+export const metadata = buildPageMetadata({
+  title: "Favorilerim",
+  path: "/favoriler",
+  noindex: true,
+});
 
 export default function FavoritesPage() {
     return (

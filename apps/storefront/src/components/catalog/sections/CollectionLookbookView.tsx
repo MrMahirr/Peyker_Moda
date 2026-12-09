@@ -1,6 +1,6 @@
 "use client";
 
-import Image from "next/image";
+import { AppImage } from "@/components/ui/app-image";
 import Link from "next/link";
 import { motion } from "framer-motion";
 import { ArrowDown, ArrowRight, Sparkles } from "lucide-react";
@@ -70,12 +70,13 @@ export function CollectionLookbookView({
       {/* Dynamic Hero Section */}
       <div className="relative flex h-screen w-full items-center justify-center overflow-hidden">
         <div className="absolute inset-0">
-          <Image
+          <AppImage
             src={collection.coverImage}
             alt={collection.title}
             fill
+            sizes="100vw"
             className="object-cover brightness-[0.6]"
-            priority
+            preload
           />
         </div>
 
@@ -153,13 +154,14 @@ export function CollectionLookbookView({
                 transition={{ duration: 0.8 }}
                 className="group relative h-[600px] w-full overflow-hidden shadow-xl md:h-[800px] md:w-1/2"
               >
-                <Image
+                <AppImage
                   src={
                     resolveProductImages(product.images)[0] ||
                     "/placeholder.svg"
                   }
                   alt={product.name}
                   fill
+                  sizes="(min-width: 768px) 50vw, 100vw"
                   className="object-cover transition-transform duration-[1.5s] group-hover:scale-110"
                 />
                 <div

@@ -2,6 +2,7 @@ export const dynamic = 'force-dynamic';
 import { Metadata } from 'next';
 import { storeApi } from '@/lib/api';
 import { serializeJsonLd } from '@/lib/seo/serializeJsonLd';
+import { BRAND_CONFIG, SITE_URL } from '@/lib/site/siteConfig';
 import { resolveProductImages } from '@/lib/utils';
 
 type Props = {
@@ -23,7 +24,7 @@ export async function generateMetadata(
   }
 
   const resolvedImages = resolveProductImages(product.images);
-  const imageUrl = resolvedImages[0] || 'https://peykermoda.com/og-image.png';
+  const imageUrl = resolvedImages[0] || `${SITE_URL}${BRAND_CONFIG.ogImagePath}`;
 
   return {
     title: `${product.name} | Peyker Moda`,

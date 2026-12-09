@@ -58,6 +58,7 @@ export default function HomePage() {
       <Header />
 
       <main id="main-content" tabIndex={-1} className="outline-none">
+        <h1 className="sr-only">Peyker Moda — Kadın Giyim ve Aksesuar</h1>
         <HeroSection />
 
         <CollectionsSection />

@@ -1,6 +1,6 @@
 "use client";
 
-import Image from "next/image";
+import { AppImage } from "@/components/ui/app-image";
 import { motion, useReducedMotion, type Variants } from "framer-motion";
 import { ArrowDown, Sparkles } from "lucide-react";
 
@@ -68,12 +68,13 @@ export function NewArrivalsHero() {
 
         {/* Sağ Taraf: Büyük Görsel */}
         <div className="relative h-[50vh] w-full md:h-full md:w-1/2">
-          <Image
+          <AppImage
             src="/peyker-moda-kapak1.png"
             alt="Yeni sezon moda koleksiyonu"
             fill
+            sizes="(min-width: 768px) 50vw, 100vw"
             className="object-cover"
-            priority
+            preload
           />
           <div className="absolute inset-0 bg-gradient-to-l from-transparent to-[#FDFBF7]/20 md:to-[#FDFBF7]" />
         </div>

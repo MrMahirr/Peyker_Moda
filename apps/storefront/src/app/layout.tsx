@@ -32,8 +32,7 @@ export const metadata: Metadata = {
   description: BRAND_CONFIG.description,
   keywords: "kadın giyim, elbise, aksesuar, moda, online alışveriş, peyker moda",
   icons: {
-    icon: BRAND_CONFIG.logoPath,
-    apple: BRAND_CONFIG.logoPath,
+    apple: "/apple-touch-icon.png",
   },
   metadataBase: new URL(SITE_URL),
   robots: {

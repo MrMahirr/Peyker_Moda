@@ -3,6 +3,7 @@
 import { motion } from "framer-motion";
 import { Percent, Tag } from "lucide-react";
 
+import { AppImage } from "@/components/ui/app-image";
 import type { CatalogPageHeaderData } from "../types";
 
 export interface SaleHeroBannerProps {
@@ -11,18 +12,18 @@ export interface SaleHeroBannerProps {
 
 export function SaleHeroBanner({ headerData }: SaleHeroBannerProps) {
   return (
-    <div
-      className="relative flex h-[40vh] items-center justify-center overflow-hidden bg-gradient-to-br from-rose-600 to-amber-500 transition-all duration-700"
-      style={
-        headerData?.imageUrl
-          ? {
-              backgroundImage: `url('${headerData.imageUrl}')`,
-              backgroundSize: "cover",
-              backgroundPosition: "center",
-            }
-          : undefined
-      }
-    >
+    <div className="relative flex h-[40vh] items-center justify-center overflow-hidden bg-gradient-to-br from-rose-600 to-amber-500 transition-all duration-700">
+      {headerData?.imageUrl && (
+        <AppImage
+          src={headerData.imageUrl}
+          alt=""
+          aria-hidden="true"
+          fill
+          sizes="100vw"
+          preload
+          className="object-cover object-center transition-all duration-700"
+        />
+      )}
       <div className="absolute inset-0 bg-stone-900/30" />
       <div aria-hidden="true" className="absolute inset-0 opacity-20">
         <div className="absolute left-10 top-10 text-9xl font-bold text-white/30">

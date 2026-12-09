@@ -1,6 +1,6 @@
 "use client";
 
-import Image from "next/image";
+import { AppImage } from "@/components/ui/app-image";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { AnimatePresence, motion } from "framer-motion";
 import { ShoppingBag, X } from "lucide-react";
@@ -126,10 +126,11 @@ export function VariantPickerModal({
 
                 <div className="grid gap-5 p-5 sm:grid-cols-[120px_1fr]">
                   <div className="relative aspect-[3/4] overflow-hidden rounded-lg bg-stone-100">
-                    <Image
+                    <AppImage
                       src={product.image}
                       alt={product.name}
                       fill
+                      sizes="(min-width: 640px) 120px, 100vw"
                       className="object-cover"
                     />
                   </div>

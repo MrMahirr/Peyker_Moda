@@ -36,8 +36,8 @@ export const BRAND_CONFIG = {
     "Zarafet ve modernliği buluşturan zamansız kadın giyim ve aksesuar koleksiyonları.",
   description:
     "Zarif kadın giyim, aksesuar ve en yeni moda trendleri. Güvenli ödeme ve kolay iade.",
-  logoPath: "/peykermodalogo.png",
-  ogImagePath: "/og-image.png",
+  logoPath: "/peykermoda-logo-512.png",
+  ogImagePath: "/og-image.jpg",
   locale: "tr_TR",
   twitterHandle: "@peykermoda",
 } as const;

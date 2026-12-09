@@ -1,6 +1,6 @@
 "use client";
 
-import Image from "next/image";
+import { AppImage } from "@/components/ui/app-image";
 import Link from "next/link";
 
 import { ProductSectionEmpty } from "@/components/home/products/ProductSectionEmpty";
@@ -60,10 +60,11 @@ export function NewArrivalsContent({
               href={`/urun/${product.slug || `product-${product.id}`}`}
               className="group relative block h-[600px] overflow-hidden focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 focus-visible:ring-offset-2"
             >
-              <Image
+              <AppImage
                 src={image}
                 alt={product.name}
                 fill
+                sizes="(min-width: 768px) 50vw, 100vw"
                 className="object-cover transition-transform duration-1000 group-hover:scale-105"
               />
               <div className="absolute inset-0 bg-black/20 transition-colors duration-500 group-hover:bg-black/40" />

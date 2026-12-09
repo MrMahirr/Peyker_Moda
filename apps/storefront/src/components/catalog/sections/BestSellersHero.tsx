@@ -3,6 +3,7 @@
 import { motion } from "framer-motion";
 import { Trophy } from "lucide-react";
 
+import { AppImage } from "@/components/ui/app-image";
 import type { CatalogPageHeaderData } from "../types";
 
 export interface BestSellersHeroProps {
@@ -12,11 +13,14 @@ export interface BestSellersHeroProps {
 export function BestSellersHero({ headerData }: BestSellersHeroProps) {
   return (
     <div className="relative flex h-[50vh] items-center justify-center overflow-hidden bg-[#1a1a1a]">
-      <div
-        className="absolute inset-0 bg-cover bg-center opacity-40 grayscale transition-all duration-700"
-        style={{
-          backgroundImage: `url('${headerData?.imageUrl || "/peyker-moda-kapak1.png"}')`,
-        }}
+      <AppImage
+        src={headerData?.imageUrl || "/peyker-moda-kapak1.png"}
+        alt=""
+        aria-hidden="true"
+        fill
+        sizes="100vw"
+        preload
+        className="object-cover object-center opacity-40 grayscale transition-all duration-700"
       />
       <div className="absolute inset-0 bg-gradient-to-t from-[#1a1a1a] via-transparent to-transparent" />
 

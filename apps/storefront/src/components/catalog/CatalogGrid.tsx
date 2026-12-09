@@ -17,6 +17,23 @@ import type { Product } from "@/lib/api";
 import { mapCatalogProductToCard } from "./mappers";
 import type { CatalogEmptyConfig } from "./types";
 
+function resolveGridImageSizes(gridClassName: string): string | undefined {
+  const hasLg3 = /\blg:grid-cols-3\b/.test(gridClassName);
+  const hasMd3 = /\bmd:grid-cols-3\b/.test(gridClassName);
+
+  if (hasLg3) {
+    return hasMd3
+      ? "(min-width: 768px) 33vw, 50vw"
+      : "(min-width: 1024px) 33vw, 50vw";
+  }
+
+  if (hasMd3) {
+    return "(min-width: 1024px) 25vw, (min-width: 768px) 33vw, 50vw";
+  }
+
+  return undefined;
+}
+
 export interface CatalogGridProps {
   products: Product[];
   loading: boolean;
@@ -26,6 +43,7 @@ export interface CatalogGridProps {
   onLoadMore?: () => void;
   onRetry: () => void;
   gridClassName?: string;
+  imageSizes?: string;
   skeletonCount?: number;
   mapProductToCard?: (product: Product, index: number) => ProductCardProduct;
   emptyState?: CatalogEmptyConfig;
@@ -44,6 +62,7 @@ export function CatalogGrid({
   onLoadMore,
   onRetry,
   gridClassName = "grid grid-cols-2 gap-x-6 gap-y-10 lg:grid-cols-3",
+  imageSizes,
   skeletonCount = 6,
   mapProductToCard = mapCatalogProductToCard,
   emptyState,
@@ -103,6 +122,8 @@ export function CatalogGrid({
     );
   }
 
+  const resolvedImageSizes = imageSizes ?? resolveGridImageSizes(gridClassName);
+
   return (
     <div aria-busy={loading || loadingMore || undefined}>
       <div className={gridClassName}>
@@ -111,6 +132,7 @@ export function CatalogGrid({
             <ProductCard
               key={product.id}
               product={mapProductToCard(product, index)}
+              imageSizes={resolvedImageSizes}
             />
           ))}
         </AnimatePresence>

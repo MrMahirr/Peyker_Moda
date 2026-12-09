@@ -3,6 +3,8 @@
 import type * as React from "react";
 import { motion } from "framer-motion";
 
+import { AppImage } from "@/components/ui/app-image";
+
 export interface CatalogHeaderProps {
   title: string;
   subtitle?: string;
@@ -18,9 +20,14 @@ export function CatalogHeader({
 }: CatalogHeaderProps) {
   return (
     <div className="relative flex h-[35vh] items-center justify-center overflow-hidden bg-stone-900">
-      <div
-        className="absolute inset-0 bg-cover bg-center opacity-40 transition-all duration-700"
-        style={{ backgroundImage: `url('${imageUrl}')` }}
+      <AppImage
+        src={imageUrl}
+        alt=""
+        aria-hidden="true"
+        fill
+        sizes="100vw"
+        preload
+        className="object-cover object-center opacity-40 transition-all duration-700"
       />
       <div className="absolute inset-0 bg-gradient-to-t from-stone-900 to-transparent" />
 

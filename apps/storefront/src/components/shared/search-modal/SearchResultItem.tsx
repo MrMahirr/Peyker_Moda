@@ -1,4 +1,4 @@
-import Image from "next/image";
+import { AppImage } from "@/components/ui/app-image";
 import Link from "next/link";
 import { ArrowRight } from "lucide-react";
 
@@ -19,10 +19,11 @@ export function SearchResultItem({ product, onClick }: SearchResultItemProps) {
       className="group flex items-center gap-4 rounded-xl p-3 transition-colors hover:bg-stone-50"
     >
       <div className="relative h-20 w-16 flex-shrink-0 overflow-hidden rounded-lg bg-stone-100">
-        <Image
+        <AppImage
           src={resolveProductImages(product.images)[0] || "/placeholder.svg"}
           alt={product.name}
           fill
+          sizes="64px"
           className="object-cover"
         />
       </div>

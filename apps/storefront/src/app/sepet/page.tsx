@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import Image from "next/image";
+import { AppImage } from "@/components/ui/app-image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
@@ -287,10 +287,11 @@ export default function CartPage() {
                       <div className="flex gap-5">
                         {/* Ürün Resmi */}
                         <div className="relative h-32 w-24 flex-shrink-0 overflow-hidden rounded-lg bg-stone-100 md:h-40 md:w-32">
-                          <Image
+                          <AppImage
                             src={item.image}
                             alt={item.name}
                             fill
+                            sizes="(min-width: 768px) 128px, 96px"
                             className="object-cover"
                           />
                         </div>

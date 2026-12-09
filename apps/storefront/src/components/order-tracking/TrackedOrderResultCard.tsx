@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import Image from "next/image";
+import { AppImage } from "@/components/ui/app-image";
 import { motion, useReducedMotion, type Variants } from "framer-motion";
 import {
   CheckCircle,
@@ -311,10 +311,11 @@ export function TrackedOrderResultCard({
                 >
                   {item.image && (
                     <div className="relative h-12 w-12 shrink-0 overflow-hidden rounded-lg bg-stone-100">
-                      <Image
+                      <AppImage
                         src={item.image}
                         alt={title}
                         fill
+                        sizes="48px"
                         className="object-cover"
                       />
                     </div>

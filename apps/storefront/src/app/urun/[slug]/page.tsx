@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useMemo, useRef } from "react";
 import { useParams } from "next/navigation";
-import Image from "next/image";
+import { AppImage } from "@/components/ui/app-image";
 import Link from "next/link";
 import { motion } from "framer-motion";
 import {
@@ -323,12 +323,13 @@ export default function ProductDetailPage() {
               className="relative aspect-[3/4] overflow-hidden rounded-2xl bg-stone-100"
             >
               {resolvedImages[selectedImage] ? (
-                <Image
+                <AppImage
                   src={resolvedImages[selectedImage]}
                   alt={product.name}
                   fill
+                  sizes="(min-width: 1024px) 50vw, 100vw"
                   className="object-cover"
-                  priority
+                  preload
                 />
               ) : (
                 <div className="flex h-full w-full items-center justify-center text-stone-500">
@@ -358,7 +359,13 @@ export default function ProductDetailPage() {
                         : "border-transparent hover:border-stone-300"
                     }`}
                   >
-                    <Image src={img} alt="" fill className="object-cover" />
+                    <AppImage
+                      src={img}
+                      alt=""
+                      fill
+                      sizes="80px"
+                      className="object-cover"
+                    />
                   </button>
                 ))}
               </div>

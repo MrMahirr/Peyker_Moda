@@ -1,4 +1,4 @@
-import Image from "next/image";
+import { AppImage } from "@/components/ui/app-image";
 import Link from "next/link";
 import { motion } from "framer-motion";
 import { ArrowRight } from "lucide-react";
@@ -21,10 +21,11 @@ export function CollectionCard({ collection, index }: CollectionCardProps) {
         transition={{ delay: index * 0.1, duration: 0.6 }}
         className="group relative h-[450px] cursor-pointer overflow-hidden rounded-lg"
       >
-        <Image
+        <AppImage
           src={collection.image}
           alt={collection.name}
           fill
+          sizes="(min-width: 1024px) 25vw, (min-width: 768px) 50vw, 100vw"
           className="object-cover transition-transform duration-1000 group-hover:scale-110"
         />
         <div className="absolute inset-0 bg-gradient-to-t from-stone-900/80 via-stone-900/20 to-transparent opacity-80 transition-opacity" />

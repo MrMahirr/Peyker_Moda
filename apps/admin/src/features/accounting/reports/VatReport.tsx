@@ -6,6 +6,7 @@ import type { VatRateBreakdown, VatReportLine } from '../types';
 import { formatCurrency } from '@/utils/formatters';
 import { Select } from '@/components/ui/Select';
 import { Button } from '@/components/ui/Button';
+import { getBusinessDateParts } from '@/utils/date';
 
 const YEAR_OPTIONS = [2024, 2025, 2026].map((y) => ({
     value: String(y),
@@ -13,7 +14,7 @@ const YEAR_OPTIONS = [2024, 2025, 2026].map((y) => ({
 }));
 
 export const VatReport = () => {
-    const [year, setYear] = useState(new Date().getFullYear());
+    const [year, setYear] = useState(() => getBusinessDateParts().year);
     const [lines, setLines] = useState<VatReportLine[]>([]);
     const [breakdown, setBreakdown] = useState<VatRateBreakdown[]>([]);
     const [loading, setLoading] = useState(true);

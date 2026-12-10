@@ -1,3 +1,4 @@
+import { formatDate } from '@/utils/date';
 import { Card, CardHeader } from '@/components/ui/Card';
 import { formatCurrency } from '@/utils/formatters';
 import type { Product } from '../services/products.service';
@@ -14,17 +15,6 @@ interface ProductDetailSidebarProps {
 const formatPrice = (value: number, currency = 'TRY') => {
   if (currency === 'TRY') return formatCurrency(value);
   return new Intl.NumberFormat('tr-TR', { style: 'currency', currency }).format(value);
-};
-
-const formatDate = (date?: string) => {
-  if (!date) return '-';
-  return new Date(date).toLocaleDateString('tr-TR', {
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
 };
 
 export const ProductDetailSidebar = ({
@@ -88,13 +78,13 @@ export const ProductDetailSidebar = ({
         <div className="flex items-center justify-between gap-4">
           <dt className="shrink-0 text-zinc-500">Oluşturma</dt>
           <dd className="font-medium text-zinc-900 tabular-nums text-right">
-            {formatDate(product.createdAt)}
+            {product.createdAt ? formatDate(product.createdAt, { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '-'}
           </dd>
         </div>
         <div className="flex items-center justify-between gap-4">
           <dt className="shrink-0 text-zinc-500">Güncelleme</dt>
           <dd className="font-medium text-zinc-900 tabular-nums text-right">
-            {formatDate(product.updatedAt)}
+            {product.updatedAt ? formatDate(product.updatedAt, { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '-'}
           </dd>
         </div>
       </dl>

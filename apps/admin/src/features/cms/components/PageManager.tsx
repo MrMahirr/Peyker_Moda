@@ -1,3 +1,4 @@
+import { formatDateTime } from '@/utils/date';
 import { useEffect, useState } from 'react';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
@@ -241,7 +242,7 @@ export const PageManager = () => {
                                     <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-zinc-400">
                                         <span className="break-all">Slug: {page.slug}</span>
                                         <span>
-                                            {new Date(page.updatedAt).toLocaleString('tr-TR')}
+                                            {formatDateTime(page.updatedAt)}
                                         </span>
                                     </div>
                                 </div>

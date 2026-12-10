@@ -1,3 +1,4 @@
+import { formatDate } from '@/utils/date';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { ColumnDef } from '@tanstack/react-table';
 import { DataGrid } from '@/components/shared/DataGrid';
@@ -129,7 +130,7 @@ export const ShipmentTracking = () => {
             meta: { hideBelow: 'lg' },
             cell: ({ row }) => (
                 <span className="text-[13px] text-zinc-500 whitespace-nowrap">
-                    {new Date(row.original.createdAt).toLocaleDateString('tr-TR')}
+                    {formatDate(row.original.createdAt)}
                 </span>
             ),
         },
@@ -220,7 +221,7 @@ export const ShipmentTracking = () => {
                                     </span>
                                     <span className="inline-flex items-center gap-1 shrink-0">
                                         <Calendar className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
-                                        {new Date(shipment.createdAt).toLocaleDateString('tr-TR')}
+                                        {formatDate(shipment.createdAt)}
                                     </span>
                                 </div>
                             </div>

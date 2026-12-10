@@ -1,3 +1,4 @@
+import { formatDateTime } from '@/utils/date';
 import type {
     ReturnPaymentMethod,
     ReturnSource,
@@ -56,7 +57,7 @@ export const getReturnSourceVariant = (source: ReturnSource): ReturnBadgeTone =>
 };
 
 export const formatReturnDate = (value: string) =>
-    new Date(value).toLocaleString('tr-TR', {
+    formatDateTime(value, {
         day: '2-digit',
         month: '2-digit',
         year: 'numeric',

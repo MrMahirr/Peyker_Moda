@@ -1,3 +1,4 @@
+import { formatDateTime } from '@/utils/date';
 import { useEffect, useState } from "react";
 import axios from "axios";
 import { ArrowLeftRight } from "lucide-react";
@@ -158,7 +159,7 @@ const PaymentModalContent = ({
               },
             ],
         ...(exchangeReturnIds.length > 0 ? { exchangeReturnIds } : {}),
-        notes: `POS Odeme - ${new Date().toLocaleString("tr-TR")}`,
+        notes: `POS Odeme - ${formatDateTime(new Date())}`,
       };
 
       const result = await posService.createSale(saleData);

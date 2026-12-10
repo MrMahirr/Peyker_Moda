@@ -1,3 +1,4 @@
+import { formatDate } from '../../../utils/date';
 import api from '../../../lib/axios';
 
 export interface ZReportData {
@@ -32,7 +33,7 @@ export const zReportService = {
             console.error('Z Report error:', error);
             // Hata durumunda en azından boş bir rapor dönsün ki sayfa çökmesin
             return {
-                date: new Date().toLocaleDateString('tr-TR', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' }),
+                date: formatDate(new Date(), { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' }),
                 reportNo: 'Z-UNKNOWN',
                 summary: { totalSales: 0, totalReturns: 0, netSales: 0, totalTax: 0, transactionCount: 0 },
                 payments: { cash: 0, creditCard: 0, other: 0 },

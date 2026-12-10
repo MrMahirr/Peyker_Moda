@@ -27,7 +27,7 @@ interface QueuedRequest {
     reject: (error: unknown) => void;
 }
 
-const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:3000/api';
+export const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:3000/api';
 const AUTH_EXCLUDED_PATHS = ['/auth/login', '/auth/refresh', '/auth/logout'];
 const AUTH_REFRESH_LOCK_NAME = 'auth-refresh';
 const REFRESH_TIMEOUT_MS = 12_000;

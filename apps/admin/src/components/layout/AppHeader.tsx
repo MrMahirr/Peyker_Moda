@@ -22,7 +22,7 @@ export const AppHeader = ({
           type="button"
           onClick={onToggleSidebar}
           aria-label="Menüyü aç/kapat"
-          className="h-10 w-10 -ml-1 inline-flex items-center justify-center rounded-lg hover:bg-zinc-100 text-zinc-500 hover:text-zinc-900 transition-colors shrink-0"
+          className="size-11 sm:size-10 -ml-1 inline-flex items-center justify-center rounded-lg hover:bg-zinc-100 text-zinc-500 hover:text-zinc-900 transition-colors shrink-0"
         >
           <Menu className="h-5 w-5" />
         </button>
@@ -43,7 +43,7 @@ export const AppHeader = ({
           type="button"
           onClick={onOpenMobileSearch}
           aria-label="Ara"
-          className="md:hidden h-10 w-10 inline-flex items-center justify-center rounded-xl hover:bg-zinc-100 text-zinc-500 hover:text-zinc-900 transition-colors"
+          className="md:hidden size-11 sm:size-10 inline-flex items-center justify-center rounded-xl hover:bg-zinc-100 text-zinc-500 hover:text-zinc-900 transition-colors"
         >
           <Search className="h-5 w-5" />
         </button>

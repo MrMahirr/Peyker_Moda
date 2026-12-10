@@ -1,3 +1,4 @@
+import { formatDate } from '@/utils/date';
 import type { Order, OrderPayment } from '../services/orders.service';
 import type { PaymentAttemptStatus } from '../types';
 
@@ -133,7 +134,7 @@ export const getOrderStatusSelectOptions = (order: Order) => {
 };
 
 export const formatOrderDate = (date: string) => {
-    return new Date(date).toLocaleDateString('tr-TR', {
+    return formatDate(date, {
         day: '2-digit',
         month: '2-digit',
         year: 'numeric',

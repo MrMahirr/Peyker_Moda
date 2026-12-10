@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
 import { DataGrid } from '@/components/shared/DataGrid';
 import { formatCurrency } from '@/utils/formatters';
+import { formatDate } from '@/utils/date';
 import { SalesTrendChart, type SalesChartPoint } from './SalesTrendChart';
 
 type KpiTone = 'blue' | 'emerald' | 'amber' | 'red';
@@ -94,7 +95,7 @@ export const SalesReport = () => {
             header: 'Tarih',
             cell: ({ row }) => (
                 <span className="font-medium text-zinc-800 whitespace-nowrap">
-                    {new Date(row.original.date).toLocaleDateString('tr-TR', {
+                    {formatDate(row.original.date, {
                         day: 'numeric',
                         month: 'long',
                         year: 'numeric',
@@ -141,9 +142,7 @@ export const SalesReport = () => {
 
     const periodText =
         stats?.period?.startDate && stats?.period?.endDate
-            ? `${new Date(stats.period.startDate).toLocaleDateString('tr-TR')} – ${new Date(
-                  stats.period.endDate,
-              ).toLocaleDateString('tr-TR')}`
+            ? `${formatDate(stats.period.startDate)} – ${formatDate(stats.period.endDate)}`
             : null;
 
     return (
@@ -223,7 +222,7 @@ export const SalesReport = () => {
                                 <div className="space-y-2.5">
                                     <div className="flex items-center justify-between gap-2">
                                         <span className="text-xs font-semibold text-zinc-700">
-                                            {new Date(item.date).toLocaleDateString('tr-TR', {
+                                            {formatDate(item.date, {
                                                 day: 'numeric',
                                                 month: 'long',
                                                 year: 'numeric',

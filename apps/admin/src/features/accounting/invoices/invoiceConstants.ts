@@ -1,3 +1,4 @@
+import { formatDate } from '@/utils/date';
 export const INVOICE_STATUS_MAP: Record<
     string,
     { label: string; variant: 'neutral' | 'info' | 'success' | 'error' }
@@ -9,5 +10,5 @@ export const INVOICE_STATUS_MAP: Record<
 };
 
 export const formatInvoiceDate = (date: string) => {
-    return new Date(date).toLocaleDateString('tr-TR');
+    return formatDate(date);
 };

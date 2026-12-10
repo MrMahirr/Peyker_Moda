@@ -1,3 +1,4 @@
+import { formatTime } from '@/utils/date';
 import { useState, useEffect } from "react";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
@@ -163,7 +164,7 @@ export const CashDrawer = ({ onSessionChange }: CashDrawerProps = {}) => {
             Aktif Kasa
           </span>
           <span className="text-xs font-medium text-zinc-500 tabular-nums">
-            Açılış: {new Date(session.openedAt).toLocaleTimeString("tr-TR")}
+            Açılış: {formatTime(session.openedAt)}
           </span>
         </div>
 

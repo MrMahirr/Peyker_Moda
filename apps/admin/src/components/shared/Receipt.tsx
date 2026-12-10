@@ -2,6 +2,7 @@ import { forwardRef, useEffect, useRef } from "react";
 import JsBarcode from "jsbarcode";
 import { DEFAULT_TAX_RATE, type TaxRateStatus } from "@/hooks/useTaxRate";
 import { formatCurrency } from "@/utils/formatters";
+import { formatDate, formatTime } from "@/utils/date";
 
 // PosContext'teki CartItem bu şekli sağlar (yapısal olarak uyumludur);
 // bileşen paylaşılan olduğu için POS context'ine bağımlı olmamalı.
@@ -173,8 +174,8 @@ export const Receipt = forwardRef<HTMLDivElement, ReceiptProps>(
           <div className="flex justify-between">
             <span>Tarih:</span>
             <span>
-              {date.toLocaleDateString("tr-TR")}{" "}
-              {date.toLocaleTimeString("tr-TR", {
+              {formatDate(date)}{" "}
+              {formatTime(date, {
                 hour: "2-digit",
                 minute: "2-digit",
               })}

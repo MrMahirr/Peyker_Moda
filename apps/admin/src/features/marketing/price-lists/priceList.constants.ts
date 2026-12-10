@@ -1,3 +1,4 @@
+import { businessDateTimeInputToIso, formatDate, toBusinessDateTimeInputValue } from '@/utils/date';
 import type {
     CreatePriceListDto,
     PriceList,
@@ -58,16 +59,14 @@ export const statusLabelMap: Record<PriceListEffectiveStatus, string> = {
 
 export const toDateTimeInputValue = (value: string): string => {
     const date = new Date(value);
-    const offset = date.getTimezoneOffset();
-    const localDate = new Date(date.getTime() - offset * 60000);
-    return localDate.toISOString().slice(0, 16);
+    return Number.isNaN(date.getTime()) ? '' : toBusinessDateTimeInputValue(date);
 };
 
-export const toIsoDateTime = (value: string): string => new Date(value).toISOString();
+export const toIsoDateTime = (value: string): string => businessDateTimeInputToIso(value);
 
 export const formatPriceListDate = (value?: string): string | null => {
     if (!value) return null;
-    return new Date(value).toLocaleDateString('tr-TR', {
+    return formatDate(value, {
         day: '2-digit',
         month: '2-digit',
         year: 'numeric',

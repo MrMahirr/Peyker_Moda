@@ -821,7 +821,7 @@ export class PaymentService {
     }
 
     let callbackAttempt: PaymentAttempt | null | undefined;
-    if (provider.key === 'paytr' && verification.reference) {
+    if (provider.callbackRequiresAttemptLookup && verification.reference) {
       callbackAttempt = await this.findPaymentAttempt(
         verification.reference,
         verification.conversationId,

@@ -66,7 +66,9 @@ export function createPaytrPaymentProvider(
     merchantId: configService.get<string>('PAYTR_MERCHANT_ID'),
     merchantKey: configService.get<string>('PAYTR_MERCHANT_KEY'),
     merchantSalt: configService.get<string>('PAYTR_MERCHANT_SALT'),
-    testMode: configService.get<boolean>('PAYTR_TEST_MODE'),
+    testMode:
+      configService.get<boolean>('PAYTR_TEST_MODE') ??
+      configService.get<string>('NODE_ENV') !== 'production',
     debugOn: configService.get<boolean>('PAYTR_DEBUG_ON'),
     maxInstallment: configService.get<number>('PAYTR_MAX_INSTALLMENT'),
     timeoutMs: readPaymentProviderTimeoutMs(configService),

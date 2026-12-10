@@ -52,6 +52,20 @@ describe('Environment Validation', () => {
     expect(result.PAYTR_DEBUG_ON).toBe(expected);
   });
 
+  it.each(['0', '1', '2', '12'])(
+    'accepts PAYTR_MAX_INSTALLMENT=%s',
+    (value) => {
+      const result = validate({ ...validConfig, PAYTR_MAX_INSTALLMENT: value });
+      expect(result.PAYTR_MAX_INSTALLMENT).toBe(Number(value));
+    },
+  );
+
+  it('rejects PAYTR_MAX_INSTALLMENT values outside 0-12', () => {
+    expect(() =>
+      validate({ ...validConfig, PAYTR_MAX_INSTALLMENT: '13' }),
+    ).toThrow('Invalid environment variables');
+  });
+
   it('should throw error if JWT_SECRET is missing', () => {
     const { JWT_SECRET, ...invalidConfig } = validConfig;
     expect(() => validate(invalidConfig)).toThrow(

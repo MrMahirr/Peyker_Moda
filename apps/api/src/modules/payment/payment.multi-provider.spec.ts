@@ -33,6 +33,7 @@ function createFakeProvider(
     key,
     label: key,
     callbackResponse,
+    callbackRequiresAttemptLookup: key === 'paytr',
     isConfigured: jest.fn().mockReturnValue(true),
     initializePayment: jest.fn().mockResolvedValue({
       status: 'SUCCESS',

@@ -97,6 +97,7 @@ export class PaytrPaymentProvider implements PaymentProvider {
   readonly key = PAYTR_PROVIDER_KEY;
   readonly label = 'PayTR';
   readonly callbackResponse = 'plain-ok';
+  readonly callbackRequiresAttemptLookup = true;
 
   private readonly logger = new Logger(PaytrPaymentProvider.name);
   private readonly merchantId: string;
@@ -113,53 +114,39 @@ export class PaytrPaymentProvider implements PaymentProvider {
   private readonly maxInstallment: string;
 
   constructor(config?: PaytrProviderConfig, fetcher: PaytrFetch = fetch) {
-    this.merchantId = (
-      config?.merchantId ??
-      process.env.PAYTR_MERCHANT_ID ??
-      ''
-    ).trim();
-    this.merchantKey = (
-      config?.merchantKey ??
-      process.env.PAYTR_MERCHANT_KEY ??
-      ''
-    ).trim();
-    this.merchantSalt = (
-      config?.merchantSalt ??
-      process.env.PAYTR_MERCHANT_SALT ??
-      ''
-    ).trim();
-    this.configured = Boolean(
-      this.merchantId && this.merchantKey && this.merchantSalt,
-    );
-    const timeout = Number(
-      config?.timeoutMs ?? process.env.PAYMENT_PROVIDER_TIMEOUT_MS,
-    );
+    this.merchantId = (config?.merchantId ?? '').trim();
+    this.merchantKey = (config?.merchantKey ?? '').trim();
+    this.merchantSalt = (config?.merchantSalt ?? '').trim();
+    const timeout = Number(config?.timeoutMs);
     this.timeoutMs =
       Number.isFinite(timeout) && timeout > 0
         ? Math.floor(timeout)
         : DEFAULT_TIMEOUT_MS;
-    this.testMode =
-      config?.testMode ??
-      parsePaytrBoolean(process.env.PAYTR_TEST_MODE) ??
-      process.env.NODE_ENV !== 'production';
-    this.debugOn =
-      config?.debugOn ?? parsePaytrBoolean(process.env.PAYTR_DEBUG_ON) ?? false;
-    const maxInstallment =
-      config?.maxInstallment ?? process.env.PAYTR_MAX_INSTALLMENT;
+    this.testMode = config?.testMode ?? true;
+    this.debugOn = config?.debugOn ?? false;
+    const maxInstallment = config?.maxInstallment;
     const parsedMaxInstallment = Number(maxInstallment);
     const hasInstallmentLimit =
       Number.isInteger(parsedMaxInstallment) &&
-      parsedMaxInstallment >= 2 &&
+      parsedMaxInstallment >= 0 &&
       parsedMaxInstallment <= 12;
+    const allowsInstallments = parsedMaxInstallment >= 2 && hasInstallmentLimit;
     this.noInstallment = String(
-      config?.noInstallment ?? (hasInstallmentLimit ? 0 : 1),
+      config?.noInstallment ?? (allowsInstallments ? 0 : 1),
     );
-    this.maxInstallment = hasInstallmentLimit
+    this.maxInstallment = allowsInstallments
       ? String(parsedMaxInstallment)
       : '0';
     this.okUrl = config?.okUrl ?? '';
     this.failUrl = config?.failUrl ?? this.okUrl;
     this.fetcher = fetcher;
+    this.configured = Boolean(
+      this.merchantId &&
+        this.merchantKey &&
+        this.merchantSalt &&
+        isValidUrl(this.okUrl) &&
+        isValidUrl(this.failUrl),
+    );
   }
 
   isConfigured(): boolean {
@@ -318,6 +305,7 @@ export class PaytrPaymentProvider implements PaymentProvider {
     const totalAmount = payload.total_amount || '';
     const signature = payload.hash || '';
     const paymentAmount = parseCents(payload.payment_amount);
+    // L4/L1 reddinde PayTR OK alamadığı için tekrar gönderir; alarm amaçlı bilinçli.
     if (
       !oid ||
       !status ||
@@ -379,8 +367,8 @@ export class PaytrPaymentProvider implements PaymentProvider {
       paidPrice: paidPrice === undefined ? undefined : paidPrice / 100,
       currency: normalizeCurrency(payload.currency),
       itemTransactions: success
-        // Taksitli tam iadede return_amount total_amount mı payment_amount mı — PayTR test modunda doğrulanmalı.
-        ? [{ itemId: oid, paymentTransactionId: oid, price: paidPrice / 100 }]
+        ? // Taksitli tam iadede return_amount total_amount mı payment_amount mı — PayTR test modunda doğrulanmalı.
+          [{ itemId: oid, paymentTransactionId: oid, price: paidPrice / 100 }]
         : undefined,
       errorMessage: success
         ? undefined
@@ -527,17 +515,12 @@ function safeBase64Equal(expected: string, actual: string): boolean {
   return left.length === right.length && crypto.timingSafeEqual(left, right);
 }
 
-function parsePaytrBoolean(value?: string): boolean | undefined {
-  if (value === undefined) return undefined;
-  switch (value.trim().toLowerCase()) {
-    case '1':
-    case 'true':
-      return true;
-    case '0':
-    case 'false':
-      return false;
-    default:
-      return undefined;
+function isValidUrl(value: string): boolean {
+  try {
+    new URL(value);
+    return true;
+  } catch {
+    return false;
   }
 }
 

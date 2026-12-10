@@ -156,6 +156,8 @@ export interface PaymentProvider {
    * - plain-ok: sunucudan sunucuya bildirim; yanıt düz metin `OK` (ör. PayTR)
    */
   readonly callbackResponse: 'redirect' | 'plain-ok';
+  /** Callback referansı ile ödeme denemesi önceden bulunmalıysa true. */
+  readonly callbackRequiresAttemptLookup?: boolean;
   isConfigured(): boolean;
   initializePayment(
     params: PaymentInitializeParams,

@@ -170,17 +170,11 @@ export const envSchema = z
       emptyStringToUndefined,
       z.string().optional(),
     ),
-    PAYTR_TEST_MODE: z.preprocess(
-      parsePaytrEnvBoolean,
-      z.boolean().optional(),
-    ),
-    PAYTR_DEBUG_ON: z.preprocess(
-      parsePaytrEnvBoolean,
-      z.boolean().optional(),
-    ),
+    PAYTR_TEST_MODE: z.preprocess(parsePaytrEnvBoolean, z.boolean().optional()),
+    PAYTR_DEBUG_ON: z.preprocess(parsePaytrEnvBoolean, z.boolean().optional()),
     PAYTR_MAX_INSTALLMENT: z.preprocess(
       emptyStringToUndefined,
-      z.coerce.number().int().min(2).max(12).optional(),
+      z.coerce.number().int().min(0).max(12).optional(),
     ),
     PAYMENT_PROVIDER_TIMEOUT_MS: z.preprocess(
       emptyStringToUndefined,

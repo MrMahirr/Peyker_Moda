@@ -76,6 +76,35 @@ function formBody(init: RequestInit): URLSearchParams {
 }
 
 describe('PaytrPaymentProvider', () => {
+  it.each([
+    ['okUrl', ''],
+    ['okUrl', 'not a url'],
+    ['failUrl', ''],
+    ['failUrl', 'not a url'],
+  ])('is unconfigured when %s is invalid', (field, value) => {
+    const provider = new PaytrPaymentProvider({
+      ...config,
+      [field]: value,
+    });
+    expect(provider.isConfigured()).toBe(false);
+  });
+
+  it.each([0, 1])(
+    'treats maxInstallment=%i as single payment',
+    async (limit) => {
+      const fetcher = jest
+        .fn()
+        .mockResolvedValue(fetchResponse({ status: 'success', token: 't' }));
+      await new PaytrPaymentProvider(
+        { ...config, maxInstallment: limit },
+        fetcher as unknown as typeof fetch,
+      ).initializePayment(initParams());
+      const form = formBody(fetcher.mock.calls[0][1] as RequestInit);
+      expect(form.get('no_installment')).toBe('1');
+      expect(form.get('max_installment')).toBe('0');
+    },
+  );
+
   it('creates token with the official hash order, basket format, cents, and compact merchant_oid', async () => {
     const fetcher = jest
       .fn()
@@ -191,7 +220,10 @@ describe('PaytrPaymentProvider', () => {
   });
 
   it('rejects malformed kuruş amounts, missing currency, and live callbacks marked as test', async () => {
-    const liveProvider = new PaytrPaymentProvider({ ...config, testMode: false });
+    const liveProvider = new PaytrPaymentProvider({
+      ...config,
+      testMode: false,
+    });
     const alarmSpy = jest.spyOn(Logger.prototype, 'error').mockImplementation();
     const oid = 'PM123';
     const payload = {
@@ -207,7 +239,9 @@ describe('PaytrPaymentProvider', () => {
       liveProvider.handleCallback({ payload, headers: {} }),
     ).resolves.toMatchObject({ status: 'FAILURE', invalidRequest: true });
     expect(alarmSpy).toHaveBeenCalledWith(
-      expect.stringContaining('ALARM: Canlı PayTR sağlayıcısına test ödemesi bildirildi'),
+      expect.stringContaining(
+        'ALARM: Canlı PayTR sağlayıcısına test ödemesi bildirildi',
+      ),
     );
     await expect(
       liveProvider.handleCallback({
@@ -292,11 +326,15 @@ describe('PaytrPaymentProvider', () => {
       config,
       fetcher as unknown as typeof fetch,
     );
-    await expect(provider.queryPayment({ reference: 'PM1' })).resolves.toMatchObject({
+    await expect(
+      provider.queryPayment({ reference: 'PM1' }),
+    ).resolves.toMatchObject({
       pending: true,
       status: 'FAILURE',
     });
-    await expect(provider.queryPayment({ reference: 'PM2' })).resolves.toMatchObject({
+    await expect(
+      provider.queryPayment({ reference: 'PM2' }),
+    ).resolves.toMatchObject({
       pending: true,
       status: 'FAILURE',
     });

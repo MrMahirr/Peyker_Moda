@@ -22,7 +22,11 @@ import {
 } from '@nestjs/swagger';
 import { UploadService } from './upload.service';
 import { createDiskMulterOptions } from './multer.config';
-import { UploadFolder, validateUploadFolder } from './upload.constants';
+import {
+  PUBLIC_UPLOAD_FOLDERS,
+  UploadFolder,
+  validatePublicUploadFolder,
+} from './upload.constants';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../../common/guards/roles.guard';
 import { Roles } from '../../common/decorators/roles.decorator';
@@ -65,7 +69,7 @@ export class UploadController {
         file: { type: 'string', format: 'binary' },
         folder: {
           type: 'string',
-          enum: Object.values(UploadFolder),
+          enum: Array.from(PUBLIC_UPLOAD_FOLDERS),
           default: UploadFolder.PRODUCTS,
         },
       },
@@ -81,7 +85,7 @@ export class UploadController {
   ) {
     let safeFolder: UploadFolder;
     try {
-      safeFolder = validateUploadFolder(folder, UploadFolder.PRODUCTS);
+      safeFolder = validatePublicUploadFolder(folder, UploadFolder.PRODUCTS);
     } catch (error) {
       removeTempFile(file?.path);
       throw error;
@@ -101,7 +105,7 @@ export class UploadController {
         files: { type: 'array', items: { type: 'string', format: 'binary' } },
         folder: {
           type: 'string',
-          enum: Object.values(UploadFolder),
+          enum: Array.from(PUBLIC_UPLOAD_FOLDERS),
           default: UploadFolder.PRODUCTS,
         },
       },
@@ -117,7 +121,7 @@ export class UploadController {
   ) {
     let safeFolder: UploadFolder;
     try {
-      safeFolder = validateUploadFolder(folder, UploadFolder.PRODUCTS);
+      safeFolder = validatePublicUploadFolder(folder, UploadFolder.PRODUCTS);
     } catch (error) {
       for (const file of files) {
         removeTempFile(file?.path);
@@ -132,7 +136,7 @@ export class UploadController {
   @ApiOperation({ summary: 'Dosya sil (id)' })
   @ApiResponse({ status: 200, description: 'File deleted successfully' })
   async deleteFile(@Param('id') id: string) {
-    return this.uploadService.deleteFile(id);
+    return this.uploadService.deletePublicFile(id);
   }
 
   @Delete(':folder/:filename')
@@ -142,7 +146,7 @@ export class UploadController {
     @Param('folder') folder: string,
     @Param('filename') filename: string,
   ) {
-    const safeFolder = validateUploadFolder(folder);
+    const safeFolder = validatePublicUploadFolder(folder);
     if (
       !filename ||
       filename.includes('..') ||

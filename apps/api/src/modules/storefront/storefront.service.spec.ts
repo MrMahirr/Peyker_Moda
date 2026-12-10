@@ -1440,7 +1440,7 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
       ).toEqual({
         email: 'ayse.yilmaz@example.com',
         phone: '905551112233',
-        lockKey: 'ayse.yilmaz@example.com|905551112233',
+        lockKeys: ['email:ayse.yilmaz@example.com', 'phone:905551112233'],
       });
 
       const callOrder: string[] = [];
@@ -1492,13 +1492,14 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
       });
 
       // Advisory lock called with normalised key
-      expect(tx.$executeRaw).toHaveBeenCalledTimes(1);
+      expect(tx.$executeRaw).toHaveBeenCalledTimes(2);
       const [sqlStrings, lockKeyArg] = tx.$executeRaw.mock.calls[0];
       expect(sqlStrings.join('?')).toContain('pg_advisory_xact_lock(hashtext(');
-      expect(lockKeyArg).toBe('ayse@example.com|05551112233');
+      expect(lockKeyArg).toBe('email:ayse@example.com');
 
       // Consistent lock order: identity lock -> lookup/create -> coupon lock -> stock
       expect(callOrder).toEqual([
+        'advisory_lock',
         'advisory_lock',
         'customer_lookup',
         'customer_lookup',

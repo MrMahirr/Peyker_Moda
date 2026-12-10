@@ -13,10 +13,7 @@ import type {
   ThrottlerModuleOptions,
   ThrottlerStorage,
 } from '@nestjs/throttler';
-import {
-  isLegacyUntypedRefreshTokenPayload,
-  isRefreshTokenPayload,
-} from '../auth.constants';
+import { isRefreshTokenPayload } from '../auth.constants';
 
 export const REFRESH_TOKEN_THROTTLER_NAME = 'refresh-token';
 export const REFRESH_TOKEN_THROTTLE_LIMIT = 10;
@@ -101,8 +98,7 @@ export class RefreshTokenThrottlerGuard extends ThrottlerGuard {
       if (
         typeof payload?.sub === 'string' &&
         payload.sub.length > 0 &&
-        (isRefreshTokenPayload(payload) ||
-          isLegacyUntypedRefreshTokenPayload(payload))
+        isRefreshTokenPayload(payload)
       ) {
         return payload.sub;
       }

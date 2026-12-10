@@ -16,9 +16,3 @@ export function isRefreshTokenPayload(
 ): boolean {
   return payload?.type === TOKEN_TYPE.REFRESH;
 }
-
-export function isLegacyUntypedRefreshTokenPayload(
-  payload: { type?: unknown } | null | undefined,
-): boolean {
-  return payload != null && payload.type === undefined;
-}

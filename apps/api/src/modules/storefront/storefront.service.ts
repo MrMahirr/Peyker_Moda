@@ -160,7 +160,7 @@ export interface CheckoutResponse {
 export interface NormalizedGuestIdentity {
   email: string | null;
   phone: string | null;
-  lockKey: string;
+  lockKeys: string[];
 }
 
 export function normalizeGuestIdentity(
@@ -173,7 +173,12 @@ export function normalizeGuestIdentity(
   return {
     email: normalizedEmail,
     phone: normalizedPhone,
-    lockKey: `${normalizedEmail ?? ''}|${normalizedPhone ?? ''}`,
+    lockKeys: [
+      normalizedEmail ? `email:${normalizedEmail}` : null,
+      normalizedPhone ? `phone:${normalizedPhone}` : null,
+    ]
+      .filter((key): key is string => key !== null)
+      .sort(),
   };
 }
 
@@ -2113,7 +2118,9 @@ export class StorefrontService {
         ) {
           const txWithRaw = tx as Prisma.TransactionClient;
           if (typeof txWithRaw.$executeRaw === 'function') {
-            await txWithRaw.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${guestIdentity.lockKey}))`;
+            for (const lockKey of guestIdentity.lockKeys) {
+              await txWithRaw.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${lockKey}))`;
+            }
           }
         }
 

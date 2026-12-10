@@ -112,6 +112,19 @@ describe('AccountingReportService (stored VAT snapshots & REFUND payments)', () 
     expect(prisma.setting.findUnique).not.toHaveBeenCalled();
   });
 
+  it('uses app.businessTimezone for business date keys', () => {
+    const utcService = new AccountingReportService(
+      prisma as unknown as PrismaService,
+      storage as unknown as AccountingStorageService,
+      taxSettingsService,
+      { get: jest.fn(() => 'UTC') } as never,
+    );
+    const instant = new Date('2026-01-01T22:30:00.000Z');
+
+    expect((utcService as any).getBusinessDateKey(instant)).toBe('2026-01-01');
+    expect((service as any).getBusinessDateKey(instant)).toBe('2026-01-02');
+  });
+
   it('returns stored closed Z report snapshot unchanged', async () => {
     const todayStr = formatBusinessDate(new Date());
     const snapshot = {

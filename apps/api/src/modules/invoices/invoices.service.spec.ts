@@ -53,6 +53,26 @@ describe('InvoicesService', () => {
     jest.spyOn(service, 'generatePdf').mockResolvedValue(undefined);
   });
 
+  it('uses app.businessTimezone for invoice date filters', async () => {
+    const invoiceModel = prisma.invoice as unknown as {
+      findMany: jest.Mock;
+      count: jest.Mock;
+    };
+    invoiceModel.findMany = jest.fn().mockResolvedValue([]);
+    invoiceModel.count = jest.fn().mockResolvedValue(0);
+    const configuredService = new InvoicesService(
+      prisma as unknown as PrismaService,
+      taxSettingsService,
+      { get: jest.fn(() => 'UTC') } as never,
+    );
+
+    await configuredService.findAll({ startDate: '2026-01-01' });
+
+    expect(invoiceModel.findMany.mock.calls[0][0].where.createdAt.gte).toEqual(
+      new Date('2026-01-01T00:00:00.000Z'),
+    );
+  });
+
   it('copies stored order taxRate and taxAmount without querying current tax setting', async () => {
     prisma.order.findUnique.mockResolvedValue({
       id: 'ord-snap-1',

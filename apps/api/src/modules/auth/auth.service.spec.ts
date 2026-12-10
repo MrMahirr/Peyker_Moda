@@ -307,39 +307,15 @@ describe('AuthService', () => {
       );
     });
 
-    it('allows a legacy untyped refresh token that exists in DB for one rotation and issues typed tokens', async () => {
+    it('rejects a legacy untyped refresh token that exists in DB', async () => {
       mockPrismaService.refreshToken.findUnique.mockResolvedValue(storedToken);
       mockJwtService.verify.mockReturnValue({ sub: mockUser.id });
       mockPrismaService.user.findUnique.mockResolvedValue(mockUser);
-      mockPrismaService.refreshToken.deleteMany
-        .mockResolvedValueOnce({ count: 1 })
-        .mockResolvedValueOnce({ count: 0 });
-      mockJwtService.sign
-        .mockReturnValueOnce('new-access-token')
-        .mockReturnValueOnce('new-refresh-token');
-      mockPrismaService.refreshToken.create.mockResolvedValue({});
-
-      const result = await service.refreshToken('valid-refresh-token');
-
-      expect(result).toEqual({
-        accessToken: 'new-access-token',
-        refreshToken: 'new-refresh-token',
-        expiresIn: 900,
-      });
-      expect(mockPrismaService.refreshToken.deleteMany).toHaveBeenNthCalledWith(
-        1,
-        {
-          where: { id: storedToken.id },
-        },
+      await expect(service.refreshToken('valid-refresh-token')).rejects.toThrow(
+        UnauthorizedException,
       );
-      expect(mockJwtService.sign).toHaveBeenNthCalledWith(
-        2,
-        expect.objectContaining({
-          sub: mockUser.id,
-          type: TOKEN_TYPE.REFRESH,
-        }),
-        expect.any(Object),
-      );
+      expect(mockPrismaService.user.findUnique).not.toHaveBeenCalled();
+      expect(mockPrismaService.refreshToken.deleteMany).not.toHaveBeenCalled();
     });
 
     it('throws UnauthorizedException when verified token has an unexpected type', async () => {

@@ -4,6 +4,7 @@ import {
   BadRequestException,
   Logger,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../../prisma/prisma.service';
 import { TaxSettingsService } from '../settings/tax-settings.service';
 import { CreateInvoiceDto } from './dto';
@@ -52,7 +53,17 @@ export class InvoicesService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly taxSettingsService: TaxSettingsService,
+    private readonly configService?: ConfigService,
   ) {}
+
+  private get businessTimezone(): string {
+    return (
+      this.configService?.get<string>(
+        'app.businessTimezone',
+        DEFAULT_BUSINESS_TIMEZONE,
+      ) ?? DEFAULT_BUSINESS_TIMEZONE
+    );
+  }
 
   async create(createInvoiceDto: CreateInvoiceDto) {
     const {
@@ -619,7 +630,7 @@ export class InvoicesService {
       where.createdAt = toBusinessDayRange(
         query.startDate,
         query.endDate,
-        DEFAULT_BUSINESS_TIMEZONE,
+        this.businessTimezone,
       );
     }
 
@@ -810,7 +821,7 @@ export class InvoicesService {
       .font('Roboto')
       .text(
         invoice.createdAt.toLocaleDateString('tr-TR', {
-          timeZone: DEFAULT_BUSINESS_TIMEZONE,
+          timeZone: this.businessTimezone,
         }),
         470,
         100,
@@ -1247,7 +1258,7 @@ export class InvoicesService {
     doc.fontSize(10).text(`İade Fatura No: IADE-${orderNumber}`);
     doc.text(
       `Tarih: ${new Date().toLocaleDateString('tr-TR', {
-        timeZone: DEFAULT_BUSINESS_TIMEZONE,
+        timeZone: this.businessTimezone,
       })}`,
     );
     doc.text(

@@ -18,7 +18,11 @@ import {
 } from '@aws-sdk/client-s3';
 import { PrismaService } from '../../prisma/prisma.service';
 import { removeTempFile } from '../../common/utils/file-signature.util';
-import { UploadFolder, validateUploadFolder } from './upload.constants';
+import {
+  UploadFolder,
+  validatePublicUploadFolder,
+  validateUploadFolder,
+} from './upload.constants';
 import * as path from 'path';
 import * as fs from 'fs';
 
@@ -246,6 +250,10 @@ export class UploadService implements OnModuleInit {
       throw new NotFoundException('Dosya bulunamadı');
     }
 
+    return this.deleteMedia(media);
+  }
+
+  private async deleteMedia(media: { id: string; key: string }) {
     try {
       // S3'ten sil
       await this.s3Client.send(
@@ -268,6 +276,19 @@ export class UploadService implements OnModuleInit {
         'Dosya silinirken bir hata oluştu',
       );
     }
+  }
+
+  async deletePublicFile(id: string) {
+    const media = await this.prisma.media.findUnique({
+      where: { id },
+    });
+
+    if (!media) {
+      throw new NotFoundException('Dosya bulunamadı');
+    }
+
+    validatePublicUploadFolder(media.folder);
+    return this.deleteMedia(media);
   }
 
   async deleteByKey(key: string) {

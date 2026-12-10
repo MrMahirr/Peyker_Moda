@@ -15,6 +15,6 @@ export function ToBoolean(): PropertyDecorator {
     if (raw === 'false' || raw === false) {
       return false;
     }
-    return undefined;
+    return raw;
   });
 }

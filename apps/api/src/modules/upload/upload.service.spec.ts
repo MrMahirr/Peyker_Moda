@@ -178,4 +178,21 @@ describe('UploadService', () => {
       expect(uploadServiceMock.deleteByKey).not.toHaveBeenCalled();
     });
   });
+
+  describe('deletePublicFile', () => {
+    it('rejects deleting a system folder media record by id', async () => {
+      const service = createService();
+      const prisma = (service as any).prisma;
+      prisma.media.findUnique.mockResolvedValue({
+        id: 'invoice-media',
+        folder: UploadFolder.INVOICES,
+      });
+      const deleteFile = jest.spyOn(service, 'deleteFile');
+
+      await expect(service.deletePublicFile('invoice-media')).rejects.toThrow(
+        BadRequestException,
+      );
+      expect(deleteFile).not.toHaveBeenCalled();
+    });
+  });
 });

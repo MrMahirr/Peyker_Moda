@@ -19,6 +19,18 @@ export const ALLOWED_UPLOAD_FOLDERS = new Set<string>(
   Object.values(UploadFolder),
 );
 
+export const PUBLIC_UPLOAD_FOLDERS = new Set<string>([
+  UploadFolder.PRODUCTS,
+  UploadFolder.COLLECTIONS,
+  UploadFolder.CATEGORIES,
+  UploadFolder.BANNERS,
+  UploadFolder.CMS,
+  UploadFolder.HOMEPAGE,
+  UploadFolder.PAGE_HEADERS,
+  UploadFolder.MEDIA,
+  UploadFolder.GENERAL,
+]);
+
 export function validateUploadFolder(
   folder: string | undefined,
   defaultFolder: UploadFolder = UploadFolder.GENERAL,
@@ -42,4 +54,17 @@ export function validateUploadFolder(
   }
 
   return trimmed as UploadFolder;
+}
+
+export function validatePublicUploadFolder(
+  folder: string | undefined,
+  defaultFolder: UploadFolder = UploadFolder.GENERAL,
+): UploadFolder {
+  const safeFolder = validateUploadFolder(folder, defaultFolder);
+  if (!PUBLIC_UPLOAD_FOLDERS.has(safeFolder)) {
+    throw new BadRequestException(
+      `Geçersiz yükleme klasörü: '${folder}'. İzin verilen klasörler: ${Array.from(PUBLIC_UPLOAD_FOLDERS).join(', ')}`,
+    );
+  }
+  return safeFolder;
 }

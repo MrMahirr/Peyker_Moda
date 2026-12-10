@@ -1,4 +1,6 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { getBusinessTimezone } from '../../common/utils';
 import {
   DEFAULT_DELIVERY_ESTIMATE,
   LEGAL_CONTRACTS_VERSION,
@@ -104,6 +106,8 @@ export function formatContractItemVariant(
 
 @Injectable()
 export class LegalDocumentBuilderService {
+  constructor(@Optional() private readonly configService?: ConfigService) {}
+
   buildBySlug(
     slug: LegalSlug,
     company: CompanyInfoFields,
@@ -112,7 +116,11 @@ export class LegalDocumentBuilderService {
     const seller = toCompanyInfoSellerSnapshot(company);
     switch (slug) {
       case 'mesafeli-satis-sozlesmesi':
-        return buildDistanceSalesContract(seller);
+        return buildDistanceSalesContract(
+          seller,
+          undefined,
+          getBusinessTimezone(this.configService),
+        );
       case 'on-bilgilendirme-formu':
         return buildPreInformationForm(seller);
       case 'iade-ve-degisim':
@@ -192,7 +200,11 @@ export class LegalDocumentBuilderService {
     const seller = toCompanyInfoSellerSnapshot(company);
     return {
       preInformation: buildPreInformationForm(seller, order),
-      distanceSales: buildDistanceSalesContract(seller, order),
+      distanceSales: buildDistanceSalesContract(
+        seller,
+        order,
+        getBusinessTimezone(this.configService),
+      ),
     };
   }
 

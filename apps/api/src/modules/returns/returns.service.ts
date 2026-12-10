@@ -1,8 +1,11 @@
+import { getBusinessTimezone } from '../../common/utils';
+import { ConfigService } from '@nestjs/config';
 import {
   BadRequestException,
   ForbiddenException,
   Injectable,
   Logger,
+  Optional,
   NotFoundException,
 } from '@nestjs/common';
 import {
@@ -30,7 +33,6 @@ import {
   CUSTOMER_RETURN_INELIGIBLE_STATUS_MESSAGE,
   CUSTOMER_RETURN_WINDOW_EXPIRED_MESSAGE,
   CreateRefundPaymentParams,
-  DEFAULT_BUSINESS_TIMEZONE,
   allocateProportionally,
   createPaginatedResult,
   createRefundPayment,
@@ -207,7 +209,13 @@ type OrderReturnSummary = {
 export class ReturnsService {
   private readonly logger = new Logger(ReturnsService.name);
 
-  constructor(private prisma: PrismaService) {}
+  constructor(
+    private prisma: PrismaService,
+    @Optional() private configService?: ConfigService,
+  ) {}
+  private get businessTimezone(): string {
+    return getBusinessTimezone(this.configService);
+  }
 
   async findAll(
     query: ReturnQueryDto,
@@ -279,7 +287,7 @@ export class ReturnsService {
       where.createdAt = toBusinessDayRange(
         query.dateFrom,
         query.dateTo,
-        DEFAULT_BUSINESS_TIMEZONE,
+        this.businessTimezone,
       );
     }
 

@@ -29,7 +29,8 @@ import type {
 
 export function buildDistanceSalesContract(
   company: CompanyInfoFields,
-  order?: LegalContractOrderContext,
+  order: LegalContractOrderContext | undefined,
+  businessTimezone: string,
 ): LegalDocument {
   const version = order?.version?.trim() || LEGAL_CONTRACTS_VERSION;
   const sellerName = fieldOrPlaceholder(
@@ -96,7 +97,7 @@ export function buildDistanceSalesContract(
         : []),
       {
         label: 'Elektronik Onay Zamanı',
-        value: [formatDateTimeTr(order.acceptedAt)],
+        value: [formatDateTimeTr(order.acceptedAt, businessTimezone)],
       },
       {
         label: 'Sözleşme Sürümü',

@@ -1,3 +1,4 @@
+import { getBusinessTimezone } from '../../common/utils';
 import {
   Injectable,
   NotFoundException,
@@ -27,7 +28,6 @@ import {
   createPaginatedResult,
   toBusinessDayRange,
   toCents,
-  DEFAULT_BUSINESS_TIMEZONE,
 } from '../../common/utils';
 import {
   TransactionType,
@@ -68,10 +68,7 @@ export class TransactionsService {
   }
 
   private get businessTimezone(): string {
-    return this.configService.get<string>(
-      'app.businessTimezone',
-      DEFAULT_BUSINESS_TIMEZONE,
-    );
+    return getBusinessTimezone(this.configService);
   }
 
   /**

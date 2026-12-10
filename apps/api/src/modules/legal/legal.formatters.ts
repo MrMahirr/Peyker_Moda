@@ -1,5 +1,5 @@
 import { DEFAULT_DELIVERY_ESTIMATE } from '../../common/constants/legal.constants';
-import { DEFAULT_BUSINESS_TIMEZONE, formatMoneyTr } from '../../common/utils';
+import { formatMoneyTr } from '../../common/utils';
 import type { CompanyInfoFields } from '../settings/company-info.service';
 import type {
   LegalBlock,
@@ -176,7 +176,10 @@ export function buildReturnShippingInlines(
   return inlines;
 }
 
-export function formatDateTimeTr(isoDate?: string): LegalInline {
+export function formatDateTimeTr(
+  isoDate: string | undefined,
+  timeZone: string,
+): LegalInline {
   if (!isoDate) {
     return placeholder('Onay Tarihi');
   }
@@ -186,7 +189,7 @@ export function formatDateTimeTr(isoDate?: string): LegalInline {
   }
   return text(
     parsed.toLocaleString('tr-TR', {
-      timeZone: DEFAULT_BUSINESS_TIMEZONE,
+      timeZone,
       day: '2-digit',
       month: '2-digit',
       year: 'numeric',

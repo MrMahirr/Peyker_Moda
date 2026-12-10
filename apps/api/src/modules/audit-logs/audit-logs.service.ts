@@ -1,15 +1,20 @@
-import { Injectable, Logger } from '@nestjs/common';
-import {
-  DEFAULT_BUSINESS_TIMEZONE,
-  toBusinessDayRange,
-} from '../../common/utils';
+import { getBusinessTimezone } from '../../common/utils';
+import { ConfigService } from '@nestjs/config';
+import { Injectable, Logger, Optional } from '@nestjs/common';
+import { toBusinessDayRange } from '../../common/utils';
 import { PrismaService } from '../../prisma/prisma.service';
 
 @Injectable()
 export class AuditLogsService {
   private readonly logger = new Logger(AuditLogsService.name);
 
-  constructor(private prisma: PrismaService) {}
+  constructor(
+    private prisma: PrismaService,
+    @Optional() private configService?: ConfigService,
+  ) {}
+  private get businessTimezone(): string {
+    return getBusinessTimezone(this.configService);
+  }
 
   async log(data: {
     userId?: string;
@@ -66,7 +71,7 @@ export class AuditLogsService {
       where.createdAt = toBusinessDayRange(
         query.startDate,
         query.endDate,
-        DEFAULT_BUSINESS_TIMEZONE,
+        this.businessTimezone,
       );
     }
 

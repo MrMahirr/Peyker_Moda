@@ -114,6 +114,7 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
     };
     variant: { updateMany: jest.Mock };
     $executeRaw: jest.Mock;
+    $queryRaw: jest.Mock;
   };
   let prisma: {
     variant: { findFirst: jest.Mock; findMany: jest.Mock };
@@ -198,6 +199,7 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
         updateMany: jest.fn().mockResolvedValue({ count: 1 }),
       },
       $executeRaw: jest.fn().mockResolvedValue(1),
+      $queryRaw: jest.fn().mockResolvedValue([]),
     };
 
     prisma = {
@@ -1492,14 +1494,19 @@ describe('StorefrontService - listing/detail/cart/checkout pricing, group price 
       });
 
       // Advisory lock called with normalised key
-      expect(tx.$executeRaw).toHaveBeenCalledTimes(2);
-      const [sqlStrings, lockKeyArg] = tx.$executeRaw.mock.calls[0];
-      expect(sqlStrings.join('?')).toContain('pg_advisory_xact_lock(hashtext(');
-      expect(lockKeyArg).toBe('email:ayse@example.com');
+      expect(tx.$executeRaw).toHaveBeenCalledTimes(1);
+      const [sqlStrings, lockKeysArg] = tx.$executeRaw.mock.calls[0];
+      const lockSql = sqlStrings.join('?');
+      expect(lockSql).toContain('SELECT pg_advisory_xact_lock(h)');
+      expect(lockSql).toContain('SELECT DISTINCT hashtext(k) AS h');
+      expect(lockSql).toMatch(/ORDER BY\s+h/);
+      expect(lockKeysArg).toEqual([
+        'email:ayse@example.com',
+        'phone:05551112233',
+      ]);
 
       // Consistent lock order: identity lock -> lookup/create -> coupon lock -> stock
       expect(callOrder).toEqual([
-        'advisory_lock',
         'advisory_lock',
         'customer_lookup',
         'customer_lookup',

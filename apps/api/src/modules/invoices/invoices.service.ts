@@ -1,8 +1,10 @@
+import { getBusinessTimezone } from '../../common/utils';
 import {
   Injectable,
   NotFoundException,
   BadRequestException,
   Logger,
+  Optional,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -10,7 +12,6 @@ import { TaxSettingsService } from '../settings/tax-settings.service';
 import { CreateInvoiceDto } from './dto';
 import { InvoiceStatus } from '@prisma/client';
 import {
-  DEFAULT_BUSINESS_TIMEZONE,
   PDF_FONT_BOLD,
   PDF_FONT_REGULAR,
   allocateProportionally,
@@ -53,16 +54,11 @@ export class InvoicesService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly taxSettingsService: TaxSettingsService,
-    private readonly configService?: ConfigService,
+    @Optional() private readonly configService?: ConfigService,
   ) {}
 
   private get businessTimezone(): string {
-    return (
-      this.configService?.get<string>(
-        'app.businessTimezone',
-        DEFAULT_BUSINESS_TIMEZONE,
-      ) ?? DEFAULT_BUSINESS_TIMEZONE
-    );
+    return getBusinessTimezone(this.configService);
   }
 
   async create(createInvoiceDto: CreateInvoiceDto) {

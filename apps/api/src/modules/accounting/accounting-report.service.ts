@@ -1,3 +1,4 @@
+import { getBusinessTimezone } from '../../common/utils';
 import { Injectable, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
@@ -9,7 +10,6 @@ import {
   TransactionType,
 } from '@prisma/client';
 import {
-  DEFAULT_BUSINESS_TIMEZONE,
   REVENUE_CHARGE_PAYMENT_WHERE,
   REVENUE_PAYMENT_WHERE,
   REVENUE_REFUND_PAYMENT_WHERE,
@@ -60,12 +60,7 @@ export class AccountingReportService {
   ) {}
 
   private get businessTimezone(): string {
-    return (
-      this.configService?.get<string>(
-        'app.businessTimezone',
-        DEFAULT_BUSINESS_TIMEZONE,
-      ) ?? DEFAULT_BUSINESS_TIMEZONE
-    );
+    return getBusinessTimezone(this.configService);
   }
 
   async getZReport(period: string = 'daily') {

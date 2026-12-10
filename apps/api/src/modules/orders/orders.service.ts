@@ -1,3 +1,5 @@
+import { getBusinessTimezone } from '../../common/utils';
+import { ConfigService } from '@nestjs/config';
 import {
   Injectable,
   NotFoundException,
@@ -16,7 +18,6 @@ import {
   AddPaymentDto,
 } from './dto';
 import {
-  DEFAULT_BUSINESS_TIMEZONE,
   DEFAULT_TAX_RATE,
   allocateOrderVat,
   getPaginationParams,
@@ -115,7 +116,17 @@ export class OrdersService {
     private readonly paymentService?: PaymentService,
     @Optional()
     private readonly auditLogsService?: AuditLogsService,
+    @Optional()
+    private readonly configService?: ConfigService,
   ) {}
+
+  private get businessTimezone(): string {
+    return getBusinessTimezone(this.configService);
+  }
+
+  private formatOrderNoteTimestamp(date: Date): string {
+    return date.toLocaleString('tr-TR', { timeZone: this.businessTimezone });
+  }
 
   private async getCurrentTaxRate(): Promise<number> {
     if (this.taxSettingsService) {
@@ -185,8 +196,8 @@ export class OrdersService {
         cargoProvider: cargoProvider,
         cargoTrackingCode: cargoTrackingCode,
         notes: order.notes
-          ? `${order.notes}\n[${new Date().toLocaleString('tr-TR')}] Sipariş kargoya verildi: ${cargoProvider} - ${cargoTrackingCode}`
-          : `[${new Date().toLocaleString('tr-TR')}] Sipariş kargoya verildi: ${cargoProvider} - ${cargoTrackingCode}`,
+          ? `${order.notes}\n[${this.formatOrderNoteTimestamp(new Date())}] Sipariş kargoya verildi: ${cargoProvider} - ${cargoTrackingCode}`
+          : `[${this.formatOrderNoteTimestamp(new Date())}] Sipariş kargoya verildi: ${cargoProvider} - ${cargoTrackingCode}`,
       },
     });
 
@@ -285,7 +296,7 @@ export class OrdersService {
       where.createdAt = toBusinessDayRange(
         query.startDate,
         query.endDate,
-        DEFAULT_BUSINESS_TIMEZONE,
+        this.businessTimezone,
       );
     }
 
@@ -593,7 +604,7 @@ export class OrdersService {
       }
 
       const nextNotes = updateStatusDto.note
-        ? `${order.notes || ''}\n[${new Date().toLocaleString('tr-TR')}] ${updateStatusDto.note}`
+        ? `${order.notes || ''}\n[${this.formatOrderNoteTimestamp(new Date())}] ${updateStatusDto.note}`
         : order.notes;
 
       const paymentsForOrder = order.payments ?? [];
@@ -1093,7 +1104,7 @@ export class OrdersService {
           );
         }
 
-        const nextNotes = `${order.notes || ''}\n[İPTAL - ${new Date().toLocaleString('tr-TR')}] ${reason || 'Belirtilmedi'}`;
+        const nextNotes = `${order.notes || ''}\n[İPTAL - ${this.formatOrderNoteTimestamp(new Date())}] ${reason || 'Belirtilmedi'}`;
 
         const cancelResult = await tx.order.updateMany({
           where: {
@@ -1313,7 +1324,7 @@ export class OrdersService {
         }
 
         const now = new Date();
-        const nextNotes = `${order.notes ? `${order.notes}\n` : ''}[${config.noteLabel} - ${now.toLocaleString('tr-TR')}] ${config.noteText}`;
+        const nextNotes = `${order.notes ? `${order.notes}\n` : ''}[${config.noteLabel} - ${this.formatOrderNoteTimestamp(now)}] ${config.noteText}`;
 
         const cancelResult = await tx.order.updateMany({
           where: {

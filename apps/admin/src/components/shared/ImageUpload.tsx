@@ -155,7 +155,7 @@ export function ImageUpload({
                                     </span>
                                 </div>
                             )}
-                            <div className="absolute top-2 right-2 z-10 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100 motion-safe:transition-opacity flex flex-col gap-2">
+                            <div className="absolute top-2 right-2 z-10 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100 motion-safe:transition-opacity flex flex-col gap-2 [@media(hover:none)]:sm:opacity-100">
                                 <Button
                                     type="button"
                                     variant="destructive"

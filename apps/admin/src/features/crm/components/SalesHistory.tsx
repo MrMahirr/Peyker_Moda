@@ -1,3 +1,4 @@
+import { formatDateTime } from '@/utils/date';
 import { useEffect, useState } from 'react';
 import type { ColumnDef } from '@tanstack/react-table';
 import { useNavigate } from 'react-router-dom';
@@ -37,7 +38,7 @@ const mapOrders = (orders: RawCustomerOrder[]): SaleRecord[] =>
     orders.map((order) => ({
         id: order.orderNumber || order.id,
         orderId: order.id,
-        date: new Date(order.createdAt).toLocaleString('tr-TR'),
+        date: formatDateTime(order.createdAt),
         total: order.totalAmount || order.total || 0,
         items: order._count?.items || order.items?.length || 0,
         status: order.status || 'PENDING',

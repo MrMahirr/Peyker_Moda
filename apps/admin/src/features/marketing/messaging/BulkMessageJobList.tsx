@@ -1,3 +1,4 @@
+import { formatDateTime } from '@/utils/date';
 import { Badge } from '@/components/ui/Badge';
 import { Mail } from 'lucide-react';
 import type { BulkMessageJob, MessagingChannel } from '../services/messaging.service';
@@ -75,7 +76,7 @@ export const BulkMessageJobList = ({ jobs }: BulkMessageJobListProps) => {
                                         </div>
                                     </div>
                                     <div className="text-xs text-zinc-400 sm:text-right shrink-0">
-                                        <p>{new Date(job.createdAt).toLocaleString('tr-TR')}</p>
+                                        <p>{formatDateTime(job.createdAt)}</p>
                                         <p>{job.requestedByName ?? 'Sistem'}</p>
                                     </div>
                                 </div>

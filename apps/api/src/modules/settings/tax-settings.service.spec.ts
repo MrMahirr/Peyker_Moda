@@ -154,7 +154,14 @@ describe('TaxSettingsService', () => {
       expect(prisma.$transaction).toHaveBeenCalledTimes(2);
     });
 
-    it.each([-1, 101, 18.5, Number.NaN, Number.POSITIVE_INFINITY, '20' as unknown as number])(
+    it.each([
+      -1,
+      101,
+      18.5,
+      Number.NaN,
+      Number.POSITIVE_INFINITY,
+      '20' as unknown as number,
+    ])(
       'rejects invalid taxRate %p with BadRequestException without writing to DB',
       async (invalidRate) => {
         await expect(service.setTaxRate(invalidRate)).rejects.toThrow(

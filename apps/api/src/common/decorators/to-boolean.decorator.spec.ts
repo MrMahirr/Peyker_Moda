@@ -49,14 +49,19 @@ describe('ToBoolean decorator with ValidationPipe (enableImplicitConversion)', (
     expect(result.isFeatured).toBe(false);
   });
 
-  it('returns undefined when query values are omitted or non-boolean strings', async () => {
+  it('keeps invalid query values for @IsBoolean validation and leaves omitted values undefined', async () => {
     const pipe = createPipe();
+    await expect(
+      pipe.transform(
+        { isActive: '', inStock: 'invalid' },
+        queryMeta(ProductQueryDto),
+      ),
+    ).rejects.toMatchObject({ status: 400 });
 
     const result = (await pipe.transform(
-      { isActive: '', inStock: 'invalid' },
+      {},
       queryMeta(ProductQueryDto),
     )) as ProductQueryDto;
-
     expect(result.isActive).toBeUndefined();
     expect(result.inStock).toBeUndefined();
     expect(result.isFeatured).toBeUndefined();

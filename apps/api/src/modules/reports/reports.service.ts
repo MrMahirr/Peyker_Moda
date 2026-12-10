@@ -1,10 +1,10 @@
+import { getBusinessTimezone } from '../../common/utils';
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { PaymentKind } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { ReportPeriod } from './dto/reports.dto';
 import {
-  DEFAULT_BUSINESS_TIMEZONE,
   REVENUE_PAYMENT_WHERE,
   daysInCalendarMonth,
   endOfBusinessDay,
@@ -24,10 +24,7 @@ export class ReportsService {
   ) {}
 
   private get businessTimezone(): string {
-    return this.configService.get<string>(
-      'app.businessTimezone',
-      DEFAULT_BUSINESS_TIMEZONE,
-    );
+    return getBusinessTimezone(this.configService);
   }
 
   private getDateRange(

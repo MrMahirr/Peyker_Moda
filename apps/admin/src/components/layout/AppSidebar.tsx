@@ -96,7 +96,7 @@ const SidebarContent = ({ isExpanded, showCloseButton, onCloseMobile }: SidebarC
             type="button"
             onClick={onCloseMobile}
             aria-label="Menüyü kapat"
-            className="h-10 w-10 -mr-2 inline-flex items-center justify-center rounded-xl text-zinc-500 hover:text-zinc-900 hover:bg-zinc-100 transition-colors"
+            className="size-11 sm:size-10 -mr-2 inline-flex items-center justify-center rounded-xl text-zinc-500 hover:text-zinc-900 hover:bg-zinc-100 transition-colors"
           >
             <X className="h-5 w-5" />
           </button>

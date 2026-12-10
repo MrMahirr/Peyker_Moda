@@ -15,11 +15,7 @@ import {
   DEFAULT_JWT_REFRESH_EXPIRES_IN,
 } from '../../config/env.validation';
 import { RegisterDto } from './dto';
-import {
-  TOKEN_TYPE,
-  isLegacyUntypedRefreshTokenPayload,
-  isRefreshTokenPayload,
-} from './auth.constants';
+import { TOKEN_TYPE, isRefreshTokenPayload } from './auth.constants';
 
 export const DEFAULT_JWT_EXPIRES_IN_SECONDS = 900; // 15m
 export const DEFAULT_JWT_REFRESH_EXPIRES_IN_SECONDS = 7 * 24 * 60 * 60; // 7d
@@ -303,8 +299,7 @@ export class AuthService {
       );
       if (
         payload?.sub !== storedToken.userId ||
-        (!isRefreshTokenPayload(payload) &&
-          !isLegacyUntypedRefreshTokenPayload(payload))
+        !isRefreshTokenPayload(payload)
       ) {
         throw new UnauthorizedException(
           'Geçersiz veya süresi dolmuş refresh token',

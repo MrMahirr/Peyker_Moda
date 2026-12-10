@@ -1,8 +1,7 @@
-import { Injectable } from '@nestjs/common';
-import {
-  DEFAULT_BUSINESS_TIMEZONE,
-  diffBusinessCalendarDays,
-} from '../../common/utils';
+import { getBusinessTimezone } from '../../common/utils';
+import { ConfigService } from '@nestjs/config';
+import { Injectable, Optional } from '@nestjs/common';
+import { diffBusinessCalendarDays } from '../../common/utils';
 import { OPEN_CHECK_STATUSES } from './accounting.constants';
 import {
   AccountingCheck,
@@ -15,6 +14,10 @@ import {
 
 @Injectable()
 export class AccountingDuePaymentService {
+  constructor(@Optional() private readonly configService?: ConfigService) {}
+  private get businessTimezone(): string {
+    return getBusinessTimezone(this.configService);
+  }
   fromChecks(checks: AccountingCheck[]): AccountingDuePayment[] {
     return checks
       .filter((check) => OPEN_CHECK_STATUSES.includes(check.status))
@@ -70,7 +73,7 @@ export class AccountingDuePaymentService {
     const diffDays = diffBusinessCalendarDays(
       new Date(),
       dueDate,
-      DEFAULT_BUSINESS_TIMEZONE,
+      this.businessTimezone,
     );
 
     if (diffDays > 0) {

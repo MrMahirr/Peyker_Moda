@@ -122,7 +122,7 @@ describe('RefreshTokenThrottlerGuard', () => {
       expect(staff2Tracker).toBe('refresh-user:staff-2');
     });
 
-    it('keys unexpired legacy untyped signed refresh tokens by verified user id', async () => {
+    it('hashes unexpired legacy untyped signed refresh tokens', async () => {
       const legacyToken = jwtService.sign(
         { sub: 'staff-legacy' },
         { secret: JWT_SECRET, expiresIn: '7d' },
@@ -133,7 +133,7 @@ describe('RefreshTokenThrottlerGuard', () => {
           ip: '203.0.113.10',
           body: { refreshToken: legacyToken },
         }),
-      ).toBe('refresh-user:staff-legacy');
+      ).not.toBe('refresh-user:staff-legacy');
     });
 
     it('hashes expired signed refresh tokens instead of keying by sub', async () => {

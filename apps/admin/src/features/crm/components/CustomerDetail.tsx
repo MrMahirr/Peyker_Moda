@@ -1,3 +1,4 @@
+import { formatDate } from '@/utils/date';
 import { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { Badge } from '@/components/ui/Badge';
@@ -21,13 +22,6 @@ import { CustomerOverviewTab } from './CustomerOverviewTab';
 import { SalesHistory } from './SalesHistory';
 
 type DetailTab = 'overview' | 'orders';
-
-const formatDate = (date: string) =>
-    new Date(date).toLocaleDateString('tr-TR', {
-        day: '2-digit',
-        month: 'long',
-        year: 'numeric',
-    });
 
 export const CustomerDetail = () => {
     const { id } = useParams<{ id: string }>();
@@ -140,7 +134,7 @@ export const CustomerDetail = () => {
         );
     }
 
-    const formattedCreatedAt = formatDate(customer.createdAt);
+    const formattedCreatedAt = formatDate(customer.createdAt, { day: '2-digit', month: 'long', year: 'numeric' });
     const tabs: TabStripItem<DetailTab>[] = [
         { id: 'overview', label: 'Genel Bilgiler', icon: User },
         { id: 'orders', label: `Satış Geçmişi (${customer.orderCount || 0})`, icon: ShoppingBag },

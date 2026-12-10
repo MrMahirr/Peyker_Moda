@@ -95,7 +95,9 @@ export function buildReturnPolicy(company: CompanyInfoFields): LegalDocument {
                   'Hesabınızdaki “Profilim → Siparişlerim” bölümünden ilgili sipariş için iade talebi oluşturun veya ',
                 ),
                 email,
-                text(' e-posta adresine sipariş numaranızla bildirim gönderin.'),
+                text(
+                  ' e-posta adresine sipariş numaranızla bildirim gönderin.',
+                ),
               ],
               [
                 text(

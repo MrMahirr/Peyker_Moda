@@ -63,4 +63,7 @@ linkedin-assets/
 
 # API çalışma zamanı artıkları
 apps/api/logs*
-apps/api/uploads/invoices/
+apps/api/uploads/
+
+# TypeScript artımlı derleme çıktıları
+*.tsbuildinfo

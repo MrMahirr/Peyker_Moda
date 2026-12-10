@@ -29,7 +29,8 @@ import type {
 
 export function buildDistanceSalesContract(
   company: CompanyInfoFields,
-  order?: LegalContractOrderContext,
+  order: LegalContractOrderContext | undefined,
+  businessTimezone: string,
 ): LegalDocument {
   const version = order?.version?.trim() || LEGAL_CONTRACTS_VERSION;
   const sellerName = fieldOrPlaceholder(
@@ -96,7 +97,7 @@ export function buildDistanceSalesContract(
         : []),
       {
         label: 'Elektronik Onay Zamanı',
-        value: [formatDateTimeTr(order.acceptedAt)],
+        value: [formatDateTimeTr(order.acceptedAt, businessTimezone)],
       },
       {
         label: 'Sözleşme Sürümü',
@@ -216,7 +217,9 @@ export function buildDistanceSalesContract(
                 ),
               ],
               [
-                text("Teslimat, Satıcı'nın çalıştığı anlaşmalı kargo firması ("),
+                text(
+                  "Teslimat, Satıcı'nın çalıştığı anlaşmalı kargo firması (",
+                ),
                 cargoCompanyOrPlaceholder(company),
                 text(
                   ') aracılığıyla gerçekleştirilir. Kargo bedeli, ücretsiz kargo eşiği karşılanmadığı sürece sipariş özetinde gösterilen tutar üzerinden Alıcı tarafından karşılanır.',

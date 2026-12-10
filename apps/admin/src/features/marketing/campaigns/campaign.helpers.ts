@@ -1,9 +1,9 @@
+import { formatDate, formatLocalDate } from '@/utils/date';
 import { formatCurrency } from '@/utils/formatters';
-import { formatLocalDate } from '@/utils/date';
 import type { Campaign } from '../services/campaigns.service';
 
 export const formatCampaignDate = (date: string): string =>
-    new Date(date).toLocaleDateString('tr-TR', {
+    formatDate(date, {
         day: '2-digit',
         month: '2-digit',
         year: 'numeric',

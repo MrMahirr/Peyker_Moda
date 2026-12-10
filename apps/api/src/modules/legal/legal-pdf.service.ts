@@ -105,10 +105,7 @@ export class LegalPdfService {
     }
   }
 
-  private renderHeader(
-    doc: PDFKit.PDFDocument,
-    document: LegalDocument,
-  ): void {
+  private renderHeader(doc: PDFKit.PDFDocument, document: LegalDocument): void {
     if (document.eyebrow) {
       doc
         .font(PDF_FONT_BOLD)
@@ -124,9 +121,14 @@ export class LegalPdfService {
       .font(PDF_FONT_BOLD)
       .fontSize(16)
       .fillColor(COLORS.primary)
-      .text(document.title, PAGE_MARGIN, document.eyebrow ? doc.y : PAGE_MARGIN, {
-        width: CONTENT_WIDTH,
-      });
+      .text(
+        document.title,
+        PAGE_MARGIN,
+        document.eyebrow ? doc.y : PAGE_MARGIN,
+        {
+          width: CONTENT_WIDTH,
+        },
+      );
 
     if (document.description) {
       doc.moveDown(0.25);
@@ -421,11 +423,13 @@ export class LegalPdfService {
         .fill(COLORS.headerBg);
 
       let cursorX = PAGE_MARGIN;
-      doc.font(PDF_FONT_BOLD).fontSize(headerFontSize).fillColor(COLORS.primary);
+      doc
+        .font(PDF_FONT_BOLD)
+        .fontSize(headerFontSize)
+        .fillColor(COLORS.primary);
       columns.forEach((col, colIdx) => {
         const w = colWidths[colIdx];
-        const align =
-          columns.length === 5 && colIdx >= 2 ? 'right' : 'left';
+        const align = columns.length === 5 && colIdx >= 2 ? 'right' : 'left';
         const cellHeight = headerMetrics.cellHeights[colIdx] ?? 0;
         const textY = headerY + Math.max(0, (headerHeight - cellHeight) / 2);
         doc.text(col, cursorX + 4, textY, {
@@ -473,16 +477,23 @@ export class LegalPdfService {
       }
 
       let cursorX = PAGE_MARGIN;
-      doc.font(PDF_FONT_REGULAR).fontSize(rowFontSize).fillColor(COLORS.secondary);
+      doc
+        .font(PDF_FONT_REGULAR)
+        .fontSize(rowFontSize)
+        .fillColor(COLORS.secondary);
       columns.forEach((_, colIdx) => {
         const w = colWidths[colIdx];
-        const align =
-          columns.length === 5 && colIdx >= 2 ? 'right' : 'left';
-        doc.text(row[colIdx] ?? '-', cursorX + 4, rowY + rowVerticalPadding / 2, {
-          width: Math.max(w - 8, 10),
-          align,
-          lineGap: rowLineGap,
-        });
+        const align = columns.length === 5 && colIdx >= 2 ? 'right' : 'left';
+        doc.text(
+          row[colIdx] ?? '-',
+          cursorX + 4,
+          rowY + rowVerticalPadding / 2,
+          {
+            width: Math.max(w - 8, 10),
+            align,
+            lineGap: rowLineGap,
+          },
+        );
         cursorX += w;
       });
 

@@ -1,3 +1,4 @@
+import { formatDate } from '@/utils/date';
 import { useCallback, useEffect, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { Button } from '@/components/ui/Button';
@@ -21,16 +22,6 @@ import { transactionsService, type Transaction } from '../services/transactions.
 import { getTransactionCategoryLabel } from './transactionCategories';
 import { formatCurrency } from '@/utils/formatters';
 import { toast } from 'sonner';
-
-const formatDate = (dateString: string) => {
-    return new Date(dateString).toLocaleDateString('tr-TR', {
-        day: '2-digit',
-        month: 'long',
-        year: 'numeric',
-        hour: '2-digit',
-        minute: '2-digit',
-    });
-};
 
 export const TransactionDetail = () => {
     const { id } = useParams<{ id: string }>();
@@ -172,7 +163,7 @@ export const TransactionDetail = () => {
                         </h2>
                         <p className="text-xs sm:text-sm text-zinc-500 mt-1.5 flex items-center gap-1.5">
                             <Calendar className="w-4 h-4 shrink-0" />
-                            <span>{formatDate(transaction.transactionDate)}</span>
+                            <span>{formatDate(transaction.transactionDate, { day: '2-digit', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' })}</span>
                         </p>
                     </div>
 
@@ -233,7 +224,7 @@ export const TransactionDetail = () => {
                                             : 'Sistem'}
                                     </p>
                                     <p className="text-xs text-zinc-500">
-                                        Kayıt: {formatDate(transaction.createdAt)}
+                                        Kayıt: {formatDate(transaction.createdAt, { day: '2-digit', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' })}
                                     </p>
                                 </div>
                             </div>

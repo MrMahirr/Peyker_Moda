@@ -197,12 +197,6 @@ export const posService = {
     return response.data.data;
   },
 
-  async getSales(sessionId?: string) {
-    const params = sessionId ? `?sessionId=${sessionId}` : "";
-    const response = await api.get(`/pos/sales${params}`);
-    return response.data.data;
-  },
-
   // Returns
   async getReturns(params?: ReturnQueryParams): Promise<PosReturn[]> {
     const queryParams = new URLSearchParams();

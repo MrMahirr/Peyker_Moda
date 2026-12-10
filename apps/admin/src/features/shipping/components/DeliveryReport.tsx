@@ -4,21 +4,15 @@ import { shippingService } from '../services/shipping.service';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { toast } from 'sonner';
-
-const formatDateInput = (date: Date): string => {
-    const year = date.getFullYear();
-    const month = String(date.getMonth() + 1).padStart(2, '0');
-    const day = String(date.getDate()).padStart(2, '0');
-    return `${year}-${month}-${day}`;
-};
+import { formatBusinessDateParts, getBusinessDateParts } from '@/utils/date';
 
 const getDefaultDateRange = () => {
     const end = new Date();
-    const start = new Date();
-    start.setDate(end.getDate() - 30);
+    const { year, month, day } = getBusinessDateParts(end);
+    const start = new Date(Date.UTC(year, month - 1, day - 30));
     return {
-        startDate: formatDateInput(start),
-        endDate: formatDateInput(end),
+        startDate: formatBusinessDateParts(start.getUTCFullYear(), start.getUTCMonth(), start.getUTCDate()),
+        endDate: formatBusinessDateParts(year, month - 1, day),
     };
 };
 

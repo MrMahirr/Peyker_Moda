@@ -9,6 +9,7 @@ import {
     ResponsiveContainer,
 } from 'recharts';
 import { formatCurrency } from '@/utils/formatters';
+import { formatDate } from '@/utils/date';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
 
 export interface SalesChartPoint {
@@ -37,7 +38,7 @@ const SalesReportTooltip = ({ active, label, payload }: CustomTooltipProps) => {
     if (!active || !payload || payload.length === 0) return null;
 
     const formattedLabel = label
-        ? new Date(label).toLocaleDateString('tr-TR', {
+        ? formatDate(label, {
               day: 'numeric',
               month: 'long',
               year: 'numeric',
@@ -126,7 +127,7 @@ export const SalesTrendChart = ({ data, loading }: SalesTrendChartProps) => {
                                 dy={8}
                                 tickFormatter={(val: string) => {
                                     const d = new Date(val);
-                                    return `${d.getDate()} ${d.toLocaleString('tr-TR', { month: 'short' })}`;
+                                    return formatDate(d, { day: 'numeric', month: 'short' });
                                 }}
                             />
                             <YAxis

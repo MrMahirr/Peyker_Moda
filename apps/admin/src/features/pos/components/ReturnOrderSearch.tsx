@@ -1,3 +1,4 @@
+import { formatDateTime } from '@/utils/date';
 import type { RefObject } from "react";
 import { Search } from "lucide-react";
 import { Button } from "@/components/ui/Button";
@@ -117,7 +118,7 @@ export const ReturnOrderSearch = ({
                 : "Müşteri"}
             </div>
             <div className="text-xs sm:text-sm font-medium text-zinc-500 mt-1 tabular-nums">
-              {new Date(foundOrder.createdAt).toLocaleString("tr-TR")}
+              {formatDateTime(foundOrder.createdAt)}
               {foundOrder.customer?.phone
                 ? ` · ${foundOrder.customer.phone}`
                 : ""}

@@ -8,7 +8,7 @@ import {
     type ReactNode,
 } from 'react';
 import axios from 'axios';
-import api, { refreshClient, runWithCrossTabRefreshLock } from '../lib/axios';
+import api, { API_BASE_URL, runWithCrossTabRefreshLock } from '../lib/axios';
 import { broadcastAuthLogout, broadcastTokensUpdated } from '../lib/authSync';
 import { getRetryAfterSeconds } from '../lib/retryAfter';
 import { AUTH_UNAUTHORIZED_EVENT, tokenStorage } from '../lib/tokenStorage';
@@ -350,11 +350,24 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         }
 
         try {
-            await refreshClient.post(
-                '/auth/logout',
-                { refreshToken },
-                { timeout: LOGOUT_TIMEOUT_MS },
-            );
+            const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+            const basicAuthUser = import.meta.env.VITE_BASIC_AUTH_USER;
+            const basicAuthPass = import.meta.env.VITE_BASIC_AUTH_PASS;
+            const hasBasicAuth = Boolean(basicAuthUser && basicAuthPass);
+            if (hasBasicAuth) {
+                const basicAuth = `Basic ${btoa(`${basicAuthUser}:${basicAuthPass}`)}`;
+                headers['X-Basic-Auth'] = basicAuth;
+                headers.Authorization = basicAuth;
+            }
+
+            await fetch(`${API_BASE_URL.replace(/\/$/, '')}/auth/logout`, {
+                method: 'POST',
+                keepalive: true,
+                credentials: hasBasicAuth ? 'include' : 'same-origin',
+                headers,
+                body: JSON.stringify({ refreshToken }),
+                signal: AbortSignal.timeout(LOGOUT_TIMEOUT_MS),
+            });
         } catch (error) {
             console.error('Logout request failed:', error);
         }

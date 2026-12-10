@@ -1,8 +1,11 @@
+import { getBusinessTimezone } from '../../common/utils';
+import { ConfigService } from '@nestjs/config';
 import {
   BadRequestException,
   ConflictException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import {
   OrderStatus,
@@ -12,10 +15,7 @@ import {
   TransactionType,
 } from '@prisma/client';
 import { randomUUID } from 'crypto';
-import {
-  DEFAULT_BUSINESS_TIMEZONE,
-  getBusinessDateParts,
-} from '../../common/utils';
+import { getBusinessDateParts } from '../../common/utils';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AccountingDuePaymentService } from './accounting-due-payment.service';
 import { AccountingReportService } from './accounting-report.service';
@@ -70,7 +70,12 @@ export class AccountingService {
     private readonly storage: AccountingStorageService,
     private readonly reportService: AccountingReportService,
     private readonly duePaymentService: AccountingDuePaymentService,
+    @Optional() private readonly configService?: ConfigService,
   ) {}
+
+  private get businessTimezone(): string {
+    return getBusinessTimezone(this.configService);
+  }
 
   async getRegisters() {
     const registers = await this.storage.getRegisters();
@@ -406,7 +411,7 @@ export class AccountingService {
   async closePeriod(dto: ClosePeriodDto, userId: string) {
     const { year: currentYear, month: currentMonth } = getBusinessDateParts(
       new Date(),
-      DEFAULT_BUSINESS_TIMEZONE,
+      this.businessTimezone,
     );
 
     // Geçmiş aylar mı kontrolü

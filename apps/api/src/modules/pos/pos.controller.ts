@@ -56,7 +56,8 @@ export class PosController {
   @ApiResponse({ status: 201, description: 'Satış tamamlandı' })
   async processSale(
     @Body() saleDto: PosSaleDto,
-    @CurrentUser() user: { id: string; roleName?: string; role?: { name?: string } },
+    @CurrentUser()
+    user: { id: string; roleName?: string; role?: { name?: string } },
   ) {
     const userRole = user?.role?.name || user?.roleName;
     return this.posService.processSale(saleDto, user.id, userRole);
@@ -67,7 +68,8 @@ export class PosController {
   @ApiOperation({ summary: 'Satışı beklet' })
   async holdSale(
     @Body() holdDto: HoldSaleDto,
-    @CurrentUser() user: { id: string; roleName?: string; role?: { name?: string } },
+    @CurrentUser()
+    user: { id: string; roleName?: string; role?: { name?: string } },
   ) {
     const userRole = user?.role?.name || user?.roleName;
     return this.posService.holdSale(holdDto, user.id, userRole);
@@ -78,7 +80,11 @@ export class PosController {
   @ApiOperation({ summary: 'Bekleyen satışlar' })
   async getHeldSales(
     @CurrentUser()
-    user: { id: string; roleName?: string; role?: { name?: string } },
+    user: {
+      id: string;
+      roleName?: string;
+      role?: { name?: string };
+    },
   ) {
     const userRole = user?.role?.name || user?.roleName;
     return this.posService.getHeldSales(user.id, userRole);

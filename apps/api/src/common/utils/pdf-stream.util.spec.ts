@@ -31,9 +31,9 @@ describe('pdf-stream.util', () => {
     mockedFs.existsSync.mockReturnValue(false);
     const res = {} as Response;
 
-    expect(() =>
-      streamPdfFile(res, '/tmp/missing.pdf', 'invoice.pdf'),
-    ).toThrow(NotFoundException);
+    expect(() => streamPdfFile(res, '/tmp/missing.pdf', 'invoice.pdf')).toThrow(
+      NotFoundException,
+    );
   });
 
   it('returns 500 JSON and logs when stream errors before headers are sent', () => {

@@ -403,6 +403,59 @@ describe('CampaignsService', () => {
   });
 
   describe('Batch 2 - H4 coupons & M3 campaigns hardening', () => {
+    it('rejects a second use for the same normalized email with a different phone', async () => {
+      const now = new Date();
+      const coupon = {
+        code: 'SAMEEMAIL',
+        isActive: true,
+        startDate: new Date(now.getTime() - 60_000),
+        endDate: new Date(now.getTime() + 60_000),
+        usageLimit: 10,
+        usageCount: 1,
+        usageLimitPerCustomer: 1,
+      };
+      const tx = {
+        $queryRaw: jest.fn(),
+        coupon: {
+          findUnique: jest.fn().mockResolvedValue(coupon),
+          updateMany: jest.fn(),
+        },
+        campaign: { findUnique: jest.fn() },
+        customer: {
+          findUnique: jest.fn().mockResolvedValue({
+            email: 'buyer@example.com',
+            phone: '05550000000',
+          }),
+          findMany: jest.fn().mockResolvedValue([{ id: 'prior-guest' }]),
+        },
+        order: { count: jest.fn().mockResolvedValue(1) },
+      };
+
+      await expect(
+        service.useCoupon(
+          'sameemail',
+          tx as unknown as PrismaService,
+          'current-guest',
+        ),
+      ).rejects.toThrow(
+        new BadRequestException('Bu kuponu daha fazla kullanamazsınız'),
+      );
+      expect(tx.customer.findMany).toHaveBeenCalledWith({
+        where: {
+          OR: expect.arrayContaining([
+            { email: { equals: 'buyer@example.com', mode: 'insensitive' } },
+            {
+              phone: {
+                in: expect.arrayContaining(['05550000000']),
+              },
+            },
+          ]),
+        },
+        select: { id: true },
+      });
+      expect(tx.coupon.updateMany).not.toHaveBeenCalled();
+    });
+
     it('rejects PERCENTAGE discountValue > 100 in Campaign & Coupon DTOs while allowing FIXED_AMOUNT > 100', async () => {
       const badCampaign = plainToInstance(CreateCampaignDto, {
         name: 'Aşırı İndirim',

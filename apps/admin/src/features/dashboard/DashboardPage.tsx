@@ -1,3 +1,4 @@
+import { formatDateTime, formatTime } from '@/utils/date';
 import { useEffect, useState, useCallback, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
@@ -61,7 +62,7 @@ export const DashboardPage = () => {
             const data = await dashboardService.getSummary(dateRange.startDate, dateRange.endDate);
             setSummary(data);
             setError(false);
-            setLastUpdate(new Date().toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' }));
+            setLastUpdate(formatTime(new Date(), { hour: '2-digit', minute: '2-digit' }));
         } catch (err) {
             console.error('Dashboard summary error:', err);
             setError(true);
@@ -97,7 +98,7 @@ export const DashboardPage = () => {
         if (!summary) return;
 
         const csvRows = [
-            ['Rapor Olusturulma Tarihi', new Date().toLocaleString('tr-TR')],
+            ['Rapor Olusturulma Tarihi', formatDateTime(new Date())],
             ['Tarih Araligi', dateRange.startDate ? `${dateRange.startDate} - ${dateRange.endDate}` : 'Son 30 Gun'],
             [],
             ['Metrik', 'Deger'],

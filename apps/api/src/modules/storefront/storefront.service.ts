@@ -160,7 +160,7 @@ export interface CheckoutResponse {
 export interface NormalizedGuestIdentity {
   email: string | null;
   phone: string | null;
-  lockKey: string;
+  lockKeys: string[];
 }
 
 export function normalizeGuestIdentity(
@@ -173,15 +173,19 @@ export function normalizeGuestIdentity(
   return {
     email: normalizedEmail,
     phone: normalizedPhone,
-    lockKey: `${normalizedEmail ?? ''}|${normalizedPhone ?? ''}`,
+    lockKeys: [
+      normalizedEmail ? `email:${normalizedEmail}` : null,
+      normalizedPhone ? `phone:${normalizedPhone}` : null,
+    ]
+      .filter((key): key is string => key !== null)
+      .sort(),
   };
 }
 
 @Injectable()
 export class StorefrontService {
   private readonly logger = new Logger(StorefrontService.name);
-  private readonly fallbackLegalDocumentBuilder =
-    new LegalDocumentBuilderService();
+  private fallbackLegalDocumentBuilder?: LegalDocumentBuilderService;
   private readonly fallbackIncompleteLogAt = new Map<string, number>();
   private readonly priceRangeCache = new Map<
     string,
@@ -218,7 +222,13 @@ export class StorefrontService {
   ) {}
 
   private getLegalDocumentBuilder(): LegalDocumentBuilderService {
-    return this.legalDocumentBuilder ?? this.fallbackLegalDocumentBuilder;
+    if (this.legalDocumentBuilder) {
+      return this.legalDocumentBuilder;
+    }
+    this.fallbackLegalDocumentBuilder ??= new LegalDocumentBuilderService(
+      this.configService,
+    );
+    return this.fallbackLegalDocumentBuilder;
   }
 
   private getOrderReservationHours(): number {
@@ -2113,7 +2123,15 @@ export class StorefrontService {
         ) {
           const txWithRaw = tx as Prisma.TransactionClient;
           if (typeof txWithRaw.$executeRaw === 'function') {
-            await txWithRaw.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${guestIdentity.lockKey}))`;
+            const keys = guestIdentity.lockKeys;
+            await txWithRaw.$executeRaw`
+              SELECT pg_advisory_xact_lock(h)
+              FROM (
+                SELECT DISTINCT hashtext(k) AS h
+                FROM unnest(${keys}::text[]) AS k
+              ) s
+              ORDER BY h
+            `;
           }
         }
 

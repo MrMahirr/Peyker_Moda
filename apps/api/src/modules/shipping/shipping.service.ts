@@ -1,3 +1,4 @@
+import { getBusinessTimezone } from '../../common/utils';
 import {
   BadRequestException,
   ConflictException,
@@ -10,7 +11,6 @@ import { CarrierCode, Prisma, ShipmentStatus } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { CargoService } from '../cargo/cargo.service';
 import {
-  DEFAULT_BUSINESS_TIMEZONE,
   stampOrderDeliveredAtIfNull,
   toBusinessDayRange,
 } from '../../common/utils';
@@ -48,10 +48,7 @@ export class ShippingService {
   ) {}
 
   private get businessTimezone(): string {
-    return this.configService.get<string>(
-      'app.businessTimezone',
-      DEFAULT_BUSINESS_TIMEZONE,
-    );
+    return getBusinessTimezone(this.configService);
   }
 
   async getCarriers(query: CarrierQueryDto) {

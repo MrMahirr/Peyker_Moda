@@ -5,6 +5,7 @@ import { Lock, CheckCircle, Loader2, CalendarRange } from 'lucide-react';
 import { toast } from 'sonner';
 import { cashService } from '../services/cash.service';
 import { formatCurrency } from '@/utils/formatters';
+import { getBusinessYearMonth } from '@/utils/date';
 
 interface PeriodSummaryState {
     totalIncome: number;
@@ -40,8 +41,8 @@ const MONTH_OPTIONS = MONTHS.map((label, idx) => ({
 }));
 
 export const PeriodClosing = () => {
-    const [year, setYear] = useState(new Date().getFullYear());
-    const [month, setMonth] = useState(new Date().getMonth());
+    const [year, setYear] = useState(() => getBusinessYearMonth().year);
+    const [month, setMonth] = useState(() => getBusinessYearMonth().month);
     const [summary, setSummary] = useState<PeriodSummaryState | null>(null);
     const [loading, setLoading] = useState(false);
     const [closing, setClosing] = useState(false);
@@ -69,9 +70,7 @@ export const PeriodClosing = () => {
         }
     };
 
-    const currentDate = new Date();
-    const currentYear = currentDate.getFullYear();
-    const currentMonth = currentDate.getMonth();
+    const { year: currentYear, month: currentMonth } = getBusinessYearMonth();
     const isPastPeriod = year < currentYear || (year === currentYear && month < currentMonth);
 
     return (

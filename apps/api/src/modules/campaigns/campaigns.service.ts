@@ -1,3 +1,4 @@
+import { getBusinessTimezone } from '../../common/utils';
 import {
   Injectable,
   NotFoundException,
@@ -15,7 +16,6 @@ import {
   ValidateCouponInput,
 } from './dto';
 import {
-  DEFAULT_BUSINESS_TIMEZONE,
   buildPhoneMatchCandidates,
   endOfBusinessDay,
   fromCents,
@@ -35,12 +35,7 @@ export class CampaignsService {
   ) {}
 
   private get businessTimezone(): string {
-    return (
-      this.configService?.get<string>(
-        'app.businessTimezone',
-        DEFAULT_BUSINESS_TIMEZONE,
-      ) ?? DEFAULT_BUSINESS_TIMEZONE
-    );
+    return getBusinessTimezone(this.configService);
   }
 
   // ========== CAMPAIGNS ==========

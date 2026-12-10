@@ -1,9 +1,10 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { getBusinessTimezone } from '../../common/utils';
+import { ConfigService } from '@nestjs/config';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { DashboardQueryDto } from './dto';
 import { OrderStatus, PaymentKind } from '@prisma/client';
 import {
-  DEFAULT_BUSINESS_TIMEZONE,
   REVENUE_CHARGE_PAYMENT_WHERE,
   REVENUE_PAYMENT_WHERE,
   REVENUE_REFUND_PAYMENT_WHERE,
@@ -22,7 +23,14 @@ import { NOT_DELETED } from '../products/products.constants';
 export class DashboardService {
   private readonly logger = new Logger(DashboardService.name);
 
-  constructor(private prisma: PrismaService) {}
+  constructor(
+    private prisma: PrismaService,
+    @Optional() private configService?: ConfigService,
+  ) {}
+
+  private get businessTimezone(): string {
+    return getBusinessTimezone(this.configService);
+  }
 
   /**
    * Genel özet istatistikleri ve trendler
@@ -34,14 +42,14 @@ export class DashboardService {
     const startOfYesterday = addBusinessCalendarDays(
       now,
       -1,
-      DEFAULT_BUSINESS_TIMEZONE,
+      this.businessTimezone,
     );
 
-    const startOfThisWeek = startOfBusinessWeek(now, DEFAULT_BUSINESS_TIMEZONE);
+    const startOfThisWeek = startOfBusinessWeek(now, this.businessTimezone);
     const startOfLastWeek = addBusinessCalendarDays(
       startOfThisWeek,
       -7,
-      DEFAULT_BUSINESS_TIMEZONE,
+      this.businessTimezone,
     );
 
     const [
@@ -254,11 +262,7 @@ export class DashboardService {
         ? new Date(dateFilter.gte)
         : new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
       const end = dateFilter.lte ? new Date(dateFilter.lte) : new Date();
-      for (const key of listBusinessDates(
-        start,
-        end,
-        DEFAULT_BUSINESS_TIMEZONE,
-      )) {
+      for (const key of listBusinessDates(start, end, this.businessTimezone)) {
         salesByDate.set(key, { count: 0, amount: 0, expense: 0 });
       }
     }
@@ -270,7 +274,7 @@ export class DashboardService {
       const dateKey = formatBusinessDateKey(
         payment.createdAt,
         groupBy,
-        DEFAULT_BUSINESS_TIMEZONE,
+        this.businessTimezone,
       );
       const existing = salesByDate.get(dateKey) || {
         count: 0,
@@ -297,7 +301,7 @@ export class DashboardService {
       const dateKey = formatBusinessDateKey(
         exp.transactionDate,
         groupBy,
-        DEFAULT_BUSINESS_TIMEZONE,
+        this.businessTimezone,
       );
       const existing = salesByDate.get(dateKey) || {
         count: 0,
@@ -585,23 +589,20 @@ export class DashboardService {
     const filter: { gte?: Date; lte?: Date } = {};
 
     if (query.startDate) {
-      filter.gte = startOfBusinessDay(
-        query.startDate,
-        DEFAULT_BUSINESS_TIMEZONE,
-      );
+      filter.gte = startOfBusinessDay(query.startDate, this.businessTimezone);
     } else {
       // Varsayılan: son 30 gün
       filter.gte = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
     }
 
     if (query.endDate) {
-      filter.lte = endOfBusinessDay(query.endDate, DEFAULT_BUSINESS_TIMEZONE);
+      filter.lte = endOfBusinessDay(query.endDate, this.businessTimezone);
     }
 
     return filter;
   }
 
   private getStartOfDay(referenceDate: Date = new Date()): Date {
-    return addBusinessCalendarDays(referenceDate, 0, DEFAULT_BUSINESS_TIMEZONE);
+    return addBusinessCalendarDays(referenceDate, 0, this.businessTimezone);
   }
 }

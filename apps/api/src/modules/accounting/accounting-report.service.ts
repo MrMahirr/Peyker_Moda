@@ -1,4 +1,6 @@
+import { getBusinessTimezone } from '../../common/utils';
 import { Injectable, Optional } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import {
   OrderStatus,
   PaymentKind,
@@ -8,7 +10,6 @@ import {
   TransactionType,
 } from '@prisma/client';
 import {
-  DEFAULT_BUSINESS_TIMEZONE,
   REVENUE_CHARGE_PAYMENT_WHERE,
   REVENUE_PAYMENT_WHERE,
   REVENUE_REFUND_PAYMENT_WHERE,
@@ -54,27 +55,27 @@ export class AccountingReportService {
     private readonly storage: AccountingStorageService,
     @Optional()
     private readonly taxSettingsService?: TaxSettingsService,
+    @Optional()
+    private readonly configService?: ConfigService,
   ) {}
+
+  private get businessTimezone(): string {
+    return getBusinessTimezone(this.configService);
+  }
 
   async getZReport(period: string = 'daily') {
     const now = new Date();
     const todayBusinessDate = this.getBusinessDateKey(now);
-    const endDate = endOfBusinessDay(
-      todayBusinessDate,
-      DEFAULT_BUSINESS_TIMEZONE,
-    );
+    const endDate = endOfBusinessDay(todayBusinessDate, this.businessTimezone);
     let startDate: Date;
 
     if (period === 'weekly') {
-      startDate = startOfBusinessWeek(now, DEFAULT_BUSINESS_TIMEZONE);
+      startDate = startOfBusinessWeek(now, this.businessTimezone);
     } else if (period === 'monthly') {
-      startDate = startOfBusinessMonth(now, DEFAULT_BUSINESS_TIMEZONE);
+      startDate = startOfBusinessMonth(now, this.businessTimezone);
     } else {
       // daily
-      startDate = startOfBusinessDay(
-        todayBusinessDate,
-        DEFAULT_BUSINESS_TIMEZONE,
-      );
+      startDate = startOfBusinessDay(todayBusinessDate, this.businessTimezone);
     }
 
     // Kasa başlangıç bakiyesi & kapatılmış günlük Z-raporu kontrolü
@@ -689,7 +690,7 @@ export class AccountingReportService {
   }
 
   private getBusinessDateKey(date: Date = new Date()): string {
-    return formatBusinessDate(date, DEFAULT_BUSINESS_TIMEZONE);
+    return formatBusinessDate(date, this.businessTimezone);
   }
 
   private formatDisplayDate(businessDate: string): string {
@@ -702,14 +703,14 @@ export class AccountingReportService {
   }
 
   private getBusinessMonthIndex(date: Date): number {
-    return getBusinessDateParts(date, DEFAULT_BUSINESS_TIMEZONE).month - 1;
+    return getBusinessDateParts(date, this.businessTimezone).month - 1;
   }
 
   private getYearDateRange(year: number) {
-    return getBusinessYearDateRange(year, DEFAULT_BUSINESS_TIMEZONE);
+    return getBusinessYearDateRange(year, this.businessTimezone);
   }
 
   private getMonthDateRange(year: number, month: number) {
-    return getBusinessMonthDateRange(year, month, DEFAULT_BUSINESS_TIMEZONE);
+    return getBusinessMonthDateRange(year, month, this.businessTimezone);
   }
 }

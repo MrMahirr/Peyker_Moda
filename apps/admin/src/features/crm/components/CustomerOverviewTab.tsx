@@ -1,3 +1,4 @@
+import { formatDateTime as formatBusinessDateTime } from '@/utils/date';
 import { Badge } from '@/components/ui/Badge';
 import { Card } from '@/components/ui/Card';
 import { Mail, MapPin, Phone, ShieldCheck, StickyNote, User } from 'lucide-react';
@@ -12,7 +13,7 @@ const formatDateTime = (date?: string | null): string | null => {
     if (!date) return null;
     const parsed = new Date(date);
     if (Number.isNaN(parsed.getTime())) return null;
-    return parsed.toLocaleString('tr-TR', {
+    return formatBusinessDateTime(parsed, {
         day: '2-digit',
         month: 'long',
         year: 'numeric',

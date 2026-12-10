@@ -1,3 +1,4 @@
+import { formatDateTime } from '@/utils/date';
 import { useEffect, useState } from 'react';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
@@ -253,7 +254,7 @@ export const BlogManager = () => {
                                             <span className="break-all">Slug: {post.slug}</span>
                                             <span>Yazar: {post.authorName ?? 'Sistem'}</span>
                                             <span>
-                                                {new Date(post.updatedAt).toLocaleString('tr-TR')}
+                                                {formatDateTime(post.updatedAt)}
                                             </span>
                                         </div>
                                     </div>

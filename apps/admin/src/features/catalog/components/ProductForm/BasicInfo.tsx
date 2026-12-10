@@ -116,7 +116,7 @@ export const BasicInfo = ({ form }: BasicInfoProps) => {
                 onClick={generateSku}
                 aria-label="Otomatik SKU oluştur"
                 title="Otomatik SKU Oluştur"
-                className="h-8 w-8 inline-flex items-center justify-center text-zinc-400 hover:text-zinc-900 hover:bg-zinc-100 rounded-md motion-safe:transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                className="size-11 sm:size-10 inline-flex items-center justify-center text-zinc-400 hover:text-zinc-900 hover:bg-zinc-100 rounded-md motion-safe:transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
               >
                 <RefreshCw className="h-4 w-4" />
               </button>

@@ -1,5 +1,6 @@
 import { usePrintPageSize } from '@/hooks/usePrintPageSize';
 import { formatCurrency } from '@/utils/formatters';
+import { formatDateTime } from '@/utils/date';
 import type { ZReportData } from '../services/zreport.service';
 
 export type ZReportPrintFormat = 'receipt' | 'a4';
@@ -129,7 +130,7 @@ function buildZReportPrintModel(reportData: ZReportData): ZReportPrintModel {
         },
     ];
 
-    const printedAt = new Date().toLocaleString('tr-TR', {
+    const printedAt = formatDateTime(new Date(), {
         day: '2-digit',
         month: '2-digit',
         year: 'numeric',

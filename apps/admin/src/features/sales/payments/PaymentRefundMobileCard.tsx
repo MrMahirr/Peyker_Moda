@@ -5,6 +5,7 @@ import { formatCurrency } from '@/utils/formatters';
 import type { PaymentAttemptListItem } from '../types';
 import { formatOrderDate } from '../orders/orderConstants';
 import { PaymentAttemptStatusBadge } from '../orders/OrderStatusBadge';
+import { PaymentProviderBadge } from './PaymentProviderBadge';
 
 interface PaymentRefundMobileCardProps {
     attempt: PaymentAttemptListItem;
@@ -33,13 +34,14 @@ export const PaymentRefundMobileCard = ({
                             {attempt.order.orderNumber}
                         </Link>
                         <PaymentAttemptStatusBadge status={attempt.status} />
+                        <PaymentProviderBadge provider={attempt.provider} />
                     </div>
                     <p className="text-sm font-semibold text-zinc-900 truncate">
                         {attempt.order.customerName || 'Müşteri belirtilmemiş'}
                     </p>
                     {attempt.providerPaymentId && (
                         <p className="font-mono text-[11px] text-zinc-500 break-all">
-                            Ödeme No: {attempt.providerPaymentId}
+                            İşlem no: {attempt.providerPaymentId}
                         </p>
                     )}
                 </div>

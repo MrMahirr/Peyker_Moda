@@ -10,9 +10,11 @@ export type PaymentAttemptStatus =
     | 'CANCELLED'
     | 'REFUNDED';
 
+export type PaymentProviderKey = 'iyzico' | 'paytr';
+
 export interface PaymentAttempt {
     id: string;
-    provider: string;
+    provider: PaymentProviderKey | (string & {});
     status: PaymentAttemptStatus;
     price: number;
     paidPrice: number | null;

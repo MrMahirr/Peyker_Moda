@@ -6,6 +6,8 @@ import { formatCurrency } from '@/utils/formatters';
 import type { Order } from '../services/orders.service';
 import { formatOrderDate } from './orderConstants';
 import { PaymentAttemptStatusBadge } from './OrderStatusBadge';
+import { getPaymentProviderLabel, getPaymentProviderPanelName } from '../payments/paymentProviders';
+import { PaymentProviderBadge } from '../payments/PaymentProviderBadge';
 
 interface PaymentAttemptsCardProps {
     order: Order;
@@ -25,9 +27,8 @@ export const PaymentAttemptsCard = ({
         return null;
     }
 
-    const hasRefundRequired = attempts.some(
-        (attempt) => attempt.status === 'REFUND_REQUIRED',
-    );
+    const refundAttempt = attempts.find((attempt) => attempt.status === 'REFUND_REQUIRED');
+    const hasRefundRequired = refundAttempt?.status === 'REFUND_REQUIRED';
     const canConfirmProviderRefund =
         hasRefundRequired && isAdmin && order.status !== 'CANCELLED';
 
@@ -41,7 +42,7 @@ export const PaymentAttemptsCard = ({
                 <Badge variant="neutral">{attempts.length} kayıt</Badge>
             </div>
 
-            {hasRefundRequired && (
+            {refundAttempt?.status === 'REFUND_REQUIRED' && (
                 <div
                     role="alert"
                     className="mx-4 sm:mx-6 mt-4 rounded-xl border border-amber-200 bg-amber-50 p-4 space-y-3"
@@ -49,7 +50,7 @@ export const PaymentAttemptsCard = ({
                     <div className="flex items-start gap-2.5 text-amber-900">
                         <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
                         <p className="text-sm font-semibold leading-relaxed">
-                            Bu siparişte iyzico iadesi doğrulanamadı. iyzico panelinden iadeyi kontrol edin.
+                            Bu siparişte {getPaymentProviderLabel(refundAttempt.provider)} iadesi doğrulanamadı. {getPaymentProviderPanelName(refundAttempt.provider)} iadeyi kontrol edin.
                         </p>
                     </div>
 
@@ -87,9 +88,7 @@ export const PaymentAttemptsCard = ({
                             <div className="flex flex-wrap items-center justify-between gap-2">
                                 <div className="flex flex-wrap items-center gap-2">
                                     <PaymentAttemptStatusBadge status={attempt.status} />
-                                    <Badge variant="outline" className="uppercase tracking-wide">
-                                        {attempt.provider}
-                                    </Badge>
+                                    <PaymentProviderBadge provider={attempt.provider} />
                                 </div>
                                 <span className="text-xs font-medium text-zinc-500 whitespace-nowrap">
                                     {formatOrderDate(attempt.createdAt)}
@@ -128,7 +127,7 @@ export const PaymentAttemptsCard = ({
 
                                 <div className="rounded-lg bg-zinc-50/80 border border-zinc-200/60 px-3 py-2 sm:col-span-2 lg:col-span-1">
                                     <span className="block text-[11px] font-medium text-zinc-500">
-                                        Sağlayıcı Ödeme No
+                                        İşlem no
                                     </span>
                                     {attempt.providerPaymentId ? (
                                         <span className="font-mono text-xs font-semibold text-zinc-800 break-all">

@@ -1,6 +1,7 @@
 import { BadRequestException, Logger } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { PaymentProvider } from '../payment/providers/payment.provider.interface';
+import { PaymentProviderRegistry } from '../payment/providers/payment-provider.registry';
 import {
   DEFAULT_PAYMENT_ACTIVE_PROVIDER,
   DEFAULT_PAYMENT_CARD_ENABLED,
@@ -46,7 +47,7 @@ describe('PaymentSettingsService', () => {
 
     service = new PaymentSettingsService(
       prisma as unknown as PrismaService,
-      provider as unknown as PaymentProvider,
+      new PaymentProviderRegistry([provider as unknown as PaymentProvider]),
     );
     warnSpy = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
   });
@@ -66,6 +67,7 @@ describe('PaymentSettingsService', () => {
         activeProvider: DEFAULT_PAYMENT_ACTIVE_PROVIDER,
         availableProviders: [
           { key: 'iyzico', label: 'iyzico', configured: true },
+          { key: 'paytr', label: 'PayTR', configured: false },
         ],
         cardPaymentAvailable: true,
       });
@@ -81,6 +83,7 @@ describe('PaymentSettingsService', () => {
       expect(settings.cardEnabled).toBe(true);
       expect(settings.availableProviders).toEqual([
         { key: 'iyzico', label: 'iyzico', configured: false },
+        { key: 'paytr', label: 'PayTR', configured: false },
       ]);
       expect(settings.cardPaymentAvailable).toBe(false);
     });
@@ -155,7 +158,7 @@ describe('PaymentSettingsService', () => {
 
     it('rejects unsupported activeProvider and non-boolean cardEnabled', async () => {
       await expect(
-        service.updateSettings({ activeProvider: 'paytr' }),
+        service.updateSettings({ activeProvider: 'stripe' }),
       ).rejects.toThrow(BadRequestException);
 
       await expect(
@@ -163,6 +166,36 @@ describe('PaymentSettingsService', () => {
       ).rejects.toThrow(BadRequestException);
 
       expect(prisma.$transaction).not.toHaveBeenCalled();
+    });
+
+    it('allows selecting PayTR and reports it configured when all merchant credentials exist', async () => {
+      const configuredService = new PaymentSettingsService(
+        prisma as unknown as PrismaService,
+        new PaymentProviderRegistry([provider as unknown as PaymentProvider]),
+        {
+          get: jest.fn(
+            (key: string) =>
+              ({
+                PAYTR_MERCHANT_ID: '123',
+                PAYTR_MERCHANT_KEY: 'key',
+                PAYTR_MERCHANT_SALT: 'salt',
+              })[key],
+          ),
+        } as never,
+      );
+      prisma.setting.findMany.mockResolvedValueOnce([
+        { key: PAYMENT_ACTIVE_PROVIDER_SETTING_KEY, value: 'paytr' },
+      ]);
+      await expect(
+        configuredService.updateSettings({ activeProvider: 'paytr' }),
+      ).resolves.toMatchObject({
+        activeProvider: 'paytr',
+        availableProviders: [
+          { key: 'iyzico', configured: true },
+          { key: 'paytr', label: 'PayTR', configured: true },
+        ],
+        cardPaymentAvailable: true,
+      });
     });
   });
 });

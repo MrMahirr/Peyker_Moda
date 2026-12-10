@@ -3,7 +3,6 @@ import {
   ConflictException,
   ForbiddenException,
   HttpException,
-  Inject,
   Injectable,
   Logger,
   NotFoundException,
@@ -25,7 +24,6 @@ import {
 } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
-  PAYMENT_PROVIDER,
   type PaymentProvider,
   type PaymentInitializeParams,
   type PaymentAddressParams,
@@ -33,12 +31,15 @@ import {
   type PaymentBasketItemParams,
   type PaymentCallbackVerificationResult,
   type PaymentItemTransaction,
+  type PaymentPresentation,
 } from './providers/payment.provider.interface';
+import { PaymentProviderRegistry } from './providers/payment-provider.registry';
 import {
+  IYZICO_PROVIDER_KEY,
   IyzicoPaymentProvider,
   parseEnabledInstallments,
 } from './providers/iyzico.payment.provider';
-import { PaymentAttemptsQueryDto, PaymentCallbackDto } from './dto';
+import { PaymentAttemptsQueryDto } from './dto';
 import {
   createPaginatedResult,
   fromCents,
@@ -56,7 +57,10 @@ import {
 } from './payment.types';
 import { parseFrozenContractSnapshot } from '../legal/legal.types';
 import { EmailService } from '../email/email.service';
-import { PaymentSettingsService } from '../settings/payment-settings.service';
+import {
+  DEFAULT_PAYMENT_ACTIVE_PROVIDER,
+  PaymentSettingsService,
+} from '../settings/payment-settings.service';
 import {
   isPaymentSessionActor,
   type PaymentSessionActor,
@@ -85,8 +89,20 @@ const DEFAULT_IYZICO_IDENTITY_NUMBER = '11111111111';
 const BASIC_EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const UNKNOWN_REFUND_ATTEMPT_NOTE =
   'Sağlayıcı yanıtı belirsiz (zaman aşımı), panelden kontrol edin';
-const UNKNOWN_REFUND_USER_MESSAGE =
-  "İade sonucu belirsiz, iyzico panelinden kontrol edip 'iade doğrulandı' ile iptal edebilirsiniz";
+const PROVIDER_UNAVAILABLE_NOTE =
+  'Ödeme sağlayıcısı kayıtlı değil veya yapılandırılmamış; otomatik iptal/iade yapılamadı, sağlayıcı panelinden iade edin';
+/** Sağlayıcı iptali desteklemiyorsa `cancelPayment` bu hata mesajıyla FAILURE döner; servis iadeye düşer. */
+const CANCEL_NOT_SUPPORTED = 'NOT_SUPPORTED';
+const toCancelFailureReason = (errorMessage?: string): string | undefined =>
+  errorMessage === CANCEL_NOT_SUPPORTED ? undefined : errorMessage;
+const buildUnknownRefundUserMessage = (providerLabel: string): string =>
+  `İade sonucu belirsiz, ${providerLabel} panelinden kontrol edip 'iade doğrulandı' ile iptal edebilirsiniz`;
+/**
+ * Çok sağlayıcılı döneme geçmeden önce oluşan, `PaymentAttempt` kaydı olmayan
+ * ödemeler yalnızca iyzico ile alınmıştır. Yeni akış her ödemede attempt (ve
+ * `attempt.provider`) yazdığından, attempt'siz iade yalnızca bu eski kayıtlara düşer.
+ */
+const LEGACY_ATTEMPTLESS_PROVIDER_KEY = IYZICO_PROVIDER_KEY;
 
 export type PaymentVerificationSource = 'callback' | 'webhook' | 'reconcile';
 
@@ -103,14 +119,25 @@ export interface StandardPaymentActor {
 export type PaymentActor = StandardPaymentActor | PaymentSessionActor;
 
 export interface CheckoutFormInitResponse {
+  /** Denemenin sağlayıcı referansı (iyzico'da Checkout Form tokenı). */
   token: string;
-  paymentPageUrl: string;
+  /** Geriye dönük uyumluluk: yalnız `redirect` sunumunda dolu. */
+  paymentPageUrl?: string;
+  presentation: PaymentPresentation;
 }
+
+export type PaymentCallbackResponseMode = PaymentProvider['callbackResponse'];
 
 export interface PaymentCallbackResponse {
   status: 'success' | 'failure' | 'pending';
   message: string;
   orderId?: string;
+  /**
+   * Sonuç kesin değil (sağlayıcıya ulaşılamadı, doğrulama hatası, sipariş çözülemedi vb.).
+   * Sunucudan sunucuya bildirimlerde (`plain-ok`) sağlayıcının yeniden denemesi için
+   * 200 yerine 503 dönülür; tarayıcı/JSON yanıtlarında kullanılmaz.
+   */
+  retryable?: boolean;
 }
 
 export interface ReconcileOpenAttemptsSummary {
@@ -131,6 +158,8 @@ export interface OrderCardRefundParams {
   orderId: string;
   providerPaymentId: string;
   attemptId?: string | null;
+  /** Ödemenin kaydedildiği sağlayıcı; deneme bulunamazsa iade bu sağlayıcıya gider. */
+  provider?: string | null;
   amount: number;
   isPartial?: boolean;
   ip?: string;
@@ -187,13 +216,12 @@ const HANDLED_ATTEMPT_STATUS_SET = new Set<PaymentAttemptStatus>([
 @Injectable()
 export class PaymentService {
   private readonly logger = new Logger(PaymentService.name);
-  private readonly provider: PaymentProvider;
+  private readonly providers: PaymentProviderRegistry;
 
   constructor(
     private readonly prisma: PrismaService,
     @Optional()
-    @Inject(PAYMENT_PROVIDER)
-    provider?: PaymentProvider,
+    providers?: PaymentProviderRegistry,
     @Optional()
     private readonly configService?: ConfigService,
     @Optional()
@@ -201,19 +229,37 @@ export class PaymentService {
     @Optional()
     private readonly paymentSettingsService?: PaymentSettingsService,
   ) {
-    this.provider = provider ?? new IyzicoPaymentProvider();
+    this.providers =
+      providers ?? new PaymentProviderRegistry([new IyzicoPaymentProvider()]);
   }
 
   async getPaymentConfig(): Promise<{ cardPaymentEnabled: boolean }> {
+    const { cardPaymentEnabled } = await this.getCardPaymentState();
+    return { cardPaymentEnabled };
+  }
+
+  /**
+   * Kartla ödeme kullanılabilirliği ve yeni ödemeler için aktif sağlayıcı key'i.
+   * Ayar servisi yoksa varsayılan sağlayıcının yapılandırılmış olmasına bakılır.
+   */
+  private async getCardPaymentState(): Promise<{
+    cardPaymentEnabled: boolean;
+    activeProviderKey: string;
+  }> {
     if (this.paymentSettingsService) {
       const settings = await this.paymentSettingsService.getSettings();
       return {
         cardPaymentEnabled: settings.cardPaymentAvailable,
+        activeProviderKey:
+          settings.activeProvider ?? DEFAULT_PAYMENT_ACTIVE_PROVIDER,
       };
     }
 
     return {
-      cardPaymentEnabled: this.provider.isConfigured(),
+      cardPaymentEnabled: this.providers.isConfigured(
+        DEFAULT_PAYMENT_ACTIVE_PROVIDER,
+      ),
+      activeProviderKey: DEFAULT_PAYMENT_ACTIVE_PROVIDER,
     };
   }
 
@@ -282,12 +328,27 @@ export class PaymentService {
     return createPaginatedResult(data, total, page, limit);
   }
 
-  private assertProviderConfigured(): void {
-    if (!this.provider.isConfigured()) {
-      throw new ServiceUnavailableException(
-        'Ödeme sağlayıcısı yapılandırılmamış',
-      );
+  /**
+   * Mevcut bir işlem için sağlayıcıyı key ile çözer. Sağlayıcı kayıtlı değil veya
+   * yapılandırılmamışsa ALARM loglanır ve `null` döner; çağıran taraf işlemi atlar
+   * veya manuel takibe alır. İşlem ASLA başka bir sağlayıcıya yönlendirilmez.
+   */
+  private resolveUsableProvider(
+    providerKey: string | null | undefined,
+    context: string,
+  ): PaymentProvider | null {
+    const provider = providerKey ? this.providers.get(providerKey) : undefined;
+    if (provider?.isConfigured()) {
+      return provider;
     }
+    this.logger.error(
+      `ALARM: Ödeme sağlayıcısı kayıtlı değil veya yapılandırılmamış; işlem başka sağlayıcıya yönlendirilmedi (provider=${providerKey || 'yok'}, ${context})`,
+    );
+    return null;
+  }
+
+  private getProviderLabel(providerKey: string): string {
+    return this.providers.get(providerKey)?.label ?? providerKey;
   }
 
   private isStaffActor(actor: PaymentActor | undefined): boolean {
@@ -303,10 +364,6 @@ export class PaymentService {
       this.configService?.get<string>('IYZICO_ENABLED_INSTALLMENTS') ??
       process.env.IYZICO_ENABLED_INSTALLMENTS;
     return parseEnabledInstallments(raw, this.logger);
-  }
-
-  private getProviderKey(): string {
-    return this.provider.key || 'unknown';
   }
 
   getCallbackUrl(): string {
@@ -529,9 +586,18 @@ export class PaymentService {
     ip: string,
     actor: PaymentActor,
   ): Promise<CheckoutFormInitResponse> {
-    const { cardPaymentEnabled } = await this.getPaymentConfig();
+    const { cardPaymentEnabled, activeProviderKey } =
+      await this.getCardPaymentState();
     if (!cardPaymentEnabled) {
       throw new BadRequestException('Kartla ödeme şu anda kullanılamıyor');
+    }
+
+    // Yeni ödemeler her zaman ayarlardaki aktif sağlayıcı ile başlatılır
+    const provider = this.providers.get(activeProviderKey);
+    if (!provider || !provider.isConfigured()) {
+      throw new ServiceUnavailableException(
+        'Ödeme sağlayıcısı yapılandırılmamış',
+      );
     }
 
     const order = await this.prisma.order.findUnique({
@@ -625,7 +691,7 @@ export class PaymentService {
       data: {
         id: attemptId,
         orderId: order.id,
-        provider: this.getProviderKey(),
+        provider: provider.key,
         conversationId,
         status: PaymentAttemptStatus.INITIALIZED,
         price: totalAmount,
@@ -641,7 +707,11 @@ export class PaymentService {
       paidPrice: totalAmount,
       currency: EXPECTED_CURRENCY,
       callbackUrl: this.getCallbackUrl(),
-      enabledInstallments: this.getEnabledInstallments(),
+      // Taksit seçeneği iyzico'ya özgüdür; diğer sağlayıcılara gönderilmez
+      enabledInstallments:
+        provider.key === IYZICO_PROVIDER_KEY
+          ? this.getEnabledInstallments()
+          : undefined,
       buyer,
       shippingAddress,
       billingAddress,
@@ -650,7 +720,7 @@ export class PaymentService {
 
     let result;
     try {
-      result = await this.provider.initializePayment(params);
+      result = await provider.initializePayment(params);
     } catch (error: unknown) {
       const errorMessage =
         error instanceof Error ? error.message : 'Ödeme formu başlatılamadı';
@@ -673,8 +743,8 @@ export class PaymentService {
 
     if (
       result.status !== 'SUCCESS' ||
-      !result.token ||
-      !result.paymentPageUrl
+      !result.reference ||
+      !result.presentation
     ) {
       const errorMessage = result.errorMessage || 'Ödeme formu başlatılamadı';
       await this.updateAttemptWithLog(
@@ -695,29 +765,44 @@ export class PaymentService {
     await this.prisma.paymentAttempt.update({
       where: { id: attemptId },
       data: {
-        token: result.token,
+        token: result.reference,
         rawResponse: sanitizeProviderResponse(result.rawResponse),
       },
     });
 
     return {
-      token: result.token,
-      paymentPageUrl: result.paymentPageUrl,
+      token: result.reference,
+      paymentPageUrl:
+        result.presentation.kind === 'redirect'
+          ? result.presentation.url
+          : undefined,
+      presentation: result.presentation,
     };
   }
 
+  /** Geri bildirim uç noktasının yanıt biçimi; bilinmeyen sağlayıcıda 404 fırlatır. */
+  getCallbackResponseMode(providerKey: string): PaymentCallbackResponseMode {
+    return this.providers.require(providerKey).callbackResponse;
+  }
+
   async processCallback(
-    payload: PaymentCallbackDto,
+    providerKey: string,
+    payload: Record<string, string>,
+    headers: Record<string, string | string[] | undefined>,
     ip?: string,
   ): Promise<PaymentCallbackResponse> {
-    this.assertProviderConfigured();
+    const provider = this.providers.require(providerKey);
+    if (!provider.isConfigured()) {
+      throw new ServiceUnavailableException(
+        'Ödeme sağlayıcısı yapılandırılmamış',
+      );
+    }
 
     let verification: PaymentCallbackVerificationResult;
     try {
-      // Yalnızca token sağlayıcıya gönderilir; istemci gövdesindeki status veya conversationId asla kullanılmaz
-      verification = await this.provider.handleCallback({
-        token: payload.token,
-      });
+      // Gövde güvenilmezdir: yalnızca sağlayıcıya iletilir, servis hiçbir alanına güvenmez;
+      // ödeme durumu her zaman sağlayıcı tarafında doğrulanır
+      verification = await provider.handleCallback({ payload, headers });
     } catch (error: unknown) {
       this.logger.warn(
         `Ödeme sağlayıcı doğrulama hatası: ${error instanceof Error ? error.message : 'Bilinmeyen hata'}`,
@@ -725,12 +810,38 @@ export class PaymentService {
       return {
         status: 'failure',
         message: 'Ödeme doğrulaması başarısız oldu',
+        retryable: true,
       };
+    }
+
+    if (verification.invalidRequest) {
+      throw new BadRequestException(
+        verification.errorMessage || 'Ödeme bildirimi doğrulanamadı',
+      );
+    }
+
+    let callbackAttempt: PaymentAttempt | null | undefined;
+    if (provider.callbackRequiresAttemptLookup && verification.reference) {
+      callbackAttempt = await this.findPaymentAttempt(
+        verification.reference,
+        verification.conversationId,
+      );
+      if (!callbackAttempt) {
+        this.logger.warn(
+          `PayTR bildirimi bilinmeyen ödeme denemesi için kesin sonuç sayıldı (reference=${verification.reference})`,
+        );
+        return {
+          status: 'failure',
+          message: 'Ödeme denemesi bulunamadı',
+        };
+      }
     }
 
     return this.processVerificationResult(verification, {
       source: 'callback',
-      token: payload.token,
+      token: verification.reference,
+      providerKey: provider.key,
+      attempt: callbackAttempt,
       ip,
     });
   }
@@ -740,9 +851,11 @@ export class PaymentService {
     body: unknown,
     ip?: string,
   ): Promise<{ received: true }> {
+    // Webhook akışı iyzico'ya özeldir
+    const provider = this.providers.require(IYZICO_PROVIDER_KEY);
     if (
-      !this.provider.isConfigured() ||
-      !this.provider.verifyWebhookSignature(headers, body)
+      !provider.isConfigured() ||
+      !provider.verifyWebhookSignature(headers, body)
     ) {
       this.logger.warn('Geçersiz ödeme webhook imzası reddedildi');
       throw new UnauthorizedException('Geçersiz webhook imzası');
@@ -767,13 +880,14 @@ export class PaymentService {
 
     try {
       // Durum ASLA webhook gövdesine güvenilerek kabul edilmez; sağlayıcıdan sorgulanır
-      const verification = await this.provider.queryPayment({
-        token,
+      const verification = await provider.queryPayment({
+        reference: token,
         conversationId: paymentConversationId,
       });
       await this.processVerificationResult(verification, {
         source: 'webhook',
         token,
+        providerKey: provider.key,
         ip,
       });
     } catch (error: unknown) {
@@ -786,15 +900,16 @@ export class PaymentService {
   }
 
   private async findPaymentAttempt(
-    token?: string,
+    reference?: string,
     conversationId?: string,
   ): Promise<PaymentAttempt | null> {
-    if (token?.trim()) {
-      const byToken = await this.prisma.paymentAttempt.findUnique({
-        where: { token: token.trim() },
+    // Referans `PaymentAttempt.token` kolonunda saklanır (benzersiz)
+    if (reference?.trim()) {
+      const byReference = await this.prisma.paymentAttempt.findUnique({
+        where: { token: reference.trim() },
       });
-      if (byToken) {
-        return byToken;
+      if (byReference) {
+        return byReference;
       }
     }
 
@@ -815,7 +930,10 @@ export class PaymentService {
     verification: PaymentCallbackVerificationResult,
     context: {
       source: PaymentVerificationSource;
+      /** Sağlayıcı referansı (`PaymentAttempt.token`); iyzico'da Checkout Form tokenı. */
       token?: string;
+      /** Doğrulamayı yapan sağlayıcı; iade/iptal ve kayıtlar bu sağlayıcıyla yapılır. */
+      providerKey: string;
       attempt?: PaymentAttempt | null;
       ip?: string;
       onReversal?: (
@@ -863,6 +981,7 @@ export class PaymentService {
         message:
           'Ödeme durumu şu anda doğrulanamıyor, lütfen kısa süre sonra tekrar kontrol edin',
         orderId: context.attempt?.orderId || verification.orderId || undefined,
+        retryable: true,
       };
     }
 
@@ -873,6 +992,38 @@ export class PaymentService {
         verification.conversationId,
       ));
 
+    // Deneme başka bir sağlayıcıya aitse bu doğrulama onunla işlenmez (yanlış sağlayıcı/sahte bildirim)
+    if (attempt && attempt.provider !== context.providerKey) {
+      this.logger.error(
+        `ALARM: Doğrulamayı yapan sağlayıcı denemenin sağlayıcısıyla uyuşmuyor; işlem yapılmadı (kaynak=${context.source}, verifiedBy=${context.providerKey}, attemptProvider=${attempt.provider}, attemptId=${attempt.id}, orderId=${attempt.orderId})`,
+      );
+      if (
+        verification.status === 'SUCCESS' &&
+        verification.paymentStatus === 'SUCCESS'
+      ) {
+        // Onaylı tahsilat var: kalıcı manuel iade kaydı bırak (otomatik işlem yapılmaz)
+        await this.recordManualRefundNeededPayment(
+          attempt.orderId,
+          fromCents(
+            toCents(Number(verification.paidPrice ?? verification.price ?? 0)),
+          ),
+          verification.transactionId || attempt.providerPaymentId || attempt.id,
+          OrderStatus.PENDING,
+          PaymentStatus.PENDING,
+          {
+            provider: context.providerKey,
+            providerPaymentId: verification.transactionId || null,
+            attemptId: attempt.id,
+            extraNote: `Sağlayıcı uyuşmazlığı: deneme sağlayıcısı=${attempt.provider}, doğrulayan=${context.providerKey}`,
+          },
+        );
+      }
+      return {
+        status: 'failure',
+        message: 'Ödeme doğrulanamadı',
+      };
+    }
+
     const resolvedOrderId = attempt?.orderId || verification.orderId;
     if (!resolvedOrderId) {
       this.logger.warn(
@@ -881,6 +1032,7 @@ export class PaymentService {
       return {
         status: 'failure',
         message: 'Ödeme doğrulanamadı',
+        retryable: true,
       };
     }
 
@@ -917,6 +1069,7 @@ export class PaymentService {
       return {
         status: 'failure',
         message: 'Ödeme doğrulanamadı',
+        retryable: true,
       };
     }
 
@@ -956,6 +1109,7 @@ export class PaymentService {
 
       if (context.source !== 'reconcile' || verification.transactionId) {
         await this.recordFailedPaymentAttempt(
+          context.providerKey,
           order.id,
           verification.price ??
             verification.paidPrice ??
@@ -1010,6 +1164,7 @@ export class PaymentService {
               ? 'Ödeme güvenlik kontrolü tarafından reddedildi; tahsil edilen tutar için manuel iade gereklidir'
               : 'Ödeme doğrulanamadı; tahsil edilen tutar için manuel iade gereklidir',
           token: context.token,
+          providerKey: context.providerKey,
           ip: context.ip,
         });
         return {
@@ -1029,6 +1184,7 @@ export class PaymentService {
         context.source,
       );
       await this.recordFailedPaymentAttempt(
+        context.providerKey,
         order.id,
         verification.price ??
           verification.paidPrice ??
@@ -1048,7 +1204,7 @@ export class PaymentService {
       toCents(verification.price ?? verification.paidPrice!),
     );
     const paidPrice = fromCents(toCents(verification.paidPrice ?? orderAmount));
-    const providerKey = this.getProviderKey();
+    const providerKey = context.providerKey;
     const isFraudReview = verification.fraudStatus === 0;
 
     if (
@@ -1078,6 +1234,7 @@ export class PaymentService {
         reason: `Sipariş ödeme alınabilir durumda değil (durum=${order.status}, ödemeDurumu=${order.paymentStatus})`,
         manualRefundMessage,
         token: context.token,
+        providerKey: context.providerKey,
         ip: context.ip,
       });
 
@@ -1277,6 +1434,7 @@ export class PaymentService {
         reason: `Sipariş ödeme onayı için uygun değil (durum=${latestOrder.status}, ödemeDurumu=${latestOrder.paymentStatus})`,
         manualRefundMessage,
         token: context.token,
+        providerKey: context.providerKey,
         ip: context.ip,
       });
 
@@ -1531,6 +1689,7 @@ export class PaymentService {
     reason: string;
     manualRefundMessage: string;
     token?: string;
+    providerKey: string;
     ip?: string;
   }): Promise<{
     action: 'CANCELLED' | 'REFUNDED' | 'REFUND_REQUIRED';
@@ -1539,7 +1698,7 @@ export class PaymentService {
   }> {
     const { order, verification, attempt, reason, manualRefundMessage } =
       params;
-    const providerKey = this.getProviderKey();
+    const providerKey = params.providerKey;
     const providerReference =
       verification.transactionId || params.token || attempt?.id || '';
     const orderAmount = fromCents(
@@ -1737,8 +1896,36 @@ export class PaymentService {
       attempt?.conversationId || verification.conversationId || order.id;
     const clientIp = params.ip || '127.0.0.1';
 
+    // Doğrulamayı yapan sağlayıcı kullanılamazsa iptal/iade başka sağlayıcıya gönderilmez;
+    // tahsilat manuel iade takibine alınır (attempt yukarıda REFUND_REQUIRED'a alınmıştır)
+    const provider = this.resolveUsableProvider(
+      providerKey,
+      `işlem=otomatik iptal/iade, orderId=${order.id}, attemptId=${attempt?.id ?? 'yok'}, paymentId=${verification.transactionId}`,
+    );
+    if (!provider) {
+      await this.recordManualRefundNeededPayment(
+        order.id,
+        orderAmount,
+        providerReference,
+        order.status,
+        order.paymentStatus,
+        {
+          paidPrice,
+          installment: verification.installment ?? null,
+          provider: providerKey,
+          providerPaymentId: verification.transactionId,
+          attemptId: attempt?.id ?? null,
+          extraNote: PROVIDER_UNAVAILABLE_NOTE,
+        },
+      );
+      return {
+        action: 'REFUND_REQUIRED',
+        message: manualRefundMessage,
+      };
+    }
+
     // 1. Önce aynı gün geçerli olan otomatik iptali (cancelPayment) dene
-    const cancelResult = await this.provider.cancelPayment({
+    const cancelResult = await provider.cancelPayment({
       paymentId: verification.transactionId,
       conversationId: `${conversationId}:cancel`,
       ip: clientIp,
@@ -1827,7 +2014,7 @@ export class PaymentService {
       const alreadyRefundedSet = new Set(alreadyRefundedIds);
       const refundedIds = [...alreadyRefundedIds];
       const refundRefs: string[] = [];
-      let lastRefundError = cancelResult.errorMessage;
+      let lastRefundError = toCancelFailureReason(cancelResult.errorMessage);
 
       for (let i = 0; i < itemTransactions.length; i += 1) {
         const itemTx = itemTransactions[i];
@@ -1839,7 +2026,7 @@ export class PaymentService {
           refundRefs.push(itemTx.paymentTransactionId);
           continue;
         }
-        const refundResult = await this.provider.refundPayment({
+        const refundResult = await provider.refundPayment({
           paymentTransactionId: itemTx.paymentTransactionId,
           amount: itemAmount,
           conversationId: `${conversationId}:refund:${i}`,
@@ -2005,9 +2192,13 @@ export class PaymentService {
     return result;
   }
 
+  /**
+   * 'skipped': deneme sağlayıcısı kayıtlı değil/yapılandırılmamış; sorgu yapılmadı,
+   * deneme olduğu gibi bırakıldı (çağıranlar bunu 'pending' gibi sayıp tekrar dener).
+   */
   private async reconcileSingleAttempt(
     attempt: PaymentAttempt,
-  ): Promise<'confirmed' | 'failed' | 'pending' | 'reversed'> {
+  ): Promise<'confirmed' | 'failed' | 'pending' | 'reversed' | 'skipped'> {
     if (!attempt.token) {
       const expired =
         attempt.expiresAt &&
@@ -2028,8 +2219,17 @@ export class PaymentService {
       return 'pending';
     }
 
-    const verification = await this.provider.queryPayment({
-      token: attempt.token,
+    // Sorgu, denemenin kaydedildiği sağlayıcıya gider; asla başka sağlayıcıya yönlendirilmez
+    const provider = this.resolveUsableProvider(
+      attempt.provider,
+      `işlem=mutabakat, orderId=${attempt.orderId}, attemptId=${attempt.id}`,
+    );
+    if (!provider) {
+      return 'skipped';
+    }
+
+    const verification = await provider.queryPayment({
+      reference: attempt.token,
       conversationId: attempt.conversationId,
     });
 
@@ -2037,6 +2237,7 @@ export class PaymentService {
     const outcome = await this.processVerificationResult(verification, {
       source: 'reconcile',
       token: attempt.token,
+      providerKey: provider.key,
       attempt,
       onReversal: (action, alreadyHandled) => {
         if (
@@ -2060,17 +2261,38 @@ export class PaymentService {
     return 'failed';
   }
 
-  async reconcileOpenAttempts(): Promise<ReconcileOpenAttemptsSummary> {
-    if (!this.provider.isConfigured()) {
-      return {
-        scanned: 0,
-        confirmed: 0,
-        failed: 0,
-        pending: 0,
-        lateChargesReversed: 0,
-      };
+  /**
+   * Sağlayıcısı kullanılamayan, token'lı askıda denemeler sorgudan dışlanır; bunlar için
+   * çalışma başına sağlayıcı bazında tek bir uyarı yazılır (hata mutabakatı durdurmaz).
+   */
+  private async warnExcludedStaleAttempts(
+    staleThreshold: Date,
+    usableKeys: string[],
+  ): Promise<void> {
+    try {
+      const excluded = await this.prisma.paymentAttempt.groupBy({
+        by: ['provider'],
+        where: {
+          status: PaymentAttemptStatus.INITIALIZED,
+          expiresAt: { lte: staleThreshold },
+          token: { not: null },
+          provider: { notIn: usableKeys },
+        },
+        _count: { _all: true },
+      });
+      for (const group of excluded ?? []) {
+        this.logger.warn(
+          `Askıda kalan ${group._count._all} ödeme denemesi mutabakat dışı bırakıldı: sağlayıcı kayıtlı değil veya yapılandırılmamış (provider=${group.provider}); REFUND_REQUIRED işaretlenmedi`,
+        );
+      }
+    } catch (error: unknown) {
+      this.logger.warn(
+        `Kullanılamayan sağlayıcıların askıda denemeleri sayılamadı: ${error instanceof Error ? error.message : String(error)}`,
+      );
     }
+  }
 
+  async reconcileOpenAttempts(): Promise<ReconcileOpenAttemptsSummary> {
     const nowMs = Date.now();
     const staleThreshold = new Date(nowMs - STALE_ATTEMPT_GRACE_MS);
     const lookaheadThreshold = new Date(nowMs + RECONCILE_LOOKAHEAD_MS);
@@ -2083,11 +2305,25 @@ export class PaymentService {
     let pending = 0;
     let lateChargesReversed = 0;
 
+    // Kullanılabilir (kayıtlı + yapılandırılmış) sağlayıcılar: kullanılamayan sağlayıcının
+    // değişmeyen satırları batch'in başında kalıp diğer sağlayıcıları aç bırakmasın diye
+    // sorgular bu kümeyle sınırlanır. Token'sız satırlar sağlayıcıdan bağımsız süresi dolar.
+    const usableKeys = this.providers
+      .list()
+      .filter((candidate) => candidate.isConfigured())
+      .map((candidate) => candidate.key);
+    const usableOrTokenless: Prisma.PaymentAttemptWhereInput = {
+      OR: [{ token: null }, { provider: { in: usableKeys } }],
+    };
+
+    await this.warnExcludedStaleAttempts(staleThreshold, usableKeys);
+
     // 1. expiresAt + 24 saat geçmiş askıda kalan denemeleri ayrı sorguyla sonlandır (batch sırası tıkanmasın)
     const staleAttempts = await this.prisma.paymentAttempt.findMany({
       where: {
         status: PaymentAttemptStatus.INITIALIZED,
         expiresAt: { lte: staleThreshold },
+        ...usableOrTokenless,
       },
       include: {
         order: {
@@ -2100,6 +2336,9 @@ export class PaymentService {
       orderBy: { expiresAt: 'asc' },
       take: RECONCILE_BATCH_SIZE,
     });
+
+    // Sağlayıcısı kayıtsız/yapılandırılmamış askıda denemeler REFUND_REQUIRED'a çekilmez, atlanır
+    const skippedStaleByProvider = new Map<string, number>();
 
     for (const attempt of staleAttempts) {
       try {
@@ -2116,6 +2355,12 @@ export class PaymentService {
             },
           });
           failed += 1;
+        } else if (!this.providers.isConfigured(attempt.provider)) {
+          skippedStaleByProvider.set(
+            attempt.provider,
+            (skippedStaleByProvider.get(attempt.provider) ?? 0) + 1,
+          );
+          pending += 1;
         } else {
           const staleReason =
             'Ödeme denemesi expiresAt + 24 saat sınırını aştı (sağlayıcıdan sürekli pending); manuel kontrol gereklidir';
@@ -2131,7 +2376,7 @@ export class PaymentService {
           });
           if (updated.count > 0) {
             this.logger.error(
-              `ALARM: Askıda kalan ödeme denemesi 24 saat üst sınırını aştı ve REFUND_REQUIRED olarak işaretlendi (attemptId=${attempt.id}, orderId=${attempt.orderId}, token=${attempt.token})`,
+              `ALARM: Askıda kalan ödeme denemesi 24 saat üst sınırını aştı ve REFUND_REQUIRED olarak işaretlendi (attemptId=${attempt.id}, orderId=${attempt.orderId}, provider=${attempt.provider}, token=${attempt.token})`,
             );
             await this.recordManualRefundNeededPayment(
               attempt.orderId,
@@ -2147,7 +2392,7 @@ export class PaymentService {
                     ? fromCents(toCents(Number(attempt.paidPrice)))
                     : null,
                 installment: attempt.installment ?? null,
-                provider: attempt.provider || this.getProviderKey(),
+                provider: attempt.provider,
                 providerPaymentId: attempt.providerPaymentId ?? null,
                 attemptId: attempt.id,
                 extraNote: staleReason,
@@ -2164,6 +2409,12 @@ export class PaymentService {
       }
     }
 
+    for (const [providerKey, count] of skippedStaleByProvider) {
+      this.logger.warn(
+        `Askıda kalan ${count} ödeme denemesi atlandı: sağlayıcı kayıtlı değil veya yapılandırılmamış (provider=${providerKey}); REFUND_REQUIRED işaretlenmedi`,
+      );
+    }
+
     // 2. Normal açık denemeler (24 saat üst sınırını aşmamış, süresi dolmuş veya dolmak üzere)
     const openAttempts = await this.prisma.paymentAttempt.findMany({
       where: {
@@ -2172,6 +2423,7 @@ export class PaymentService {
           gt: staleThreshold,
           lte: lookaheadThreshold,
         },
+        ...usableOrTokenless,
       },
       orderBy: { expiresAt: 'asc' },
       take: RECONCILE_BATCH_SIZE,
@@ -2184,7 +2436,7 @@ export class PaymentService {
           confirmed += 1;
         } else if (result === 'reversed') {
           lateChargesReversed += 1;
-        } else if (result === 'pending') {
+        } else if (result === 'pending' || result === 'skipped') {
           pending += 1;
         } else {
           failed += 1;
@@ -2204,6 +2456,7 @@ export class PaymentService {
     const lateChargeWhere: Prisma.PaymentAttemptWhereInput = {
       status: PaymentAttemptStatus.EXPIRED,
       token: { not: null },
+      provider: { in: usableKeys },
       conversationId: { not: '' },
       expiresAt: { gte: lateChargeWindowThreshold },
       order: {
@@ -2247,7 +2500,7 @@ export class PaymentService {
           confirmed += 1;
         } else if (result === 'reversed') {
           lateChargesReversed += 1;
-        } else if (result === 'pending') {
+        } else if (result === 'pending' || result === 'skipped') {
           pending += 1;
         } else {
           failed += 1;
@@ -2295,20 +2548,12 @@ export class PaymentService {
       };
     }
 
-    if (!this.provider.isConfigured()) {
-      this.logger.warn(
-        `Ödeme sağlayıcısı yapılandırılmadığı için açık denemeler sorgulanamadı (orderId=${orderId})`,
-      );
-      return {
-        orderConfirmed: false,
-        hasPendingAttempt: true,
-        reconciledCount: 0,
-      };
-    }
-
     let orderConfirmed = false;
     let hasPendingAttempt = false;
+    let skippedCount = 0;
 
+    // Sağlayıcı kontrolü deneme başına yapılır (reconcileSingleAttempt); kullanılamayan
+    // sağlayıcının denemeleri atlanır ve beklemede sayılır
     for (const attempt of openAttempts) {
       try {
         const result = await this.reconcileSingleAttempt(attempt);
@@ -2316,6 +2561,9 @@ export class PaymentService {
           orderConfirmed = true;
         } else if (result === 'pending') {
           hasPendingAttempt = true;
+        } else if (result === 'skipped') {
+          hasPendingAttempt = true;
+          skippedCount += 1;
         }
       } catch (error: unknown) {
         hasPendingAttempt = true;
@@ -2328,14 +2576,13 @@ export class PaymentService {
     return {
       orderConfirmed,
       hasPendingAttempt,
-      reconciledCount: openAttempts.length,
+      reconciledCount: openAttempts.length - skippedCount,
     };
   }
 
   async refundOrderCardPayment(
     params: OrderCardRefundParams,
   ): Promise<OrderCardRefundResult> {
-    const providerKey = this.getProviderKey();
     let attempt: PaymentAttempt | null = null;
 
     if (params.attemptId) {
@@ -2352,6 +2599,10 @@ export class PaymentService {
         orderBy: { createdAt: 'desc' },
       });
     }
+
+    // İade, ödemenin alındığı sağlayıcıya gider (aktif sağlayıcıya değil)
+    const providerKey =
+      attempt?.provider || params.provider || LEGACY_ATTEMPTLESS_PROVIDER_KEY;
 
     // Sağlayıcıyı çağırmadan önce attempt zaten CANCELLED veya REFUNDED ise iade yapılmış say (idempotent)
     if (
@@ -2371,7 +2622,7 @@ export class PaymentService {
           attempt.status === PaymentAttemptStatus.CANCELLED
             ? 'CANCELLED'
             : 'REFUNDED',
-        provider: attempt.provider || providerKey,
+        provider: providerKey,
         providerRefId:
           alreadyRefundedIds.length > 0
             ? alreadyRefundedIds.join(',')
@@ -2379,7 +2630,11 @@ export class PaymentService {
       };
     }
 
-    if (!this.provider.isConfigured()) {
+    const provider = this.resolveUsableProvider(
+      providerKey,
+      `işlem=admin iade, orderId=${params.orderId}, attemptId=${attempt?.id ?? 'yok'}`,
+    );
+    if (!provider) {
       return {
         status: 'FAILURE',
         errorMessage:
@@ -2434,7 +2689,7 @@ export class PaymentService {
     try {
       // 1. Tam tutar, aynı gün ve henüz kısmi kalem iadesi başlamadıysa önce cancelPayment dene
       if (!params.isPartial && alreadyRefundedSet.size === 0) {
-        const cancelResult = await this.provider.cancelPayment({
+        const cancelResult = await provider.cancelPayment({
           paymentId: params.providerPaymentId,
           conversationId,
           ip: clientIp,
@@ -2458,7 +2713,7 @@ export class PaymentService {
           }
           return {
             status: 'UNKNOWN',
-            errorMessage: UNKNOWN_REFUND_USER_MESSAGE,
+            errorMessage: buildUnknownRefundUserMessage(provider.label),
           };
         }
 
@@ -2484,7 +2739,7 @@ export class PaymentService {
           };
         }
 
-        cancelErrorMessage = cancelResult.errorMessage;
+        cancelErrorMessage = toCancelFailureReason(cancelResult.errorMessage);
       }
 
       // 2. İptal geçersizse (ör. gün sonu geçmiş veya kısmi iade) itemTransactions ile refundPayment dene
@@ -2538,7 +2793,7 @@ export class PaymentService {
           continue;
         }
 
-        const refundResult = await this.provider.refundPayment({
+        const refundResult = await provider.refundPayment({
           paymentTransactionId: itemTx.paymentTransactionId,
           amount: fromCents(refundCents),
           conversationId: `${conversationId}:refund:${i}`,
@@ -2566,7 +2821,7 @@ export class PaymentService {
           }
           return {
             status: 'UNKNOWN',
-            errorMessage: UNKNOWN_REFUND_USER_MESSAGE,
+            errorMessage: buildUnknownRefundUserMessage(provider.label),
           };
         }
 
@@ -2681,7 +2936,6 @@ export class PaymentService {
   async confirmManualProviderRefund(
     params: ConfirmManualProviderRefundParams,
   ): Promise<ConfirmManualProviderRefundResult> {
-    const providerKey = this.getProviderKey();
     let attempt: PaymentAttempt | null = null;
 
     if (params.attemptId) {
@@ -2705,7 +2959,7 @@ export class PaymentService {
       );
     }
 
-    const note = `İade iyzico panelinde yönetici tarafından doğrulandı (${params.userId})`;
+    const note = `İade ${this.getProviderLabel(attempt.provider)} panelinde yönetici tarafından doğrulandı (${params.userId})`;
     const updated = await this.prisma.paymentAttempt.updateMany({
       where: {
         id: attempt.id,
@@ -2731,7 +2985,7 @@ export class PaymentService {
     return {
       status: 'SUCCESS',
       action: 'REFUNDED',
-      provider: attempt.provider || providerKey,
+      provider: attempt.provider,
       providerRefId: attempt.providerPaymentId || params.providerPaymentId,
       attemptId: attempt.id,
       note,
@@ -2758,9 +3012,17 @@ export class PaymentService {
     }
 
     const matchesBasket = verification.basketId === order.id;
+    // PayTR merchant_oid, token kolonunda tekil ve imzalı referans olarak tutulur.
+    // Başarılı sağlayıcı doğrulaması ve attempt eşleşmesi sipariş bağını kurar.
+    const matchesAttemptReference = Boolean(
+      attempt?.token &&
+        !verification.conversationId &&
+        verification.reference === attempt.token,
+    );
     const matchesConversation = attempt
       ? verification.conversationId === attempt.conversationId ||
-        verification.conversationId === order.id
+        verification.conversationId === order.id ||
+        matchesAttemptReference
       : verification.conversationId === order.id ||
         Boolean(
           verification.conversationId &&
@@ -2875,6 +3137,7 @@ export class PaymentService {
   }
 
   private async recordFailedPaymentAttempt(
+    providerKey: string,
     orderId: string,
     amount: number,
     reference: string,
@@ -2884,7 +3147,7 @@ export class PaymentService {
     await this.recordAuditFailedPayment({
       orderId,
       amount,
-      provider: this.getProviderKey(),
+      provider: providerKey,
       attemptId: attemptId ?? null,
       reference,
       notes: `Doğrulanamayan/başarısız ödeme bildirimi: ${reason}`,
@@ -2897,17 +3160,17 @@ export class PaymentService {
     reference: string,
     orderStatus: OrderStatus,
     paymentStatus: PaymentStatus,
-    meta?: {
+    meta: {
       paidPrice?: number | null;
       installment?: number | null;
-      provider?: string | null;
+      provider: string;
       providerPaymentId?: string | null;
       attemptId?: string | null;
       extraNote?: string;
     },
   ): Promise<void> {
     const normalizedReference = this.formatFailedPaymentReference(reference);
-    const notes = meta?.extraNote
+    const notes = meta.extraNote
       ? `MANUEL İADE GEREKLİ: ${meta.extraNote} (durum=${orderStatus}, ödemeDurumu=${paymentStatus}).`
       : `MANUEL İADE GEREKLİ: Ödeme sağlayıcıda tahsil edildi ancak sipariş ödeme alınabilir durumda değil (durum=${orderStatus}, ödemeDurumu=${paymentStatus}). Sağlayıcı panelinden iade yapılmalıdır.`;
     // @@unique([orderId, reference]) kısıtına güvenerek atomik create + P2002 yakalama kullanılır
@@ -2919,11 +3182,11 @@ export class PaymentService {
         data: {
           orderId,
           amount: safeAmount,
-          paidPrice: meta?.paidPrice ?? undefined,
-          installment: meta?.installment ?? undefined,
-          provider: meta?.provider ?? this.getProviderKey(),
-          providerPaymentId: meta?.providerPaymentId ?? undefined,
-          attemptId: meta?.attemptId ?? undefined,
+          paidPrice: meta.paidPrice ?? undefined,
+          installment: meta.installment ?? undefined,
+          provider: meta.provider,
+          providerPaymentId: meta.providerPaymentId ?? undefined,
+          attemptId: meta.attemptId ?? undefined,
           method: PaymentMethod.CREDIT_CARD,
           kind: PaymentKind.CHARGE,
           status: PaymentStatus.FAILED,

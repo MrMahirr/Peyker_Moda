@@ -16,6 +16,54 @@ describe('Environment Validation', () => {
     const result = validate(validConfig);
     expect(result.PORT).toBe(3000);
     expect(result.NODE_ENV).toBe('development');
+    expect(result.PAYTR_TEST_MODE).toBe(true);
+    expect(result.PAYTR_DEBUG_ON).toBe(false);
+  });
+
+  it('defaults PayTR test mode off in production and treats empty credentials as unset', () => {
+    const result = validate({
+      ...validConfig,
+      NODE_ENV: 'production',
+      STOREFRONT_URL: 'https://peykermoda.com',
+      TURNSTILE_SECRET_KEY: 'turnstile-prod-secret',
+      ADMIN_PASSWORD: 'secureProductionPassword123',
+      PAYTR_MERCHANT_ID: '',
+      PAYTR_MERCHANT_KEY: '',
+      PAYTR_MERCHANT_SALT: '',
+    });
+    expect(result.PAYTR_TEST_MODE).toBe(false);
+    expect(result.PAYTR_MERCHANT_ID).toBeUndefined();
+    expect(result.PAYTR_MERCHANT_KEY).toBeUndefined();
+    expect(result.PAYTR_MERCHANT_SALT).toBeUndefined();
+  });
+
+  it.each([
+    ['1', true],
+    ['0', false],
+    ['true', true],
+    ['false', false],
+  ])('accepts PayTR boolean value %s', (value, expected) => {
+    const result = validate({
+      ...validConfig,
+      PAYTR_TEST_MODE: value,
+      PAYTR_DEBUG_ON: value,
+    });
+    expect(result.PAYTR_TEST_MODE).toBe(expected);
+    expect(result.PAYTR_DEBUG_ON).toBe(expected);
+  });
+
+  it.each(['0', '1', '2', '12'])(
+    'accepts PAYTR_MAX_INSTALLMENT=%s',
+    (value) => {
+      const result = validate({ ...validConfig, PAYTR_MAX_INSTALLMENT: value });
+      expect(result.PAYTR_MAX_INSTALLMENT).toBe(Number(value));
+    },
+  );
+
+  it('rejects PAYTR_MAX_INSTALLMENT values outside 0-12', () => {
+    expect(() =>
+      validate({ ...validConfig, PAYTR_MAX_INSTALLMENT: '13' }),
+    ).toThrow('Invalid environment variables');
   });
 
   it('should throw error if JWT_SECRET is missing', () => {

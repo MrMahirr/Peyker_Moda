@@ -1,4 +1,5 @@
 import api from '@/lib/axios';
+import type { PaymentProviderKey } from '../../sales/types';
 
 export const DEFAULT_TAX_RATE = 20;
 
@@ -23,7 +24,7 @@ export interface UpdateShippingSettingsDto {
     taxRate?: ShippingTaxRate;
 }
 
-export type PaymentProviderKey = 'iyzico';
+export type { PaymentProviderKey } from '../../sales/types';
 
 export interface PaymentProviderInfo {
     key: PaymentProviderKey;

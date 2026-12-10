@@ -12,6 +12,7 @@ import {
 } from "./constants";
 import { PaymentResultActions } from "./PaymentResultActions";
 import { PaymentResultIcon } from "./PaymentResultIcon";
+import { ResumePaymentFrameLink } from "./ResumePaymentFrameLink";
 import type { PaymentResultViewState } from "./types";
 
 interface PaymentResultCardProps {
@@ -147,16 +148,15 @@ export function PaymentResultCard({
                 <p className="mt-3 border-t border-stone-200 pt-3 text-xs text-stone-600">
                   Ödeme için son tarih:{" "}
                   <span className="font-mono font-medium text-stone-900">
-                    {new Date(paymentStatus.reservationExpiresAt).toLocaleString(
-                      "tr-TR",
-                      {
-                        year: "numeric",
-                        month: "long",
-                        day: "numeric",
-                        hour: "2-digit",
-                        minute: "2-digit",
-                      },
-                    )}
+                    {new Date(
+                      paymentStatus.reservationExpiresAt,
+                    ).toLocaleString("tr-TR", {
+                      year: "numeric",
+                      month: "long",
+                      day: "numeric",
+                      hour: "2-digit",
+                      minute: "2-digit",
+                    })}
                   </span>
                 </p>
               )}
@@ -178,6 +178,11 @@ export function PaymentResultCard({
         onRetryPayment={onRetryPayment}
         onRecheckStatus={onRecheckStatus}
       />
+      {(viewState === "pending" || viewState === "pending_timeout") &&
+        paymentStatus?.paymentState === "PENDING" &&
+        !paymentStatus.canRetryPayment && (
+          <ResumePaymentFrameLink orderId={paymentStatus.orderId} />
+        )}
     </m.section>
   );
 }

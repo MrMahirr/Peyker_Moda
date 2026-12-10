@@ -28,6 +28,7 @@ export interface IyzicoProviderConfig {
   timeoutMs?: number;
 }
 
+export const IYZICO_PROVIDER_KEY = 'iyzico';
 export const DEFAULT_PAYMENT_PROVIDER_TIMEOUT_MS = 20_000;
 const DEFAULT_ENABLED_INSTALLMENTS = [1];
 const SANDBOX_BASE_URL = 'https://sandbox-api.iyzipay.com';
@@ -257,7 +258,9 @@ function extractOrderIdFromConversation(conversationId?: string): string {
 
 @Injectable()
 export class IyzicoPaymentProvider implements PaymentProvider {
-  readonly key = 'iyzico';
+  readonly key = IYZICO_PROVIDER_KEY;
+  readonly label = 'iyzico';
+  readonly callbackResponse = 'redirect';
 
   private readonly logger = new Logger(IyzicoPaymentProvider.name);
   private readonly iyzipay: any | null;
@@ -483,12 +486,8 @@ export class IyzicoPaymentProvider implements PaymentProvider {
             if (result?.status === 'success' && token && paymentPageUrl) {
               resolve({
                 status: 'SUCCESS',
-                token,
-                paymentPageUrl,
-                checkoutFormContent:
-                  typeof result.checkoutFormContent === 'string'
-                    ? result.checkoutFormContent
-                    : undefined,
+                reference: token,
+                presentation: { kind: 'redirect', url: paymentPageUrl },
                 rawResponse: sanitizedRaw,
               });
             } else {
@@ -583,7 +582,7 @@ export class IyzicoPaymentProvider implements PaymentProvider {
     params: PaymentQueryParams,
   ): Promise<PaymentCallbackVerificationResult> {
     const client = this.assertConfigured();
-    const token = params.token?.trim();
+    const token = params.reference?.trim();
 
     if (!token) {
       return {
@@ -659,6 +658,7 @@ export class IyzicoPaymentProvider implements PaymentProvider {
                 return resolve({
                   status: 'FAILURE',
                   pending: true,
+                  reference: token,
                   paymentStatus,
                   orderId,
                   basketId,
@@ -678,6 +678,7 @@ export class IyzicoPaymentProvider implements PaymentProvider {
 
               return resolve({
                 status: 'FAILURE',
+                reference: token,
                 paymentStatus,
                 orderId,
                 basketId,
@@ -699,6 +700,7 @@ export class IyzicoPaymentProvider implements PaymentProvider {
 
             resolve({
               status: isVerifiedSuccess ? 'SUCCESS' : 'FAILURE',
+              reference: token,
               paymentStatus,
               orderId,
               basketId,
@@ -732,6 +734,7 @@ export class IyzicoPaymentProvider implements PaymentProvider {
         return {
           status: 'FAILURE',
           pending: true,
+          reference: token,
           orderId: '',
           conversationId: params.conversationId,
           transactionId: '',
@@ -746,7 +749,18 @@ export class IyzicoPaymentProvider implements PaymentProvider {
   async handleCallback(
     params: PaymentCallbackParams,
   ): Promise<PaymentCallbackVerificationResult> {
-    return this.retrieveCheckoutForm(params);
+    // Gövdeden yalnızca token kullanılır; status/conversationId gibi alanlara asla güvenilmez
+    const reference = params.payload?.token?.trim();
+    if (!reference) {
+      return {
+        status: 'FAILURE',
+        invalidRequest: true,
+        orderId: '',
+        transactionId: '',
+        errorMessage: 'Ödeme doğrulama tokenı zorunludur',
+      };
+    }
+    return this.retrieveCheckoutForm({ reference });
   }
 
   async queryPayment(

@@ -17,6 +17,7 @@ import {
   hasPaymentPaidMarker,
   setPaymentPaidMarker,
 } from "@/lib/payment/paymentSession";
+import { clearPaymentFrameUrl } from "@/lib/payment/startPaymentPresentation";
 import { MAX_POLL_ATTEMPTS, POLL_INTERVAL_MS } from "../constants";
 import type {
   PaymentResultHookState,
@@ -25,6 +26,12 @@ import type {
 
 export function usePaymentResult(
   orderId: string | null,
+  options: {
+    intervalMs?: number;
+    continuePolling?: boolean;
+    pauseWhenHidden?: boolean;
+    applyTerminalSideEffects?: boolean;
+  } = {},
 ): PaymentResultHookState {
   const {
     status: authStatus,
@@ -46,6 +53,10 @@ export function usePaymentResult(
   const clearedOrderIdRef = useRef<string | null>(null);
   const normalizedOrderId = orderId?.trim() || null;
   const isGuest = isGuestStatus(authStatus);
+  const pollIntervalMs = options.intervalMs ?? POLL_INTERVAL_MS;
+  const continuePolling = options.continuePolling ?? false;
+  const pauseWhenHidden = options.pauseWhenHidden ?? false;
+  const applyTerminalSideEffects = options.applyTerminalSideEffects ?? true;
 
   const recheckStatus = useCallback(() => {
     setIsNotFound(false);
@@ -65,9 +76,33 @@ export function usePaymentResult(
 
     let cancelled = false;
     let timeoutId: ReturnType<typeof setTimeout> | null = null;
+    let waitingForVisibleTab = false;
+    let nextScheduledAttempt = 1;
     const isGuestSession = isGuestStatus(authStatus);
     let useGuestTokenForRun = isGuestSession;
     let hasAttemptedGuestFallback = false;
+
+    const scheduleVerify = (attempt: number) => {
+      nextScheduledAttempt = attempt;
+      timeoutId = setTimeout(() => {
+        if (cancelled) return;
+        if (pauseWhenHidden && document.hidden) {
+          waitingForVisibleTab = true;
+          return;
+        }
+        void verifyPayment(attempt);
+      }, pollIntervalMs);
+    };
+
+    const handleVisibilityChange = () => {
+      if (!document.hidden && waitingForVisibleTab && !cancelled) {
+        waitingForVisibleTab = false;
+        void verifyPayment(nextScheduledAttempt);
+      }
+    };
+    if (pauseWhenHidden) {
+      document.addEventListener("visibilitychange", handleVisibilityChange);
+    }
 
     const applyStatus = (status: PaymentStatusInfo, attempt: number) => {
       setPaymentStatus(status);
@@ -76,12 +111,14 @@ export function usePaymentResult(
 
       switch (status.paymentState) {
         case "PAID": {
-          setPaymentPaidMarker(status.orderId);
-          if (status.orderId !== normalizedOrderId) {
-            setPaymentPaidMarker(normalizedOrderId);
+          if (applyTerminalSideEffects) {
+            setPaymentPaidMarker(status.orderId);
+            if (status.orderId !== normalizedOrderId) {
+              setPaymentPaidMarker(normalizedOrderId);
+            }
           }
 
-          if (clearedOrderIdRef.current !== status.orderId) {
+          if (applyTerminalSideEffects && clearedOrderIdRef.current !== status.orderId) {
             clearedOrderIdRef.current = status.orderId;
             const storedPending = readPendingPaymentOrder();
             if (storedPending && storedPending.orderId === status.orderId) {
@@ -94,33 +131,45 @@ export function usePaymentResult(
             }
             clearPaymentSessionToken(status.orderId);
             clearGuestAccountExistsNotice(status.orderId);
+            clearPaymentFrameUrl(status.orderId);
+            if (status.orderId !== normalizedOrderId) {
+              clearPaymentFrameUrl(normalizedOrderId);
+            }
           }
           setViewState("paid");
           return;
         }
         case "FAILED": {
-          if (!status.canRetryPayment) {
+          if (applyTerminalSideEffects && !status.canRetryPayment) {
             clearPaymentSessionToken(status.orderId);
+            clearPaymentFrameUrl(status.orderId);
+            if (status.orderId !== normalizedOrderId) {
+              clearPaymentFrameUrl(normalizedOrderId);
+            }
           }
           setViewState("failed");
           return;
         }
         case "CANCELLED": {
-          clearPaymentSessionToken(status.orderId);
-          clearGuestAccountExistsNotice(status.orderId);
+          if (applyTerminalSideEffects) {
+            clearPaymentSessionToken(status.orderId);
+            clearGuestAccountExistsNotice(status.orderId);
+            clearPaymentFrameUrl(status.orderId);
+            if (status.orderId !== normalizedOrderId) {
+              clearPaymentFrameUrl(normalizedOrderId);
+            }
+          }
           setViewState("cancelled");
           return;
         }
         case "PENDING":
         default: {
-          if (attempt >= MAX_POLL_ATTEMPTS) {
+          if (attempt >= MAX_POLL_ATTEMPTS && !continuePolling) {
             setViewState("pending_timeout");
             return;
           }
-          setViewState("pending");
-          timeoutId = setTimeout(() => {
-            void verifyPayment(attempt + 1);
-          }, POLL_INTERVAL_MS);
+          setViewState(attempt >= MAX_POLL_ATTEMPTS ? "pending_timeout" : "pending");
+          scheduleVerify(attempt >= MAX_POLL_ATTEMPTS ? attempt : attempt + 1);
         }
       }
     };
@@ -178,7 +227,7 @@ export function usePaymentResult(
         if (!status) {
           setPaymentStatus(null);
           if (useGuestTokenForRun) {
-            clearPaymentSessionToken(normalizedOrderId);
+            if (applyTerminalSideEffects) clearPaymentSessionToken(normalizedOrderId);
             if (hasPaymentPaidMarker(normalizedOrderId)) {
               setViewState("paid");
               return;
@@ -219,7 +268,7 @@ export function usePaymentResult(
                   applyStatus(fallbackStatus, attempt);
                   return;
                 }
-                clearPaymentSessionToken(normalizedOrderId);
+                if (applyTerminalSideEffects) clearPaymentSessionToken(normalizedOrderId);
               } catch {
                 if (cancelled) return;
               }
@@ -230,10 +279,12 @@ export function usePaymentResult(
           return;
         }
 
-        if (attempt < MAX_POLL_ATTEMPTS) {
-          timeoutId = setTimeout(() => {
-            void verifyPayment(attempt + 1);
-          }, POLL_INTERVAL_MS);
+        if (attempt < MAX_POLL_ATTEMPTS || continuePolling) {
+          scheduleVerify(
+            continuePolling && attempt >= MAX_POLL_ATTEMPTS
+              ? attempt
+              : attempt + 1,
+          );
           return;
         }
 
@@ -248,8 +299,20 @@ export function usePaymentResult(
       if (timeoutId) {
         clearTimeout(timeoutId);
       }
+      if (pauseWhenHidden) {
+        document.removeEventListener("visibilitychange", handleVisibilityChange);
+      }
     };
-  }, [authStatus, normalizedOrderId, clearCart, checkNonce]);
+  }, [
+    authStatus,
+    normalizedOrderId,
+    clearCart,
+    checkNonce,
+    continuePolling,
+    pollIntervalMs,
+    pauseWhenHidden,
+    applyTerminalSideEffects,
+  ]);
 
   const resolvedViewState: PaymentResultViewState = normalizedOrderId
     ? authStatus === "loading"

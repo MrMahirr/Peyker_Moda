@@ -3,12 +3,14 @@ import { AlertTriangle, XCircle } from 'lucide-react';
 import { Modal } from '@/components/ui/Modal';
 import { Button } from '@/components/ui/Button';
 import { Textarea } from '@/components/ui/Textarea';
+import { getPaymentProviderLabel, getPaymentProviderPanelName, getPaymentProviderPanelPossessive, paymentProviderSupportsCancel } from '../payments/paymentProviders';
 
 export type CancelOrderModalMode = 'standard' | 'providerRefundConfirmed';
 
 interface CancelOrderModalProps {
     mode: CancelOrderModalMode | null;
     orderNumber: string;
+    paymentProvider?: string | null;
     isSubmitting: boolean;
     onClose: () => void;
     onConfirm: (payload: {
@@ -20,6 +22,7 @@ interface CancelOrderModalProps {
 interface CancelOrderModalContentProps {
     mode: CancelOrderModalMode;
     orderNumber: string;
+    paymentProvider?: string | null;
     isSubmitting: boolean;
     onClose: () => void;
     onConfirm: (payload: {
@@ -31,6 +34,7 @@ interface CancelOrderModalContentProps {
 const CancelOrderModalContent = ({
     mode,
     orderNumber,
+    paymentProvider,
     isSubmitting,
     onClose,
     onConfirm,
@@ -38,6 +42,9 @@ const CancelOrderModalContent = ({
     const formId = useId();
     const [reason, setReason] = useState('');
     const isProviderRefundMode = mode === 'providerRefundConfirmed';
+    const providerLabel = paymentProvider ? getPaymentProviderLabel(paymentProvider) : 'ödeme sağlayıcısı';
+    const providerPanel = paymentProvider ? getPaymentProviderPanelPossessive(paymentProvider) : 'ödeme sağlayıcısı panelinde';
+    const providerPanelFrom = paymentProvider ? getPaymentProviderPanelName(paymentProvider) : 'ödeme sağlayıcısı panelinden';
 
     const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
         e.preventDefault();
@@ -99,12 +106,16 @@ const CancelOrderModalContent = ({
                     <div className="flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-sm text-amber-900">
                         <AlertTriangle className="h-5 w-5 text-amber-600 shrink-0 mt-0.5" />
                         <p className="leading-relaxed font-medium">
-                            Bu işlem iyzico&apos;ya istek göndermez. İadenin iyzico panelinde yapıldığını doğruladıysanız devam edin.
+                            Bu işlem sağlayıcıya yeni bir iade isteği göndermez. İadenin {providerPanel} yapıldığını doğruladıysanız devam edin.
                         </p>
                     </div>
                 ) : (
                     <p className="text-sm text-zinc-600 leading-relaxed">
-                        Siparişi iptal etmek istediğinize emin misiniz? Online kart ödemesi varsa iyzico üzerinden iade başlatılır.
+                        {!paymentProvider
+                            ? 'Siparişi iptal etmek istediğinize emin misiniz? Online kart ödemesi varsa iade başlatılır.'
+                            : !paymentProviderSupportsCancel(paymentProvider)
+                            ? `Siparişi iptal etmek istediğinize emin misiniz? ${providerLabel} sağlayıcısında iptal yerine iade başlatılır.`
+                            : `Siparişi iptal etmek istediğinize emin misiniz? Online kart ödemesi varsa ${providerLabel} üzerinden iade başlatılır.`}
                     </p>
                 )}
 
@@ -112,7 +123,7 @@ const CancelOrderModalContent = ({
                     label="İptal Sebebi (Opsiyonel)"
                     placeholder={
                         isProviderRefundMode
-                            ? 'Örn: iyzico panelinden iade işlemi doğrulandı.'
+                            ? `Örn: ${providerPanelFrom} iade işlemi doğrulandı.`
                             : 'İptal sebebini girebilirsiniz...'
                     }
                     value={reason}
@@ -127,6 +138,7 @@ const CancelOrderModalContent = ({
 export const CancelOrderModal = ({
     mode,
     orderNumber,
+    paymentProvider,
     isSubmitting,
     onClose,
     onConfirm,
@@ -138,6 +150,7 @@ export const CancelOrderModal = ({
             key={mode}
             mode={mode}
             orderNumber={orderNumber}
+            paymentProvider={paymentProvider}
             isSubmitting={isSubmitting}
             onClose={onClose}
             onConfirm={onConfirm}

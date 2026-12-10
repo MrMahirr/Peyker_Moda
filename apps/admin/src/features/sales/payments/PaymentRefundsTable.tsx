@@ -12,6 +12,7 @@ import type { PaymentAttemptListItem } from '../types';
 import { formatOrderDate } from '../orders/orderConstants';
 import { PaymentAttemptStatusBadge } from '../orders/OrderStatusBadge';
 import { PaymentRefundMobileCard } from './PaymentRefundMobileCard';
+import { PaymentProviderBadge } from './PaymentProviderBadge';
 
 interface PaymentRefundsTableProps {
     data: PaymentAttemptListItem[];
@@ -57,6 +58,23 @@ export const PaymentRefundsTable = ({
                 cell: ({ row }) => (
                     <PaymentAttemptStatusBadge status={row.original.status} />
                 ),
+            },
+            {
+                accessorKey: 'provider',
+                header: 'Sağlayıcı',
+                cell: ({ row }) => (
+                    <PaymentProviderBadge provider={row.original.provider} />
+                ),
+            },
+            {
+                accessorKey: 'providerPaymentId',
+                header: 'İşlem no',
+                enableSorting: false,
+                cell: ({ row }) => row.original.providerPaymentId ? (
+                    <span className="block max-w-[180px] font-mono text-xs text-zinc-700 break-all">
+                        {row.original.providerPaymentId}
+                    </span>
+                ) : <span className="text-xs text-zinc-400">—</span>,
             },
             {
                 accessorKey: 'price',

@@ -10,8 +10,8 @@ const config = {
   testMode: true,
   debugOn: false,
   timeoutMs: 30,
-  okUrl: 'https://shop.test/odeme/sonuc',
-  failUrl: 'https://shop.test/odeme/sonuc',
+  okUrl: 'https://shop.test/odeme/donus',
+  failUrl: 'https://shop.test/odeme/donus',
   maxInstallment: 6,
 };
 
@@ -144,7 +144,10 @@ describe('PaytrPaymentProvider', () => {
     ).toEqual([['Elbise', '10.25', 1]]);
     expect(form.get('payment_amount')).toBe('1025');
     expect(form.get('merchant_ok_url')).toBe(
-      'https://shop.test/odeme/sonuc?orderId=order-123',
+      'https://shop.test/odeme/donus?orderId=order-123',
+    );
+    expect(form.get('merchant_fail_url')).toBe(
+      'https://shop.test/odeme/donus?orderId=order-123',
     );
     expect(result).toEqual({
       status: 'SUCCESS',

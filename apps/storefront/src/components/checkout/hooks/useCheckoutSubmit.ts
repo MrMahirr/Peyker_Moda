@@ -13,6 +13,7 @@ import { isApiError, storeApi, type CartUnavailableItem } from "@/lib/api";
 import { redirectToLogin } from "@/lib/auth/navigation";
 import type { CartItem, CouponData } from "@/lib/CartContext";
 import { writePendingPaymentOrderId } from "@/lib/cart/storage";
+import { startPaymentPresentation } from "@/lib/payment/startPaymentPresentation";
 import {
   clearPaymentSessionToken,
   setGuestAccountExistsNotice,
@@ -220,15 +221,14 @@ export function useCheckoutSubmit({
               isGuest,
               paymentSessionToken: orderResult.paymentSessionToken,
             });
-            if (!paymentInit.paymentPageUrl) {
-              throw new Error("Ödeme sayfası adresi alınamadı.");
-            }
             resetIdempotencyKey();
             redirectingRef.current = true;
             setRedirecting(true);
-            window.location.assign(paymentInit.paymentPageUrl);
+            startPaymentPresentation(orderResult.id, paymentInit.presentation);
             return;
           } catch (paymentError: unknown) {
+            redirectingRef.current = false;
+            setRedirecting(false);
             writePendingPaymentOrderId(
               orderResult.id,
               currentCartSignature,

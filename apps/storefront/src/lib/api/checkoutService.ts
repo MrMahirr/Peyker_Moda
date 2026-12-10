@@ -5,6 +5,7 @@ import {
 } from "@/lib/payment/paymentSession";
 import { ApiError, createApiErrorFromPayload } from "./apiError";
 import { API_BASE_URL } from "./config";
+import { parsePaymentPresentation, type PaymentPresentation } from "@/lib/payment/presentation";
 import { authFetch, safeParseJson } from "./http";
 import {
   CheckoutData,
@@ -117,7 +118,7 @@ export const checkoutService = {
 
   async initializePayment(
     data: InitializePaymentInput,
-  ): Promise<{ token: string; paymentPageUrl: string }> {
+  ): Promise<{ token: string; presentation: PaymentPresentation }> {
     const hasAccessToken = Boolean(getAccessToken());
     const explicitGuestToken = data.paymentSessionToken?.trim() || null;
     const shouldUsePaymentSession =
@@ -181,15 +182,22 @@ export const checkoutService = {
     }
 
     const record = result as {
-      data?: { token?: string; paymentPageUrl?: string };
+      data?: { token?: unknown; paymentPageUrl?: unknown; presentation?: unknown };
       token?: string;
-      paymentPageUrl?: string;
+      paymentPageUrl?: unknown;
+      presentation?: unknown;
     } | null;
     const payload = record?.data ?? record;
+    const paymentPageUrl =
+      typeof payload?.paymentPageUrl === "string" ? payload.paymentPageUrl : "";
+    const presentation = parsePaymentPresentation(
+      payload?.presentation,
+      paymentPageUrl,
+    );
 
     return {
       token: String(payload?.token ?? ""),
-      paymentPageUrl: String(payload?.paymentPageUrl ?? ""),
+      presentation,
     };
   },
 };

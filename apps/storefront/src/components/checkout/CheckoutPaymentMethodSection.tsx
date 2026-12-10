@@ -3,7 +3,7 @@
 import type { ChangeEvent } from "react";
 import { CreditCard, Truck } from "lucide-react";
 import { ORDER_NOTE_MAX_LENGTH } from "@/lib/address/limits";
-import { IyzicoPaymentNotice } from "./IyzicoPaymentNotice";
+import { PaymentProviderNotice } from "./PaymentProviderNotice";
 import type { CheckoutFormFields } from "./utils/checkoutPayload";
 
 interface CheckoutPaymentMethodSectionProps {
@@ -91,7 +91,7 @@ export function CheckoutPaymentMethodSection({
             kuryeye yapabilirsiniz.
           </p>
         )}
-        {paymentMethod === "CREDIT_CARD" && <IyzicoPaymentNotice />}
+        {paymentMethod === "CREDIT_CARD" && <PaymentProviderNotice />}
       </section>
 
       {/* Sipariş Notu */}

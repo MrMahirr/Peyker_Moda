@@ -59,7 +59,7 @@ export function createPaytrPaymentProvider(
     configService.get<string>('app.storefrontUrl') ??
     DEFAULT_STOREFRONT_URL;
   const resultUrl = new URL(
-    '/odeme/sonuc',
+    '/odeme/donus',
     `${storefrontUrl.replace(/\/+$/, '')}/`,
   ).toString();
   return new PaytrPaymentProvider({

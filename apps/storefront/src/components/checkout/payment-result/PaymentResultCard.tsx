@@ -12,6 +12,7 @@ import {
 } from "./constants";
 import { PaymentResultActions } from "./PaymentResultActions";
 import { PaymentResultIcon } from "./PaymentResultIcon";
+import { ResumePaymentFrameLink } from "./ResumePaymentFrameLink";
 import type { PaymentResultViewState } from "./types";
 
 interface PaymentResultCardProps {
@@ -178,6 +179,10 @@ export function PaymentResultCard({
         onRetryPayment={onRetryPayment}
         onRecheckStatus={onRecheckStatus}
       />
+      {(viewState === "pending" || viewState === "pending_timeout") &&
+        paymentStatus?.paymentState === "PENDING" && (
+          <ResumePaymentFrameLink orderId={paymentStatus.orderId} />
+        )}
     </m.section>
   );
 }

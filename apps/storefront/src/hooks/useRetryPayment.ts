@@ -15,6 +15,7 @@ import {
   writePendingPaymentOrderId,
 } from "@/lib/cart/storage";
 import { clearPaymentSessionToken } from "@/lib/payment/paymentSession";
+import { startPaymentPresentation } from "@/lib/payment/startPaymentPresentation";
 
 export type RetryPaymentSource = "checkout" | "profile" | "result" | "track";
 
@@ -104,10 +105,6 @@ export function useRetryPayment({ source }: UseRetryPaymentOptions) {
           isGuest: resolvedIsGuest,
           paymentSessionToken: options?.paymentSessionToken,
         });
-        if (!paymentInit.paymentPageUrl) {
-          throw new Error("Ödeme sayfası adresi alınamadı.");
-        }
-
         if (source === "result") {
           const existingPending = readPendingPaymentOrder();
           if (
@@ -125,9 +122,11 @@ export function useRetryPayment({ source }: UseRetryPaymentOptions) {
 
         redirectingRef.current = true;
         setIsRedirecting(true);
-        window.location.assign(paymentInit.paymentPageUrl);
+        startPaymentPresentation(orderId, paymentInit.presentation);
       } catch (err: unknown) {
         if (!isMountedRef.current) return;
+        redirectingRef.current = false;
+        setIsRedirecting(false);
 
         if (isApiError(err) && err.status === 401) {
           if (resolvedIsGuest || Boolean(options?.paymentSessionToken)) {

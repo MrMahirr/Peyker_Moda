@@ -216,7 +216,9 @@ export function buildDistanceSalesContract(
                 ),
               ],
               [
-                text("Teslimat, Satıcı'nın çalıştığı anlaşmalı kargo firması ("),
+                text(
+                  "Teslimat, Satıcı'nın çalıştığı anlaşmalı kargo firması (",
+                ),
                 cargoCompanyOrPlaceholder(company),
                 text(
                   ') aracılığıyla gerçekleştirilir. Kargo bedeli, ücretsiz kargo eşiği karşılanmadığı sürece sipariş özetinde gösterilen tutar üzerinden Alıcı tarafından karşılanır.',

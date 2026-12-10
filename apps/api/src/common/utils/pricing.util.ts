@@ -403,7 +403,9 @@ export function calculateValidatedOrderTotal(
 
   const totalCents = subtotalCents - discountCents;
   if (totalCents <= 0) {
-    throw new BadRequestException('Sipariş toplam tutarı 0 TL’den büyük olmalıdır');
+    throw new BadRequestException(
+      'Sipariş toplam tutarı 0 TL’den büyük olmalıdır',
+    );
   }
 
   return {

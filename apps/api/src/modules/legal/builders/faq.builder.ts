@@ -84,11 +84,14 @@ export function buildFaqDocument(
                     'Mesafeli Satış Sözleşmesi',
                     LEGAL_INTERNAL_PATHS.MESAFELI_SATIS,
                   ),
-                  text("'ni onayladıktan sonra siparişinizi tamamlayabilirsiniz."),
+                  text(
+                    "'ni onayladıktan sonra siparişinizi tamamlayabilirsiniz.",
+                  ),
                 ],
               },
               {
-                question: 'Sipariş sözleşmeme ve faturama nereden ulaşabilirim?',
+                question:
+                  'Sipariş sözleşmeme ve faturama nereden ulaşabilirim?',
                 answer: [
                   text(
                     "Onayladığınız Mesafeli Satış Sözleşmesi ve Ön Bilgilendirme Formu'na üye hesabınızdaki Siparişlerim sekmesinde yer alan “Sözleşmeyi Görüntüle” bağlantısından ve sipariş onay e-postanızdaki PDF eklerinden ulaşabilirsiniz. Faturanızı da yine Siparişlerim ekranındaki “Fatura” butonundan PDF olarak indirebilirsiniz.",
@@ -107,7 +110,8 @@ export function buildFaqDocument(
             type: 'faq',
             items: [
               {
-                question: 'Kargo ücreti ne kadar ve ücretsiz kargo sınırı nedir?',
+                question:
+                  'Kargo ücreti ne kadar ve ücretsiz kargo sınırı nedir?',
                 answer: shippingAnswer,
               },
               {
@@ -182,7 +186,8 @@ export function buildFaqDocument(
                 ],
               },
               {
-                question: 'İade ettiğim ürünün ödemesi ne zaman hesabıma yatar?',
+                question:
+                  'İade ettiğim ürünün ödemesi ne zaman hesabıma yatar?',
                 answer: [
                   text(
                     'Cayma bildiriminizin tarafımıza ulaşmasından itibaren en geç 14 gün içinde ödemeniz, alışverişte kullandığınız ödeme aracına uygun şekilde tek seferde iade edilir. Kartlı ödemelerde tutarın ekstrenize yansıması bankanızın işlem süresine göre birkaç iş günü sürebilir.',

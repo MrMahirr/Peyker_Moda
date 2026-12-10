@@ -1020,7 +1020,12 @@ describe('PaymentService & PaymentController — çok sağlayıcılı altyapı (
 
     const summary = await service.reconcileOpenAttempts();
 
-    expect(summary).toMatchObject({ scanned: 1, confirmed: 0, failed: 0, pending: 1 });
+    expect(summary).toMatchObject({
+      scanned: 1,
+      confirmed: 0,
+      failed: 0,
+      pending: 1,
+    });
     expect(paytr.queryPayment).toHaveBeenCalledWith({
       reference: 'PM004',
       conversationId: 'order-1:att-paytr-004',

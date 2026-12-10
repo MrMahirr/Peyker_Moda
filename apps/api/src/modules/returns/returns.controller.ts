@@ -44,7 +44,9 @@ export class ReturnsController {
 
   @Get('approvals')
   @Roles('admin', 'manager')
-  @ApiOperation({ summary: 'Return approvals queue (pending & awaiting refund)' })
+  @ApiOperation({
+    summary: 'Return approvals queue (pending & awaiting refund)',
+  })
   @ApiResponse({ status: 200, description: 'Paginated return approvals list' })
   async findApprovals(@Query() query: ReturnQueryDto) {
     return this.returnsService.findApprovals(query);

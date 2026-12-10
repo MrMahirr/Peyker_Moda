@@ -160,8 +160,7 @@ export function buildReturnShippingInlines(
   company: Pick<CompanyInfoFields, 'cargoCompany' | 'returnShippingPolicy'>,
 ): LegalInline[] {
   const policyTrimmed = company.returnShippingPolicy?.trim() ?? '';
-  const needsTrailingDot =
-    !policyTrimmed || !/[.!?]$/.test(policyTrimmed);
+  const needsTrailingDot = !policyTrimmed || !/[.!?]$/.test(policyTrimmed);
 
   const inlines: LegalInline[] = [
     text('Anlaşmalı kargo firması: '),
@@ -282,7 +281,10 @@ export function buildBuyerRows(
 ): Array<{ label: string; value: LegalInline[] }> {
   if (!order) {
     return [
-      { label: 'Adı Soyadı / Unvanı', value: [placeholder('Alıcı Adı Soyadı')] },
+      {
+        label: 'Adı Soyadı / Unvanı',
+        value: [placeholder('Alıcı Adı Soyadı')],
+      },
       { label: 'Teslimat Adresi', value: [placeholder('Teslimat Adresi')] },
       { label: 'Fatura Adresi', value: [placeholder('Fatura Adresi')] },
       { label: 'Telefon', value: [placeholder('Alıcı Telefon')] },
@@ -424,7 +426,12 @@ export function buildOrderSummaryRows(
 
   const rows: Array<{ label: string; value: LegalInline[] }> = [
     ...(order.orderNumber
-      ? [{ label: 'Sipariş Numarası', value: [strong(`#${order.orderNumber}`)] }]
+      ? [
+          {
+            label: 'Sipariş Numarası',
+            value: [strong(`#${order.orderNumber}`)],
+          },
+        ]
       : []),
     {
       label: 'Ürünler Ara Toplamı (KDV Dahil)',
@@ -474,7 +481,9 @@ export function buildOrderSummaryRows(
     },
     {
       label: 'Tahmini Teslimat Süresi',
-      value: [text(order.deliveryEstimate?.trim() || DEFAULT_DELIVERY_ESTIMATE)],
+      value: [
+        text(order.deliveryEstimate?.trim() || DEFAULT_DELIVERY_ESTIMATE),
+      ],
     },
   );
 

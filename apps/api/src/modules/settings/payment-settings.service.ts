@@ -16,6 +16,7 @@ export const DEFAULT_PAYMENT_ACTIVE_PROVIDER = 'iyzico' as const;
 
 export const SUPPORTED_PAYMENT_PROVIDERS = [
   { key: 'iyzico', label: 'iyzico' },
+  { key: 'paytr', label: 'PayTR' },
 ] as const;
 
 export type PaymentProviderKey =
@@ -202,6 +203,25 @@ export class PaymentSettingsService {
         ''
       ).trim();
       return Boolean(apiKey && secretKey);
+    }
+
+    if (providerKey === 'paytr') {
+      const merchantId = (
+        this.configService?.get<string>('PAYTR_MERCHANT_ID') ??
+        process.env.PAYTR_MERCHANT_ID ??
+        ''
+      ).trim();
+      const merchantKey = (
+        this.configService?.get<string>('PAYTR_MERCHANT_KEY') ??
+        process.env.PAYTR_MERCHANT_KEY ??
+        ''
+      ).trim();
+      const merchantSalt = (
+        this.configService?.get<string>('PAYTR_MERCHANT_SALT') ??
+        process.env.PAYTR_MERCHANT_SALT ??
+        ''
+      ).trim();
+      return Boolean(merchantId && merchantKey && merchantSalt);
     }
 
     return false;

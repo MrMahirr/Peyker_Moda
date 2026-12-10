@@ -162,7 +162,7 @@ describe('PaymentService & PaymentController — çok sağlayıcılı altyapı (
     };
 
     iyzico = createFakeProvider('iyzico');
-    paytr = createFakeProvider('paytr');
+    paytr = createFakeProvider('paytr', 'plain-ok');
     registry = new PaymentProviderRegistry([iyzico, paytr]);
 
     settingsMock = { getSettings: jest.fn() };
@@ -250,6 +250,90 @@ describe('PaymentService & PaymentController — çok sağlayıcılı altyapı (
       expect(iyzico.initializePayment).toHaveBeenCalledWith(
         expect.objectContaining({ enabledInstallments: [1] }),
       );
+    });
+
+    it('PayTR callback marks the order paid once and accepts installment total above payment_amount', async () => {
+      const merchantOid = 'PM550e8400e29b41d4a716446655440000';
+      const attempt = {
+        id: 'att-paytr-1',
+        orderId: 'order-1',
+        provider: 'paytr',
+        token: merchantOid,
+        conversationId: 'order-1:att-paytr-1',
+        status: PaymentAttemptStatus.INITIALIZED,
+        expiresAt: new Date(Date.now() + 20 * 60_000),
+      };
+      paytr.handleCallback.mockResolvedValue({
+        status: 'SUCCESS',
+        paymentStatus: 'SUCCESS',
+        reference: merchantOid,
+        orderId: '',
+        transactionId: merchantOid,
+        price: 200,
+        paidPrice: 220,
+        currency: 'TRY',
+        itemTransactions: [
+          {
+            itemId: merchantOid,
+            paymentTransactionId: merchantOid,
+            price: 220,
+          },
+        ],
+      });
+      prisma.paymentAttempt.findUnique.mockResolvedValue(attempt);
+      prisma.order.findUnique
+        .mockResolvedValueOnce(ownerOrder())
+        .mockResolvedValueOnce({
+          ...ownerOrder(),
+          status: OrderStatus.CONFIRMED,
+          paymentStatus: PaymentStatus.COMPLETED,
+        });
+
+      const tx = {
+        order: {
+          updateMany: jest
+            .fn()
+            .mockResolvedValueOnce({ count: 1 })
+            .mockResolvedValueOnce({ count: 0 }),
+        },
+        payment: {
+          findFirst: jest.fn().mockResolvedValue(null),
+          create: jest.fn().mockResolvedValue({ id: 'payment-paytr-1' }),
+          update: jest.fn(),
+        },
+        paymentAttempt: {
+          updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+        },
+      };
+      prisma.$transaction.mockImplementation(
+        (callback: (transaction: typeof tx) => unknown) => callback(tx),
+      );
+      prisma.payment.findFirst.mockResolvedValue({ id: 'payment-paytr-1' });
+
+      const first = await service.processCallback(
+        'paytr',
+        { merchant_oid: merchantOid },
+        {},
+        '203.0.113.5',
+      );
+      const replay = await service.processCallback(
+        'paytr',
+        { merchant_oid: merchantOid },
+        {},
+        '203.0.113.5',
+      );
+
+      expect(first).toMatchObject({ status: 'success', orderId: 'order-1' });
+      expect(replay).toMatchObject({ status: 'success', orderId: 'order-1' });
+      expect(tx.order.updateMany).toHaveBeenCalledTimes(2);
+      expect(tx.payment.create).toHaveBeenCalledTimes(1);
+      expect(tx.payment.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          amount: 200,
+          paidPrice: 220,
+          provider: 'paytr',
+        }),
+      });
     });
 
     it('marks the attempt FAILED when the provider returns SUCCESS without reference or presentation', async () => {
@@ -794,6 +878,84 @@ describe('PaymentService & PaymentController — çok sağlayıcılı altyapı (
       });
     });
 
+    it('acknowledges an unknown PayTR merchant reference as a final result', async () => {
+      paytr.handleCallback.mockResolvedValue(
+        failureVerification({ reference: 'PM-unknown-ref' }),
+      );
+
+      const result = await service.processCallback(
+        'paytr',
+        { merchant_oid: 'PM-unknown-ref' },
+        {},
+      );
+
+      expect(result).toMatchObject({ status: 'failure' });
+      expect(result.retryable).toBeUndefined();
+      expect(prisma.paymentAttempt.findUnique).toHaveBeenCalledWith({
+        where: { token: 'PM-unknown-ref' },
+      });
+      expect(prisma.order.findUnique).not.toHaveBeenCalled();
+      expect(prisma.payment.create).not.toHaveBeenCalled();
+      expect(Logger.prototype.warn).toHaveBeenCalledWith(
+        expect.stringContaining('PayTR bildirimi bilinmeyen ödeme denemesi'),
+      );
+
+      const response = createResponseMock();
+      await controller.handleProviderCallback(
+        'paytr',
+        { merchant_oid: 'PM-unknown-ref' },
+        { headers: { accept: '' }, ip: '203.0.113.1' } as unknown as Request,
+        response as unknown as Response,
+      );
+      expect(response.send).toHaveBeenCalledWith('OK');
+      expect(response.status).not.toHaveBeenCalledWith(
+        HttpStatus.SERVICE_UNAVAILABLE,
+      );
+    });
+
+    it('rejects an iyzico conversationId mismatch even when reference matches the attempt token', async () => {
+      const result = (service as any).validateProviderVerification(
+        ownerOrder(),
+        {
+          status: 'SUCCESS',
+          paymentStatus: 'SUCCESS',
+          reference: 'iyzico-token',
+          conversationId: 'another-order:attempt',
+          transactionId: 'iyzico-payment',
+          price: 200,
+          paidPrice: 200,
+          currency: 'TRY',
+        },
+        {
+          token: 'iyzico-token',
+          conversationId: 'order-1:attempt',
+        },
+      );
+
+      expect(result).toContain('eşleşmiyor');
+    });
+
+    it('rejects a PayTR callback whose payment_amount differs from the expected order total', async () => {
+      const result = (service as any).validateProviderVerification(
+        ownerOrder(),
+        {
+          status: 'SUCCESS',
+          paymentStatus: 'SUCCESS',
+          reference: 'PM-callback',
+          transactionId: 'PM-callback',
+          price: 199.99,
+          paidPrice: 219.99,
+          currency: 'TRY',
+        },
+        {
+          token: 'PM-callback',
+          conversationId: 'order-1:attempt',
+        },
+      );
+
+      expect(result).toContain('tutar');
+    });
+
     it('turns an invalidRequest verification into a 400 with the provider message', async () => {
       iyzico.handleCallback.mockResolvedValue(
         failureVerification({
@@ -830,6 +992,40 @@ describe('PaymentService & PaymentController — çok sağlayıcılı altyapı (
         conversationId: 'order-1:att-1',
       });
     });
+  });
+
+  it('reconciliation leaves an unexpired PayTR 004 attempt INITIALIZED without writing a failed payment', async () => {
+    const attempt = {
+      id: 'att-paytr-004',
+      orderId: 'order-1',
+      provider: 'paytr',
+      token: 'PM004',
+      conversationId: 'order-1:att-paytr-004',
+      status: PaymentAttemptStatus.INITIALIZED,
+      expiresAt: new Date(Date.now() + 10 * 60_000),
+    };
+    prisma.paymentAttempt.findMany
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([attempt])
+      .mockResolvedValueOnce([]);
+    paytr.queryPayment.mockResolvedValue(
+      failureVerification({
+        reference: 'PM004',
+        transactionId: '',
+        errorMessage: 'Ödeme bulunamadı',
+      }),
+    );
+    prisma.order.findUnique.mockResolvedValue(ownerOrder());
+
+    const summary = await service.reconcileOpenAttempts();
+
+    expect(summary).toMatchObject({ scanned: 1, confirmed: 0, failed: 0, pending: 1 });
+    expect(paytr.queryPayment).toHaveBeenCalledWith({
+      reference: 'PM004',
+      conversationId: 'order-1:att-paytr-004',
+    });
+    expect(prisma.paymentAttempt.updateMany).not.toHaveBeenCalled();
+    expect(prisma.payment.create).not.toHaveBeenCalled();
   });
 
   describe('PaymentController callback uçları', () => {

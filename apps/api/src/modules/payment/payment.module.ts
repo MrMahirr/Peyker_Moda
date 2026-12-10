@@ -7,6 +7,8 @@ import { PaymentService } from './payment.service';
 import { PaymentSessionTokenService } from './payment-session-token.service';
 import { PaymentReconciliationJob } from './payment-reconciliation.job';
 import { PaymentProviderRegistry } from './providers/payment-provider.registry';
+import { PaytrPaymentProvider } from './providers/paytr.payment.provider';
+import { DEFAULT_STOREFRONT_URL } from '../../config/env.validation';
 import {
   IyzicoPaymentProvider,
   parseEnabledInstallments,
@@ -49,6 +51,30 @@ export function createIyzicoPaymentProvider(
   });
 }
 
+export function createPaytrPaymentProvider(
+  configService: ConfigService,
+): PaytrPaymentProvider {
+  const storefrontUrl =
+    configService.get<string>('STOREFRONT_URL') ??
+    configService.get<string>('app.storefrontUrl') ??
+    DEFAULT_STOREFRONT_URL;
+  const resultUrl = new URL(
+    '/odeme/sonuc',
+    `${storefrontUrl.replace(/\/+$/, '')}/`,
+  ).toString();
+  return new PaytrPaymentProvider({
+    merchantId: configService.get<string>('PAYTR_MERCHANT_ID'),
+    merchantKey: configService.get<string>('PAYTR_MERCHANT_KEY'),
+    merchantSalt: configService.get<string>('PAYTR_MERCHANT_SALT'),
+    testMode: configService.get<boolean>('PAYTR_TEST_MODE'),
+    debugOn: configService.get<boolean>('PAYTR_DEBUG_ON'),
+    maxInstallment: configService.get<number>('PAYTR_MAX_INSTALLMENT'),
+    timeoutMs: readPaymentProviderTimeoutMs(configService),
+    okUrl: resultUrl,
+    failUrl: resultUrl,
+  });
+}
+
 @Global()
 @Module({
   imports: [SettingsModule, JwtModule.register({})],
@@ -65,6 +91,7 @@ export function createIyzicoPaymentProvider(
       useFactory: (configService: ConfigService) =>
         new PaymentProviderRegistry([
           createIyzicoPaymentProvider(configService),
+          createPaytrPaymentProvider(configService),
         ]),
     },
   ],

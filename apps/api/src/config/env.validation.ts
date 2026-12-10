@@ -48,6 +48,24 @@ const parseEnvBoolean = (val: unknown) => {
   return val;
 };
 
+const parsePaytrEnvBoolean = (val: unknown) => {
+  if (val === undefined || val === null) return undefined;
+  if (typeof val === 'boolean') return val;
+  if (typeof val === 'string') {
+    switch (val.trim().toLowerCase()) {
+      case '':
+        return undefined;
+      case '1':
+      case 'true':
+        return true;
+      case '0':
+      case 'false':
+        return false;
+    }
+  }
+  return val;
+};
+
 export const envSchema = z
   .object({
     NODE_ENV: z
@@ -140,6 +158,30 @@ export const envSchema = z
       emptyStringToUndefined,
       z.string().optional(),
     ),
+    PAYTR_MERCHANT_ID: z.preprocess(
+      emptyStringToUndefined,
+      z.string().optional(),
+    ),
+    PAYTR_MERCHANT_KEY: z.preprocess(
+      emptyStringToUndefined,
+      z.string().optional(),
+    ),
+    PAYTR_MERCHANT_SALT: z.preprocess(
+      emptyStringToUndefined,
+      z.string().optional(),
+    ),
+    PAYTR_TEST_MODE: z.preprocess(
+      parsePaytrEnvBoolean,
+      z.boolean().optional(),
+    ),
+    PAYTR_DEBUG_ON: z.preprocess(
+      parsePaytrEnvBoolean,
+      z.boolean().optional(),
+    ),
+    PAYTR_MAX_INSTALLMENT: z.preprocess(
+      emptyStringToUndefined,
+      z.coerce.number().int().min(2).max(12).optional(),
+    ),
     PAYMENT_PROVIDER_TIMEOUT_MS: z.preprocess(
       emptyStringToUndefined,
       z.coerce.number().int().positive().optional(),
@@ -219,6 +261,8 @@ export const envSchema = z
   .transform((data) => ({
     ...data,
     STOREFRONT_URL: data.STOREFRONT_URL ?? DEFAULT_STOREFRONT_URL,
+    PAYTR_TEST_MODE: data.PAYTR_TEST_MODE ?? data.NODE_ENV !== 'production',
+    PAYTR_DEBUG_ON: data.PAYTR_DEBUG_ON ?? false,
   }));
 
 export type Env = z.infer<typeof envSchema>;

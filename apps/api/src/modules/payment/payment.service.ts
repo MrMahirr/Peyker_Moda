@@ -820,10 +820,28 @@ export class PaymentService {
       );
     }
 
+    let callbackAttempt: PaymentAttempt | null | undefined;
+    if (provider.key === 'paytr' && verification.reference) {
+      callbackAttempt = await this.findPaymentAttempt(
+        verification.reference,
+        verification.conversationId,
+      );
+      if (!callbackAttempt) {
+        this.logger.warn(
+          `PayTR bildirimi bilinmeyen ödeme denemesi için kesin sonuç sayıldı (reference=${verification.reference})`,
+        );
+        return {
+          status: 'failure',
+          message: 'Ödeme denemesi bulunamadı',
+        };
+      }
+    }
+
     return this.processVerificationResult(verification, {
       source: 'callback',
       token: verification.reference,
       providerKey: provider.key,
+      attempt: callbackAttempt,
       ip,
     });
   }
@@ -2994,9 +3012,17 @@ export class PaymentService {
     }
 
     const matchesBasket = verification.basketId === order.id;
+    // PayTR merchant_oid, token kolonunda tekil ve imzalı referans olarak tutulur.
+    // Başarılı sağlayıcı doğrulaması ve attempt eşleşmesi sipariş bağını kurar.
+    const matchesAttemptReference = Boolean(
+      attempt?.token &&
+        !verification.conversationId &&
+        verification.reference === attempt.token,
+    );
     const matchesConversation = attempt
       ? verification.conversationId === attempt.conversationId ||
-        verification.conversationId === order.id
+        verification.conversationId === order.id ||
+        matchesAttemptReference
       : verification.conversationId === order.id ||
         Boolean(
           verification.conversationId &&

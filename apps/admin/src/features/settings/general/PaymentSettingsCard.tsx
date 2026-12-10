@@ -7,6 +7,7 @@ import {
     AlertCircle,
     RefreshCcw,
     Info,
+    Copy,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Badge } from '@/components/ui/Badge';
@@ -15,15 +16,25 @@ import { Select } from '@/components/ui/Select';
 import { useAuth } from '@/context/AuthContext';
 import { cn } from '@/lib/utils';
 import { getApiErrorMessage } from '@/utils/apiError';
+import api from '@/lib/axios';
+import {
+    DEFAULT_PAYMENT_PROVIDER,
+    getPaytrCallbackUrl,
+    getPaymentProviderLabel,
+    PAYMENT_PROVIDER_ENV_KEYS,
+    PAYMENT_PROVIDER_KEYS,
+} from '../../sales/payments/paymentProviders';
 import {
     settingsService,
     type PaymentProviderKey,
     type PaymentSettings,
 } from '../services/settings.service';
 
-const FALLBACK_PROVIDERS: PaymentSettings['availableProviders'] = [
-    { key: 'iyzico', label: 'iyzico', configured: false },
-];
+const FALLBACK_PROVIDERS: PaymentSettings['availableProviders'] = PAYMENT_PROVIDER_KEYS.map((key) => ({
+    key,
+    label: getPaymentProviderLabel(key),
+    configured: false,
+}));
 
 export const PaymentSettingsCard = () => {
     const { user } = useAuth();
@@ -31,7 +42,7 @@ export const PaymentSettingsCard = () => {
 
     const [serverSettings, setServerSettings] = useState<PaymentSettings | null>(null);
     const [cardEnabled, setCardEnabled] = useState(false);
-    const [activeProvider, setActiveProvider] = useState<PaymentProviderKey>('iyzico');
+    const [activeProvider, setActiveProvider] = useState<PaymentProviderKey>(DEFAULT_PAYMENT_PROVIDER);
     const [loading, setLoading] = useState(true);
     const [saving, setSaving] = useState(false);
     const [error, setError] = useState<string | null>(null);
@@ -43,7 +54,7 @@ export const PaymentSettingsCard = () => {
             const data = await settingsService.getPaymentSettings();
             setServerSettings(data);
             setCardEnabled(Boolean(data.cardEnabled));
-            setActiveProvider(data.activeProvider || 'iyzico');
+            setActiveProvider(data.activeProvider || DEFAULT_PAYMENT_PROVIDER);
         } catch (err) {
             console.error('Payment settings fetch error:', err);
             setError(getApiErrorMessage(err, 'Ödeme ayarları yüklenemedi.'));
@@ -64,6 +75,9 @@ export const PaymentSettingsCard = () => {
     const selectedProvider =
         providers.find((provider) => provider.key === activeProvider) ?? providers[0];
     const isProviderConfigured = Boolean(selectedProvider?.configured);
+    const selectedProviderKey = selectedProvider?.key ?? activeProvider;
+    const requiredEnvironmentKeys = PAYMENT_PROVIDER_ENV_KEYS[selectedProviderKey] ?? [];
+    const paytrCallbackUrl = getPaytrCallbackUrl(api.defaults.baseURL ?? '', window.location.origin);
 
     const isDirty =
         serverSettings !== null &&
@@ -92,7 +106,7 @@ export const PaymentSettingsCard = () => {
             });
             setServerSettings(updated);
             setCardEnabled(Boolean(updated.cardEnabled));
-            setActiveProvider(updated.activeProvider || 'iyzico');
+            setActiveProvider(updated.activeProvider || DEFAULT_PAYMENT_PROVIDER);
             toast.success('Ödeme ayarları güncellendi.', {
                 className: 'font-medium',
             });
@@ -103,6 +117,15 @@ export const PaymentSettingsCard = () => {
             });
         } finally {
             setSaving(false);
+        }
+    };
+
+    const copyPaytrCallbackUrl = async () => {
+        try {
+            await navigator.clipboard.writeText(paytrCallbackUrl);
+            toast.success('Bildirim URL’si kopyalandı.');
+        } catch {
+            toast.error('Bildirim URL’si kopyalanamadı.');
         }
     };
 
@@ -226,6 +249,42 @@ export const PaymentSettingsCard = () => {
                                     )}
                                 </div>
                             </div>
+                        </div>
+
+                        <div className="space-y-3">
+                            {!isProviderConfigured && (
+                                <div className="flex items-start gap-2.5 rounded-xl border border-amber-200/80 bg-amber-50 px-3.5 py-3 text-xs text-amber-900">
+                                    <Info className="w-4 h-4 shrink-0 mt-0.5 text-amber-600" />
+                                    <div className="space-y-1.5 min-w-0">
+                                        <p className="font-semibold">
+                                            {getPaymentProviderLabel(selectedProviderKey)} için sunucu ortam değişkenleri gerekli:
+                                        </p>
+                                        <p className="font-mono break-words">
+                                            {requiredEnvironmentKeys.join(' · ')}
+                                        </p>
+                                    </div>
+                                </div>
+                            )}
+                            {selectedProviderKey === 'paytr' && (
+                                <div className="flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-2 rounded-xl border border-zinc-200/80 bg-zinc-50/60 px-3.5 py-3 text-xs text-zinc-700">
+                                    <span className="font-medium shrink-0">Bildirim URL’si:</span>
+                                    <code className="min-w-0 break-all">{paytrCallbackUrl}</code>
+                                    <Button
+                                        type="button"
+                                        variant="ghost"
+                                        size="sm"
+                                        className="min-h-11 w-full sm:w-auto sm:min-h-9"
+                                        aria-label="Bildirim URL'sini kopyala"
+                                        icon={<Copy className="h-4 w-4" />}
+                                        onClick={() => void copyPaytrCallbackUrl()}
+                                    >
+                                        Kopyala
+                                    </Button>
+                                </div>
+                            )}
+                            <p className="text-xs text-zinc-500 leading-relaxed">
+                                Sağlayıcı değişikliği yalnızca yeni ödemeleri etkiler; açık ödeme denemeleri başladıkları sağlayıcıda tamamlanır.
+                            </p>
                         </div>
 
                         <div className="rounded-xl border border-zinc-200/80 bg-zinc-50/60 px-4 py-3.5 space-y-2">

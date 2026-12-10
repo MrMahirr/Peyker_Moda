@@ -100,7 +100,7 @@ export const PaymentRefundsPage = () => {
         <div className="space-y-6 min-w-0">
             <PageHeader
                 title="Ödeme İadeleri"
-                subtitle="iyzico iade doğrulaması veya takibi bekleyen ödeme denemelerini inceleyin."
+                subtitle="Ödeme sağlayıcısında iade doğrulaması veya takibi bekleyen ödeme denemelerini inceleyin."
                 actions={
                     <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 w-full sm:w-auto">
                         <span className="inline-flex items-center justify-center min-h-11 sm:min-h-10 rounded-lg bg-zinc-100 px-3 py-2 text-xs font-bold text-zinc-700 border border-zinc-200/70 tabular-nums">

@@ -39,6 +39,19 @@ export const OrderDetail = () => {
     const [isShipModalOpen, setIsShipModalOpen] = useState(false);
     const [cancelModalMode, setCancelModalMode] = useState<CancelOrderModalMode | null>(null);
 
+    const manualRefundProvider = order?.paymentAttempts?.find(
+        (attempt) => attempt.status === 'REFUND_REQUIRED',
+    )?.provider;
+    const successfulPaymentProvider = order?.paymentAttempts?.find(
+        (attempt) => attempt.status === 'SUCCEEDED',
+    )?.provider;
+    const pendingRefundProvider = order?.paymentAttempts?.find(
+        (attempt) => attempt.status === 'REFUND_IN_PROGRESS',
+    )?.provider;
+    const cancellationProvider = cancelModalMode === 'providerRefundConfirmed'
+        ? manualRefundProvider ?? null
+        : successfulPaymentProvider ?? manualRefundProvider ?? pendingRefundProvider ?? null;
+
     const loadData = useCallback(async (orderId: string): Promise<Order | null> => {
         try {
             const [orderData, carriersData] = await Promise.all([
@@ -324,6 +337,7 @@ export const OrderDetail = () => {
             <CancelOrderModal
                 mode={cancelModalMode}
                 orderNumber={order.orderNumber}
+                paymentProvider={cancellationProvider}
                 isSubmitting={updating}
                 onClose={() => setCancelModalMode(null)}
                 onConfirm={handleCancelOrder}

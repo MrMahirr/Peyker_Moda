@@ -4,6 +4,7 @@ import { Card } from '@/components/ui/Card';
 import type { Order, OrderShippingAddress } from '../services/orders.service';
 import { getPaymentMethodLabel } from './orderConstants';
 import { PaymentStatusBadge } from './OrderStatusBadge';
+import { getPaymentProviderLabel } from '../payments/paymentProviders';
 
 const formatShippingAddress = (shippingAddress: Order['shippingAddress']): string => {
     if (!shippingAddress) return 'Adres bilgisi yok';
@@ -23,6 +24,7 @@ export const OrderSidebarCards = ({ order }: OrderSidebarCardsProps) => {
     const hasRefundRequired = paymentAttempts.some(
         (attempt) => attempt.status === 'REFUND_REQUIRED',
     );
+    const successfulAttempt = paymentAttempts.find((attempt) => attempt.status === 'SUCCEEDED');
 
     return (
         <div className="space-y-5 min-w-0">
@@ -77,6 +79,32 @@ export const OrderSidebarCards = ({ order }: OrderSidebarCardsProps) => {
                             <span className="font-medium text-zinc-800">
                                 {getPaymentMethodLabel(order.payments[0].method)}
                             </span>
+                        </div>
+                    )}
+                    {successfulAttempt && (
+                        <div className="space-y-2 border-t border-zinc-100 pt-2">
+                            <div className="flex items-center justify-between gap-2">
+                                <span className="text-zinc-500">Sağlayıcı</span>
+                                <span className="font-medium text-zinc-800">
+                                    {getPaymentProviderLabel(successfulAttempt.provider)}
+                                </span>
+                            </div>
+                            {successfulAttempt.providerPaymentId && (
+                                <div className="flex items-start justify-between gap-2">
+                                    <span className="text-zinc-500 shrink-0">İşlem no</span>
+                                    <span className="font-mono text-xs text-zinc-700 text-right break-all">
+                                        {successfulAttempt.providerPaymentId}
+                                    </span>
+                                </div>
+                            )}
+                            {successfulAttempt.installment && successfulAttempt.installment > 1 && (
+                                <div className="flex items-center justify-between gap-2">
+                                    <span className="text-zinc-500">Taksit</span>
+                                    <span className="font-medium text-zinc-800">
+                                        {successfulAttempt.installment} taksit
+                                    </span>
+                                </div>
+                            )}
                         </div>
                     )}
                     {paymentAttempts.length > 0 && (

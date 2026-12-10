@@ -1,5 +1,8 @@
 import type { PaymentPresentation } from "./presentation";
-import { isAllowedPaymentIframeUrl } from "./presentation";
+import {
+  isAllowedPaymentIframeUrl,
+  PAYMENT_IFRAME_TTL_MS,
+} from "./presentation";
 
 const paymentFrameStorageKey = (orderId: string) =>
   `payment-presentation:${orderId}`;
@@ -22,7 +25,10 @@ export function startPaymentPresentation(
         throw new Error("Ödeme sağlayıcısının adresi güvenli değil.");
       }
       try {
-        window.sessionStorage.setItem(paymentFrameStorageKey(orderId), presentation.url);
+        window.sessionStorage.setItem(
+          paymentFrameStorageKey(orderId),
+          JSON.stringify({ url: presentation.url, savedAt: Date.now() }),
+        );
         notifyPaymentFrameUrlChange();
       } catch {
         window.location.assign(presentation.url);
@@ -38,10 +44,42 @@ export function startPaymentPresentation(
 }
 
 export function readPaymentFrameUrl(orderId: string): string | null {
+  return readPaymentFrame(orderId)?.url ?? null;
+}
+
+export function readPaymentFrameSavedAt(orderId: string): number | null {
+  return readPaymentFrame(orderId)?.savedAt ?? null;
+}
+
+function readPaymentFrame(
+  orderId: string,
+): { url: string; savedAt: number } | null {
+  const key = paymentFrameStorageKey(orderId);
   try {
-    const url = window.sessionStorage.getItem(paymentFrameStorageKey(orderId));
-    return url && isAllowedPaymentIframeUrl(url) ? url : null;
+    const stored = window.sessionStorage.getItem(key);
+    if (!stored) return null;
+    const candidate: unknown = JSON.parse(stored);
+    if (!candidate || typeof candidate !== "object")
+      throw new Error("Invalid payment frame record");
+    const record = candidate as Record<string, unknown>;
+    if (
+      typeof record.url !== "string" ||
+      !isAllowedPaymentIframeUrl(record.url) ||
+      typeof record.savedAt !== "number" ||
+      !Number.isFinite(record.savedAt) ||
+      record.savedAt > Date.now() ||
+      Date.now() - record.savedAt >= PAYMENT_IFRAME_TTL_MS
+    ) {
+      window.sessionStorage.removeItem(key);
+      return null;
+    }
+    return { url: record.url, savedAt: record.savedAt };
   } catch {
+    try {
+      window.sessionStorage.removeItem(key);
+    } catch {
+      // Storage may be unavailable in privacy-restricted sessions.
+    }
     return null;
   }
 }

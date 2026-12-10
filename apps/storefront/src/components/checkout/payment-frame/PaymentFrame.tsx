@@ -2,7 +2,10 @@
 
 import { useRef, useState } from "react";
 import Script from "next/script";
-import { PAYMENT_IFRAME_ID, PAYMENT_IFRAME_RESIZER_URL } from "@/lib/payment/presentation";
+import {
+  PAYMENT_IFRAME_ID,
+  PAYMENT_IFRAME_RESIZER_URL,
+} from "@/lib/payment/presentation";
 
 declare global {
   interface Window {
@@ -22,7 +25,6 @@ export function PaymentFrame({
   resizerScriptUrl = PAYMENT_IFRAME_RESIZER_URL,
 }: PaymentFrameProps) {
   const [loaded, setLoaded] = useState(false);
-  const [resizerFailed, setResizerFailed] = useState(false);
   const hasResizedRef = useRef(false);
 
   const bindResizer = () => {
@@ -55,7 +57,6 @@ export function PaymentFrame({
         className="h-[80vh] min-h-[600px] w-full"
         style={{ border: 0 }}
         scrolling="auto"
-        data-resizer-failed={resizerFailed}
         allow="payment"
         onLoad={() => setLoaded(true)}
       />
@@ -63,7 +64,6 @@ export function PaymentFrame({
         src={resizerScriptUrl}
         strategy="afterInteractive"
         onReady={bindResizer}
-        onError={() => setResizerFailed(true)}
       />
     </div>
   );

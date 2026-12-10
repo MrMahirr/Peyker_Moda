@@ -6,6 +6,7 @@ export type PaymentPresentation =
 export const PAYMENT_IFRAME_ID = "paytriframe";
 export const PAYMENT_IFRAME_RESIZER_URL =
   "https://www.paytr.com/js/iframeResizer.min.js";
+// Keep aligned with PAYMENT_ATTEMPT_TTL_MS in apps/api/src/modules/payment/payment.service.ts.
 export const PAYMENT_IFRAME_TTL_MS = 35 * 60 * 1000;
 
 export function parsePaymentPresentation(

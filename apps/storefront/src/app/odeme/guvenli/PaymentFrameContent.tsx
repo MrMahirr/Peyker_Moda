@@ -8,7 +8,10 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { PaymentFrame } from "@/components/checkout/payment-frame/PaymentFrame";
 import { usePaymentResult } from "@/components/checkout/payment-result/hooks/usePaymentResult";
 import { usePrefersReducedMotion } from "@/hooks/usePrefersReducedMotion";
-import { usePaymentFrameUrl } from "@/hooks/usePaymentFrameUrl";
+import {
+  usePaymentFrameSavedAt,
+  usePaymentFrameUrl,
+} from "@/hooks/usePaymentFrameUrl";
 import { isAllowedPaymentIframeUrl } from "@/lib/payment/presentation";
 import { PAYMENT_IFRAME_TTL_MS } from "@/lib/payment/presentation";
 
@@ -17,6 +20,7 @@ export default function PaymentFrameContent() {
   const router = useRouter();
   const orderId = params.get("orderId")?.trim() || null;
   const iframeUrl = usePaymentFrameUrl(orderId);
+  const savedAt = usePaymentFrameSavedAt(orderId);
   const prefersReducedMotion = usePrefersReducedMotion();
   const { viewState, paymentStatus } = usePaymentResult(orderId, {
     intervalMs: 4500,
@@ -37,17 +41,23 @@ export default function PaymentFrameContent() {
   }, [iframeUrl, orderId, router]);
 
   useEffect(() => {
-    if (!orderId) return;
+    if (!orderId || savedAt === null) return;
+    const remainingMs = Math.max(
+      0,
+      savedAt + PAYMENT_IFRAME_TTL_MS - Date.now(),
+    );
     const timeoutId = window.setTimeout(() => {
       router.replace(`/odeme/sonuc?orderId=${encodeURIComponent(orderId)}`);
-    }, PAYMENT_IFRAME_TTL_MS);
+    }, remainingMs);
     return () => window.clearTimeout(timeoutId);
-  }, [orderId, router]);
+  }, [orderId, router, savedAt]);
 
   useEffect(() => {
     if (
       orderId &&
-      (viewState === "paid" || viewState === "failed" || viewState === "cancelled")
+      (viewState === "paid" ||
+        viewState === "failed" ||
+        viewState === "cancelled")
     ) {
       router.replace(`/odeme/sonuc?orderId=${encodeURIComponent(orderId)}`);
     }
@@ -76,7 +86,10 @@ export default function PaymentFrameContent() {
                   Ödeme Bilgileri
                 </h1>
                 <p className="mt-1 text-sm text-stone-600">
-                  Sipariş No: <span className="font-mono font-semibold text-stone-800">{paymentStatus?.orderNumber || orderId || "—"}</span>
+                  Sipariş No:{" "}
+                  <span className="font-mono font-semibold text-stone-800">
+                    {paymentStatus?.orderNumber || orderId || "—"}
+                  </span>
                 </p>
               </div>
               <Link
@@ -88,18 +101,26 @@ export default function PaymentFrameContent() {
               </Link>
             </div>
             <p className="mt-4 flex items-start gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2.5 text-sm leading-relaxed text-emerald-900">
-              <LockKeyhole className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-              Kart bilgileriniz PayTR&apos;nin güvenli sayfasında işlenir; bize ulaşmaz.
+              <LockKeyhole
+                className="mt-0.5 h-4 w-4 shrink-0"
+                aria-hidden="true"
+              />
+              Kart bilgileriniz PayTR&apos;nin güvenli sayfasında işlenir; bize
+              ulaşmaz.
             </p>
             <p className="mt-2 text-xs leading-relaxed text-stone-500">
-              Sipariş durumuna dönerseniz, mevcut ödeme formu süresi dolana kadar yeni bir ödeme denemesi başlatılamayabilir.
+              Sipariş durumuna dönerseniz, mevcut ödeme formu süresi dolana
+              kadar yeni bir ödeme denemesi başlatılamayabilir.
             </p>
           </header>
           <div className="p-3 sm:p-6">
             {iframeUrl ? (
               <PaymentFrame url={iframeUrl} />
             ) : (
-              <div className="min-h-[600px] animate-pulse rounded-xl bg-stone-100" role="status">
+              <div
+                className="min-h-[600px] animate-pulse rounded-xl bg-stone-100"
+                role="status"
+              >
                 <span className="sr-only">Güvenli ödeme formu yükleniyor…</span>
               </div>
             )}

@@ -2101,7 +2101,7 @@ describe('OrdersService (C2, H1, H2)', () => {
         refundOrderCardPayment: jest.fn().mockResolvedValue({
           status: 'UNKNOWN',
           errorMessage:
-            "İade sonucu belirsiz, iyzico panelinden kontrol edip 'iade doğrulandı' ile iptal edebilirsiniz",
+            "İade sonucu belirsiz, ödeme sağlayıcı panelinden kontrol edip 'iade doğrulandı' ile iptal edebilirsiniz",
         }),
       };
       const serviceWithPayment = new OrdersService(
@@ -2123,7 +2123,7 @@ describe('OrdersService (C2, H1, H2)', () => {
         ),
       ).rejects.toThrow(
         new BadRequestException(
-          "İade sonucu belirsiz, iyzico panelinden kontrol edip 'iade doğrulandı' ile iptal edebilirsiniz",
+          "İade sonucu belirsiz, ödeme sağlayıcı panelinden kontrol edip 'iade doğrulandı' ile iptal edebilirsiniz",
         ),
       );
 

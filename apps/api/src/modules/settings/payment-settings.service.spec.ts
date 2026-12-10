@@ -1,6 +1,7 @@
 import { BadRequestException, Logger } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { PaymentProvider } from '../payment/providers/payment.provider.interface';
+import { PaymentProviderRegistry } from '../payment/providers/payment-provider.registry';
 import {
   DEFAULT_PAYMENT_ACTIVE_PROVIDER,
   DEFAULT_PAYMENT_CARD_ENABLED,
@@ -46,7 +47,7 @@ describe('PaymentSettingsService', () => {
 
     service = new PaymentSettingsService(
       prisma as unknown as PrismaService,
-      provider as unknown as PaymentProvider,
+      new PaymentProviderRegistry([provider as unknown as PaymentProvider]),
     );
     warnSpy = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
   });

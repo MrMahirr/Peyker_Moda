@@ -37,6 +37,7 @@ import {
   IyzicoPaymentProvider,
 } from './providers/iyzico.payment.provider';
 import { PaymentProvider } from './providers/payment.provider.interface';
+import { PaymentProviderRegistry } from './providers/payment-provider.registry';
 import { validate as validateEnv } from '../../config/env.validation';
 
 describe('PaymentService, PaymentController & IyzicoPaymentProvider (C1, L5, D2)', () => {
@@ -106,11 +107,16 @@ describe('PaymentService, PaymentController & IyzicoPaymentProvider (C1, L5, D2)
 
     provider = {
       key: 'iyzico',
+      label: 'iyzico',
+      callbackResponse: 'redirect',
       isConfigured: jest.fn().mockReturnValue(true),
       initializePayment: jest.fn().mockResolvedValue({
         status: 'SUCCESS',
-        token: 'iyz-cf-token-1',
-        paymentPageUrl: 'https://sandbox-cpp.iyzipay.com?token=iyz-cf-token-1',
+        reference: 'iyz-cf-token-1',
+        presentation: {
+          kind: 'redirect',
+          url: 'https://sandbox-cpp.iyzipay.com?token=iyz-cf-token-1',
+        },
       }),
       handleCallback: jest.fn(),
       queryPayment: jest.fn(),
@@ -136,7 +142,7 @@ describe('PaymentService, PaymentController & IyzicoPaymentProvider (C1, L5, D2)
 
     service = new PaymentService(
       prisma as unknown as PrismaService,
-      provider,
+      new PaymentProviderRegistry([provider]),
       configService as unknown as ConfigService,
     );
     controller = new PaymentController(service);
@@ -161,7 +167,10 @@ describe('PaymentService, PaymentController & IyzicoPaymentProvider (C1, L5, D2)
       const unconfigured = new IyzicoPaymentProvider();
       expect(unconfigured.isConfigured()).toBe(false);
       await expect(
-        unconfigured.handleCallback({ token: 'tok-1' }),
+        unconfigured.handleCallback({
+          payload: { token: 'tok-1' },
+          headers: {},
+        }),
       ).rejects.toBeInstanceOf(ServiceUnavailableException);
     });
 
@@ -245,8 +254,11 @@ describe('PaymentService, PaymentController & IyzicoPaymentProvider (C1, L5, D2)
       );
       expect(res).toMatchObject({
         status: 'SUCCESS',
-        token: 'cf-tok-123',
-        paymentPageUrl: 'https://sandbox-cpp.iyzipay.com?token=cf-tok-123',
+        reference: 'cf-tok-123',
+        presentation: {
+          kind: 'redirect',
+          url: 'https://sandbox-cpp.iyzipay.com?token=cf-tok-123',
+        },
       });
     });
 
@@ -274,7 +286,8 @@ describe('PaymentService, PaymentController & IyzicoPaymentProvider (C1, L5, D2)
       expect(configuredProvider.isConfigured()).toBe(true);
 
       const result = await configuredProvider.handleCallback({
-        token: 'tok-valid',
+        payload: { token: 'tok-valid' },
+        headers: {},
       });
 
       expect(mockClient.checkoutForm.retrieve).toHaveBeenCalledWith(
@@ -299,7 +312,7 @@ describe('PaymentService, PaymentController & IyzicoPaymentProvider (C1, L5, D2)
       provider.isConfigured.mockReturnValue(false);
 
       await expect(
-        service.processCallback({ token: 'tok-1' }),
+        service.processCallback('iyzico', { token: 'tok-1' }, {}),
       ).rejects.toBeInstanceOf(ServiceUnavailableException);
       expect(provider.handleCallback).not.toHaveBeenCalled();
     });
@@ -311,6 +324,7 @@ describe('PaymentService, PaymentController & IyzicoPaymentProvider (C1, L5, D2)
         orderId: 'order-1',
         basketId: 'order-1',
         conversationId: 'order-1',
+        reference: 'tok-123',
         transactionId: 'iyz-tx-99',
         paidPrice: 299.9,
         currency: 'TRY',
@@ -328,15 +342,24 @@ describe('PaymentService, PaymentController & IyzicoPaymentProvider (C1, L5, D2)
         status: PaymentStatus.PENDING,
       });
 
-      const res = await service.processCallback({
-        token: 'tok-123',
-        // İstemcinin sahte conversationId / status göndermesi dikkate alınmaz
-        conversationId: 'forged-other-order',
-        status: 'failure',
-      });
+      const res = await service.processCallback(
+        'iyzico',
+        {
+          token: 'tok-123',
+          // İstemcinin sahte conversationId / status göndermesi dikkate alınmaz
+          conversationId: 'forged-other-order',
+          status: 'failure',
+        },
+        {},
+      );
 
       expect(provider.handleCallback).toHaveBeenCalledWith({
-        token: 'tok-123',
+        payload: {
+          token: 'tok-123',
+          conversationId: 'forged-other-order',
+          status: 'failure',
+        },
+        headers: {},
       });
       expect(tx.order.updateMany).toHaveBeenCalledWith({
         where: {
@@ -472,6 +495,7 @@ describe('PaymentService, PaymentController & IyzicoPaymentProvider (C1, L5, D2)
         orderId: 'order-1',
         basketId: 'order-1',
         conversationId: 'order-1',
+        reference: 'tok-dup',
         transactionId: 'iyz-tx-99',
         paidPrice: 150,
         currency: 'TRY',
@@ -491,7 +515,11 @@ describe('PaymentService, PaymentController & IyzicoPaymentProvider (C1, L5, D2)
         reference: 'iyz-tx-99',
       });
 
-      const res = await service.processCallback({ token: 'tok-dup' });
+      const res = await service.processCallback(
+        'iyzico',
+        { token: 'tok-dup' },
+        {},
+      );
 
       expect(res.status).toBe('success');
       expect(prisma.payment.findFirst).toHaveBeenCalledWith({
@@ -514,6 +542,7 @@ describe('PaymentService, PaymentController & IyzicoPaymentProvider (C1, L5, D2)
         orderId: 'order-paid-other',
         basketId: 'order-paid-other',
         conversationId: 'order-paid-other',
+        reference: 'tok-other',
         transactionId: 'iyz-tx-new',
         paidPrice: 150,
         currency: 'TRY',
@@ -528,7 +557,11 @@ describe('PaymentService, PaymentController & IyzicoPaymentProvider (C1, L5, D2)
       tx.order.updateMany.mockResolvedValue({ count: 0 });
       prisma.payment.findFirst.mockResolvedValue(null);
 
-      const res = await service.processCallback({ token: 'tok-other' });
+      const res = await service.processCallback(
+        'iyzico',
+        { token: 'tok-other' },
+        {},
+      );
 
       expect(res.status).toBe('failure');
       expect(res.message).toMatch(/manuel iade/i);
@@ -559,6 +592,7 @@ describe('PaymentService, PaymentController & IyzicoPaymentProvider (C1, L5, D2)
         orderId: 'order-1',
         basketId: 'order-1',
         conversationId: 'order-1',
+        reference: 'tok-low',
         transactionId: 'iyz-tx-low',
         paidPrice: 1.0,
         currency: 'TRY',
@@ -571,7 +605,11 @@ describe('PaymentService, PaymentController & IyzicoPaymentProvider (C1, L5, D2)
         paidAmount: 0,
       });
 
-      const res = await service.processCallback({ token: 'tok-low' });
+      const res = await service.processCallback(
+        'iyzico',
+        { token: 'tok-low' },
+        {},
+      );
 
       expect(res.status).toBe('failure');
       expect(prisma.$transaction).not.toHaveBeenCalled();
@@ -593,6 +631,7 @@ describe('PaymentService, PaymentController & IyzicoPaymentProvider (C1, L5, D2)
         orderId: 'order-1',
         basketId: 'order-1',
         conversationId: 'order-1',
+        reference: 'tok-usd',
         transactionId: 'iyz-tx-usd',
         paidPrice: 100,
         currency: 'USD',
@@ -605,7 +644,11 @@ describe('PaymentService, PaymentController & IyzicoPaymentProvider (C1, L5, D2)
         paidAmount: 0,
       });
 
-      const res = await service.processCallback({ token: 'tok-usd' });
+      const res = await service.processCallback(
+        'iyzico',
+        { token: 'tok-usd' },
+        {},
+      );
 
       expect(res.status).toBe('failure');
       expect(prisma.$transaction).not.toHaveBeenCalled();
@@ -625,6 +668,7 @@ describe('PaymentService, PaymentController & IyzicoPaymentProvider (C1, L5, D2)
         orderId: 'order-1',
         basketId: 'order-1',
         conversationId: 'order-other',
+        reference: 'tok-mis',
         transactionId: 'iyz-tx-mis',
         paidPrice: 100,
         currency: 'TRY',
@@ -637,7 +681,11 @@ describe('PaymentService, PaymentController & IyzicoPaymentProvider (C1, L5, D2)
         paidAmount: 0,
       });
 
-      const res = await service.processCallback({ token: 'tok-mis' });
+      const res = await service.processCallback(
+        'iyzico',
+        { token: 'tok-mis' },
+        {},
+      );
 
       expect(res.status).toBe('failure');
       expect(prisma.$transaction).not.toHaveBeenCalled();
@@ -646,6 +694,7 @@ describe('PaymentService, PaymentController & IyzicoPaymentProvider (C1, L5, D2)
 
     it('never cancels the order when provider reports FAILURE', async () => {
       provider.handleCallback.mockResolvedValue({
+        reference: 'tok-fail',
         status: 'FAILURE',
         paymentStatus: 'FAILURE',
         orderId: 'order-1',
@@ -662,7 +711,11 @@ describe('PaymentService, PaymentController & IyzicoPaymentProvider (C1, L5, D2)
         paidAmount: 0,
       });
 
-      const res = await service.processCallback({ token: 'tok-fail' });
+      const res = await service.processCallback(
+        'iyzico',
+        { token: 'tok-fail' },
+        {},
+      );
 
       expect(res.status).toBe('failure');
       expect(prisma.order.update).not.toHaveBeenCalled();
@@ -760,6 +813,10 @@ describe('PaymentService, PaymentController & IyzicoPaymentProvider (C1, L5, D2)
       expect(res).toEqual({
         token: 'iyz-cf-token-1',
         paymentPageUrl: 'https://sandbox-cpp.iyzipay.com?token=iyz-cf-token-1',
+        presentation: {
+          kind: 'redirect',
+          url: 'https://sandbox-cpp.iyzipay.com?token=iyz-cf-token-1',
+        },
       });
       expect(prisma.paymentAttempt.create).toHaveBeenCalledWith({
         data: expect.objectContaining({
@@ -829,6 +886,10 @@ describe('PaymentService, PaymentController & IyzicoPaymentProvider (C1, L5, D2)
       expect(res).toEqual({
         token: 'iyz-cf-token-1',
         paymentPageUrl: 'https://sandbox-cpp.iyzipay.com?token=iyz-cf-token-1',
+        presentation: {
+          kind: 'redirect',
+          url: 'https://sandbox-cpp.iyzipay.com?token=iyz-cf-token-1',
+        },
       });
     });
 
@@ -925,6 +986,10 @@ describe('PaymentService, PaymentController & IyzicoPaymentProvider (C1, L5, D2)
       expect(res).toEqual({
         token: 'iyz-cf-token-1',
         paymentPageUrl: 'https://sandbox-cpp.iyzipay.com?token=iyz-cf-token-1',
+        presentation: {
+          kind: 'redirect',
+          url: 'https://sandbox-cpp.iyzipay.com?token=iyz-cf-token-1',
+        },
       });
 
       // Mismatched orderId -> ForbiddenException
@@ -1018,6 +1083,7 @@ describe('PaymentService, PaymentController & IyzicoPaymentProvider (C1, L5, D2)
         orderId: 'order-race-1',
         basketId: 'order-race-1',
         conversationId: 'order-race-1',
+        reference: 'tok-race',
         transactionId: 'iyz-tx-race',
         paidPrice: 250,
         currency: 'TRY',
@@ -1040,7 +1106,11 @@ describe('PaymentService, PaymentController & IyzicoPaymentProvider (C1, L5, D2)
         });
       tx.order.updateMany.mockResolvedValue({ count: 0 });
 
-      const res = await service.processCallback({ token: 'tok-race' });
+      const res = await service.processCallback(
+        'iyzico',
+        { token: 'tok-race' },
+        {},
+      );
 
       expect(tx.order.updateMany).toHaveBeenCalledWith({
         where: {
@@ -1074,6 +1144,7 @@ describe('PaymentService, PaymentController & IyzicoPaymentProvider (C1, L5, D2)
         orderId: 'order-can-1',
         basketId: 'order-can-1',
         conversationId: 'order-can-1',
+        reference: 'tok-can',
         transactionId: 'iyz-tx-can',
         paidPrice: 180,
         currency: 'TRY',
@@ -1086,7 +1157,11 @@ describe('PaymentService, PaymentController & IyzicoPaymentProvider (C1, L5, D2)
         paidAmount: 0,
       });
 
-      const res = await service.processCallback({ token: 'tok-can' });
+      const res = await service.processCallback(
+        'iyzico',
+        { token: 'tok-can' },
+        {},
+      );
 
       expect(res.status).toBe('failure');
       expect(prisma.$transaction).not.toHaveBeenCalled();
@@ -1108,6 +1183,7 @@ describe('PaymentService, PaymentController & IyzicoPaymentProvider (C1, L5, D2)
         orderId: 'order-can-replay',
         basketId: 'order-can-replay',
         conversationId: 'order-can-replay',
+        reference: 'tok-can-replay',
         transactionId: 'iyz-tx-can-replay',
         paidPrice: 180,
         currency: 'TRY',
@@ -1121,7 +1197,11 @@ describe('PaymentService, PaymentController & IyzicoPaymentProvider (C1, L5, D2)
       });
       prisma.payment.create.mockRejectedValueOnce({ code: 'P2002' });
 
-      const res = await service.processCallback({ token: 'tok-can-replay' });
+      const res = await service.processCallback(
+        'iyzico',
+        { token: 'tok-can-replay' },
+        {},
+      );
 
       expect(res.status).toBe('failure');
       expect(res.message).toMatch(/manuel iade/i);
@@ -1143,6 +1223,7 @@ describe('PaymentService, PaymentController & IyzicoPaymentProvider (C1, L5, D2)
         orderId: 'order-ref-replay',
         basketId: 'order-ref-replay',
         conversationId: 'order-ref-replay',
+        reference: 'tok-ref-replay',
         transactionId: 'iyz-tx-ref-replay',
         paidPrice: 220,
         currency: 'TRY',
@@ -1156,7 +1237,11 @@ describe('PaymentService, PaymentController & IyzicoPaymentProvider (C1, L5, D2)
       });
       prisma.payment.create.mockRejectedValueOnce({ code: 'P2002' });
 
-      const res = await service.processCallback({ token: 'tok-ref-replay' });
+      const res = await service.processCallback(
+        'iyzico',
+        { token: 'tok-ref-replay' },
+        {},
+      );
 
       expect(res.status).toBe('failure');
       expect(res.message).toMatch(/manuel iade/i);
@@ -1172,6 +1257,7 @@ describe('PaymentService, PaymentController & IyzicoPaymentProvider (C1, L5, D2)
         orderId: 'order-race-replay',
         basketId: 'order-race-replay',
         conversationId: 'order-race-replay',
+        reference: 'tok-race-replay',
         transactionId: 'iyz-tx-race-replay',
         paidPrice: 250,
         currency: 'TRY',
@@ -1194,7 +1280,11 @@ describe('PaymentService, PaymentController & IyzicoPaymentProvider (C1, L5, D2)
       tx.order.updateMany.mockResolvedValue({ count: 0 });
       prisma.payment.create.mockRejectedValueOnce({ code: 'P2002' });
 
-      const res = await service.processCallback({ token: 'tok-race-replay' });
+      const res = await service.processCallback(
+        'iyzico',
+        { token: 'tok-race-replay' },
+        {},
+      );
 
       expect(res.status).toBe('failure');
       expect(res.message).toMatch(/manuel iade/i);
@@ -1203,6 +1293,14 @@ describe('PaymentService, PaymentController & IyzicoPaymentProvider (C1, L5, D2)
 
     it('#8 - browser callback redirects 302 on missing token and unconfigured provider; JSON Accept gets JSON error', async () => {
       // Missing token -> browser gets 302 redirect
+      // (token doğrulaması artık sağlayıcı tarafından yapılır: invalidRequest -> 400)
+      provider.handleCallback.mockResolvedValue({
+        status: 'FAILURE',
+        invalidRequest: true,
+        orderId: '',
+        transactionId: '',
+        errorMessage: 'Ödeme doğrulama tokenı zorunludur',
+      });
       const browserRes1 = {
         redirect: jest.fn(),
         status: jest.fn().mockReturnThis(),
@@ -1352,6 +1450,7 @@ describe('PaymentService, PaymentController & IyzicoPaymentProvider (C1, L5, D2)
         orderId: 'order-inst-1',
         basketId: 'order-inst-1',
         conversationId: 'order-inst-1:att-inst-1',
+        reference: 'tok-inst-1',
         transactionId: 'iyz-pay-inst-1',
         price: 1000,
         paidPrice: 1085.5,
@@ -1367,7 +1466,11 @@ describe('PaymentService, PaymentController & IyzicoPaymentProvider (C1, L5, D2)
         ],
       });
 
-      const res = await service.processCallback({ token: 'tok-inst-1' });
+      const res = await service.processCallback(
+        'iyzico',
+        { token: 'tok-inst-1' },
+        {},
+      );
 
       expect(res).toEqual({
         status: 'success',
@@ -1443,6 +1546,7 @@ describe('PaymentService, PaymentController & IyzicoPaymentProvider (C1, L5, D2)
         orderId: 'order-fraud-1',
         basketId: 'order-fraud-1',
         conversationId: 'order-fraud-1:att-fraud-1',
+        reference: 'tok-fraud-1',
         transactionId: 'iyz-pay-fraud-1',
         price: 500,
         paidPrice: 500,
@@ -1454,7 +1558,11 @@ describe('PaymentService, PaymentController & IyzicoPaymentProvider (C1, L5, D2)
         providerRefId: 'iyz-cancel-fraud-1',
       });
 
-      const res = await service.processCallback({ token: 'tok-fraud-1' });
+      const res = await service.processCallback(
+        'iyzico',
+        { token: 'tok-fraud-1' },
+        {},
+      );
 
       expect(res.status).toBe('failure');
       expect(prisma.$transaction).not.toHaveBeenCalled();
@@ -1489,6 +1597,7 @@ describe('PaymentService, PaymentController & IyzicoPaymentProvider (C1, L5, D2)
         orderId: 'order-fraud-0',
         basketId: 'order-fraud-0',
         conversationId: 'order-fraud-0',
+        reference: 'tok-fraud-0',
         transactionId: 'iyz-pay-fraud-0',
         price: 300,
         paidPrice: 300,
@@ -1496,7 +1605,11 @@ describe('PaymentService, PaymentController & IyzicoPaymentProvider (C1, L5, D2)
         currency: 'TRY',
       });
 
-      const res = await service.processCallback({ token: 'tok-fraud-0' });
+      const res = await service.processCallback(
+        'iyzico',
+        { token: 'tok-fraud-0' },
+        {},
+      );
 
       expect(res.status).toBe('success');
       expect(tx.order.updateMany).toHaveBeenCalledWith(
@@ -1537,6 +1650,7 @@ describe('PaymentService, PaymentController & IyzicoPaymentProvider (C1, L5, D2)
         orderId: 'order-can-auto',
         basketId: 'order-can-auto',
         conversationId: 'order-can-auto:att-can-1',
+        reference: 'tok-can-auto',
         transactionId: 'iyz-pay-can-auto',
         price: 200,
         paidPrice: 200,
@@ -1563,9 +1677,11 @@ describe('PaymentService, PaymentController & IyzicoPaymentProvider (C1, L5, D2)
         providerRefId: 'cancel-ref-1',
       });
 
-      const resCancel = await service.processCallback({
-        token: 'tok-can-auto',
-      });
+      const resCancel = await service.processCallback(
+        'iyzico',
+        { token: 'tok-can-auto' },
+        {},
+      );
       expect(resCancel.status).toBe('failure');
       expect(provider.cancelPayment).toHaveBeenCalledTimes(1);
       expect(provider.refundPayment).not.toHaveBeenCalled();
@@ -1588,9 +1704,11 @@ describe('PaymentService, PaymentController & IyzicoPaymentProvider (C1, L5, D2)
         .mockResolvedValueOnce({ status: 'SUCCESS', providerRefId: 'ref-1' })
         .mockResolvedValueOnce({ status: 'SUCCESS', providerRefId: 'ref-2' });
 
-      const resRefund = await service.processCallback({
-        token: 'tok-can-auto',
-      });
+      const resRefund = await service.processCallback(
+        'iyzico',
+        { token: 'tok-can-auto' },
+        {},
+      );
       expect(resRefund.status).toBe('failure');
       expect(provider.cancelPayment).toHaveBeenCalledTimes(1);
       expect(provider.refundPayment).toHaveBeenCalledTimes(2);
@@ -1631,9 +1749,11 @@ describe('PaymentService, PaymentController & IyzicoPaymentProvider (C1, L5, D2)
         errorMessage: 'İade başarısız',
       });
 
-      const resManual = await service.processCallback({
-        token: 'tok-can-auto',
-      });
+      const resManual = await service.processCallback(
+        'iyzico',
+        { token: 'tok-can-auto' },
+        {},
+      );
       expect(resManual.status).toBe('failure');
       expect(resManual.message).toMatch(/manuel iade/i);
       expect(prisma.paymentAttempt.updateMany).toHaveBeenCalledWith(
@@ -1668,7 +1788,7 @@ describe('PaymentService, PaymentController & IyzicoPaymentProvider (C1, L5, D2)
       });
       provider.handleCallback.mockResolvedValueOnce(baseVerification);
 
-      await service.processCallback({ token: 'tok-can-auto' });
+      await service.processCallback('iyzico', { token: 'tok-can-auto' }, {});
       expect(provider.cancelPayment).not.toHaveBeenCalled();
       expect(provider.refundPayment).not.toHaveBeenCalled();
     });
@@ -1750,7 +1870,7 @@ describe('PaymentService, PaymentController & IyzicoPaymentProvider (C1, L5, D2)
 
       expect(whRes).toEqual({ received: true });
       expect(provider.queryPayment).toHaveBeenCalledWith({
-        token: 'tok-wh-1',
+        reference: 'tok-wh-1',
         conversationId: 'order-wh-1:att-wh-1',
       });
       expect(tx.order.updateMany).toHaveBeenCalled();
@@ -2017,7 +2137,10 @@ describe('PaymentService, PaymentController & IyzicoPaymentProvider (C1, L5, D2)
         }),
       );
 
-      const okRes = await iyzProvider.handleCallback({ token: 'tok-sig-1' });
+      const okRes = await iyzProvider.handleCallback({
+        payload: { token: 'tok-sig-1' },
+        headers: {},
+      });
       expect(okRes.status).toBe('SUCCESS');
       expect(okRes.price).toBe(100);
       expect(okRes.paidPrice).toBe(108.5);
@@ -2055,7 +2178,8 @@ describe('PaymentService, PaymentController & IyzicoPaymentProvider (C1, L5, D2)
         }),
       );
       const badSigRes = await iyzProvider.handleCallback({
-        token: 'tok-sig-1',
+        payload: { token: 'tok-sig-1' },
+        headers: {},
       });
       expect(badSigRes.pending).toBe(true);
       expect(badSigRes.errorMessage).toMatch(/imza/i);
@@ -2080,7 +2204,8 @@ describe('PaymentService, PaymentController & IyzicoPaymentProvider (C1, L5, D2)
         }),
       );
       const badSigFailRes = await iyzProvider.handleCallback({
-        token: 'tok-sig-1',
+        payload: { token: 'tok-sig-1' },
+        headers: {},
       });
       expect(badSigFailRes.status).toBe('FAILURE');
       expect(badSigFailRes.pending).toBeUndefined();
@@ -2112,7 +2237,7 @@ describe('PaymentService, PaymentController & IyzicoPaymentProvider (C1, L5, D2)
         // intentionally never calls callback -> hits 30ms timeout
       });
       const timeoutRes = await iyzProvider.queryPayment({
-        token: 'tok-timeout',
+        reference: 'tok-timeout',
       });
       expect(timeoutRes.pending).toBe(true);
     });
@@ -2133,6 +2258,7 @@ describe('PaymentService, PaymentController & IyzicoPaymentProvider (C1, L5, D2)
       };
       prisma.paymentAttempt.findUnique.mockResolvedValue(attempt);
       provider.handleCallback.mockResolvedValue({
+        reference: 'tok-k1-sig',
         status: 'FAILURE',
         pending: true,
         paymentStatus: 'SUCCESS',
@@ -2142,7 +2268,11 @@ describe('PaymentService, PaymentController & IyzicoPaymentProvider (C1, L5, D2)
           'Ödeme sağlayıcı yanıt imzası uyuşmadı; manuel inceleme gereklidir',
       });
 
-      const res = await service.processCallback({ token: 'tok-k1-sig' });
+      const res = await service.processCallback(
+        'iyzico',
+        { token: 'tok-k1-sig' },
+        {},
+      );
 
       expect(res.status).toBe('pending');
       expect(prisma.paymentAttempt.update).not.toHaveBeenCalled();
@@ -2187,6 +2317,7 @@ describe('PaymentService, PaymentController & IyzicoPaymentProvider (C1, L5, D2)
           paidAmount: 0,
         });
         provider.handleCallback.mockResolvedValueOnce({
+          reference: `tok-y1-${prevStatus}`,
           status: 'SUCCESS',
           paymentStatus: 'SUCCESS',
           orderId: 'order-y1-ok',
@@ -2198,9 +2329,11 @@ describe('PaymentService, PaymentController & IyzicoPaymentProvider (C1, L5, D2)
           currency: 'TRY',
         });
 
-        const res = await service.processCallback({
-          token: `tok-y1-${prevStatus}`,
-        });
+        const res = await service.processCallback(
+          'iyzico',
+          { token: `tok-y1-${prevStatus}` },
+          {},
+        );
 
         expect(res.status).toBe('success');
         expect(tx.order.updateMany).toHaveBeenCalledTimes(1);
@@ -2244,6 +2377,7 @@ describe('PaymentService, PaymentController & IyzicoPaymentProvider (C1, L5, D2)
         paidAmount: 0,
       });
       provider.handleCallback.mockResolvedValueOnce({
+        reference: 'tok-y1-exp-can',
         status: 'SUCCESS',
         paymentStatus: 'SUCCESS',
         orderId: 'order-y1-can',
@@ -2259,7 +2393,11 @@ describe('PaymentService, PaymentController & IyzicoPaymentProvider (C1, L5, D2)
         providerRefId: 'cancel-y1-1',
       });
 
-      const res = await service.processCallback({ token: 'tok-y1-exp-can' });
+      const res = await service.processCallback(
+        'iyzico',
+        { token: 'tok-y1-exp-can' },
+        {},
+      );
 
       expect(res.status).toBe('failure');
       expect(prisma.paymentAttempt.updateMany).toHaveBeenCalledWith(
@@ -2300,6 +2438,7 @@ describe('PaymentService, PaymentController & IyzicoPaymentProvider (C1, L5, D2)
         paidAmount: 0,
       };
       const lateSuccessVerification = {
+        reference: 'tok-f3f-cancel',
         status: 'SUCCESS' as const,
         paymentStatus: 'SUCCESS',
         orderId: 'order-f3f-cancel',
@@ -2325,9 +2464,11 @@ describe('PaymentService, PaymentController & IyzicoPaymentProvider (C1, L5, D2)
         providerRefId: 'cancel-f3f-1',
       });
 
-      const cancelRes = await service.processCallback({
-        token: 'tok-f3f-cancel',
-      });
+      const cancelRes = await service.processCallback(
+        'iyzico',
+        { token: 'tok-f3f-cancel' },
+        {},
+      );
 
       expect(cancelRes.status).toBe('failure');
       expect(prisma.paymentAttempt.updateMany).toHaveBeenCalledWith(
@@ -2375,9 +2516,11 @@ describe('PaymentService, PaymentController & IyzicoPaymentProvider (C1, L5, D2)
         providerRefId: 'refund-f3f-1',
       });
 
-      const refundRes = await service.processCallback({
-        token: 'tok-f3f-cancel',
-      });
+      const refundRes = await service.processCallback(
+        'iyzico',
+        { token: 'tok-f3f-cancel' },
+        {},
+      );
 
       expect(refundRes.status).toBe('failure');
       expect(provider.cancelPayment).toHaveBeenCalledTimes(1);
@@ -2423,6 +2566,7 @@ describe('PaymentService, PaymentController & IyzicoPaymentProvider (C1, L5, D2)
         paidAmount: 0,
       });
       provider.handleCallback.mockResolvedValueOnce({
+        reference: 'tok-y1-race',
         status: 'SUCCESS',
         paymentStatus: 'SUCCESS',
         orderId: 'order-y1-race',
@@ -2434,7 +2578,11 @@ describe('PaymentService, PaymentController & IyzicoPaymentProvider (C1, L5, D2)
         currency: 'TRY',
       });
 
-      const res = await service.processCallback({ token: 'tok-y1-race' });
+      const res = await service.processCallback(
+        'iyzico',
+        { token: 'tok-y1-race' },
+        {},
+      );
 
       expect(res.status).toBe('failure');
       expect(res.message).toMatch(/manuel iade/i);
@@ -2468,6 +2616,7 @@ describe('PaymentService, PaymentController & IyzicoPaymentProvider (C1, L5, D2)
         paidAmount: 0,
       };
       const failureVerification = {
+        reference: 'tok-y1-unexp',
         status: 'FAILURE' as const,
         paymentStatus: 'INIT_THREEDS',
         orderId: 'order-y1-unexp',
@@ -2510,7 +2659,7 @@ describe('PaymentService, PaymentController & IyzicoPaymentProvider (C1, L5, D2)
       prisma.order.findUnique.mockResolvedValueOnce(order);
       provider.handleCallback.mockResolvedValueOnce(failureVerification);
 
-      await service.processCallback({ token: 'tok-y1-unexp' });
+      await service.processCallback('iyzico', { token: 'tok-y1-unexp' }, {});
       expect(prisma.paymentAttempt.updateMany).toHaveBeenCalledWith(
         expect.objectContaining({
           where: {
@@ -2698,6 +2847,7 @@ describe('PaymentService, PaymentController & IyzicoPaymentProvider (C1, L5, D2)
         paidAmount: 0,
       });
       provider.handleCallback.mockResolvedValueOnce({
+        reference: 'tok-o1',
         status: 'SUCCESS',
         paymentStatus: 'SUCCESS',
         orderId: 'order-o1',
@@ -2714,7 +2864,11 @@ describe('PaymentService, PaymentController & IyzicoPaymentProvider (C1, L5, D2)
         reference: 'iyz-tx-o1',
       });
 
-      const res = await service.processCallback({ token: 'tok-o1' });
+      const res = await service.processCallback(
+        'iyzico',
+        { token: 'tok-o1' },
+        {},
+      );
 
       expect(res.status).toBe('success');
       expect(tx.payment.findFirst).toHaveBeenCalledWith({
@@ -2899,7 +3053,7 @@ describe('PaymentService, PaymentController & IyzicoPaymentProvider (C1, L5, D2)
       // Only the fresh attempt triggers provider.queryPayment
       expect(provider.queryPayment).toHaveBeenCalledTimes(1);
       expect(provider.queryPayment).toHaveBeenCalledWith({
-        token: 'tok-fresh-1',
+        reference: 'tok-fresh-1',
         conversationId: 'order-fresh-1:att-fresh-1',
       });
       errorSpy.mockRestore();
@@ -2916,6 +3070,7 @@ describe('PaymentService, PaymentController & IyzicoPaymentProvider (C1, L5, D2)
         paidAmount: 0,
       });
       provider.handleCallback.mockResolvedValueOnce({
+        reference: 'tok-d2-legacy',
         status: 'SUCCESS',
         paymentStatus: 'SUCCESS',
         orderId: 'order-d2-legacy',
@@ -2934,7 +3089,11 @@ describe('PaymentService, PaymentController & IyzicoPaymentProvider (C1, L5, D2)
         notes: 'MANUEL İADE GEREKLİ: ...',
       });
 
-      const res = await service.processCallback({ token: 'tok-d2-legacy' });
+      const res = await service.processCallback(
+        'iyzico',
+        { token: 'tok-d2-legacy' },
+        {},
+      );
 
       expect(res.status).toBe('failure');
       expect(res.message).toMatch(/manuel iade/i);
@@ -3124,6 +3283,7 @@ describe('PaymentService, PaymentController & IyzicoPaymentProvider (C1, L5, D2)
       });
       prisma.paymentAttempt.updateMany.mockResolvedValueOnce({ count: 0 });
       provider.handleCallback.mockResolvedValueOnce({
+        reference: 'tok-oa-inprog-cb',
         status: 'SUCCESS',
         paymentStatus: 'SUCCESS',
         orderId: 'order-oa-inprog-cb',
@@ -3135,7 +3295,11 @@ describe('PaymentService, PaymentController & IyzicoPaymentProvider (C1, L5, D2)
         currency: 'TRY',
       });
 
-      const res = await service.processCallback({ token: 'tok-oa-inprog-cb' });
+      const res = await service.processCallback(
+        'iyzico',
+        { token: 'tok-oa-inprog-cb' },
+        {},
+      );
 
       expect(res.status).toBe('failure');
       const claimCall = prisma.paymentAttempt.updateMany.mock.calls[0][0];
@@ -3478,6 +3642,7 @@ describe('PaymentService, PaymentController & IyzicoPaymentProvider (C1, L5, D2)
         .mockResolvedValueOnce({
           token: 'tok-ip',
           paymentPageUrl: 'https://pay.example/tok-ip',
+          presentation: { kind: 'redirect', url: 'https://pay.example/tok-ip' },
         });
 
       await controller.initializePayment(
@@ -3496,7 +3661,7 @@ describe('PaymentService, PaymentController & IyzicoPaymentProvider (C1, L5, D2)
       };
       const serviceWithEmail = new PaymentService(
         prisma as unknown as PrismaService,
-        provider,
+        new PaymentProviderRegistry([provider]),
         configService as unknown as ConfigService,
         emailService as any,
       );
@@ -3533,7 +3698,12 @@ describe('PaymentService, PaymentController & IyzicoPaymentProvider (C1, L5, D2)
 
       const winnerRes = await serviceWithEmail.processVerificationResult(
         verification,
-        { source: 'callback', token: 'tok-email-1', ip: '198.51.100.1' },
+        {
+          source: 'callback',
+          token: 'tok-email-1',
+          providerKey: 'iyzico',
+          ip: '198.51.100.1',
+        },
       );
 
       expect(winnerRes.status).toBe('success');
@@ -3569,7 +3739,12 @@ describe('PaymentService, PaymentController & IyzicoPaymentProvider (C1, L5, D2)
 
       const loserRes = await serviceWithEmail.processVerificationResult(
         verification,
-        { source: 'webhook', token: 'tok-email-1', ip: '198.51.100.2' },
+        {
+          source: 'webhook',
+          token: 'tok-email-1',
+          providerKey: 'iyzico',
+          ip: '198.51.100.2',
+        },
       );
 
       expect(loserRes.status).toBe('success');
@@ -3586,7 +3761,7 @@ describe('PaymentService, PaymentController & IyzicoPaymentProvider (C1, L5, D2)
       };
       const serviceWithEmail = new PaymentService(
         prisma as unknown as PrismaService,
-        provider,
+        new PaymentProviderRegistry([provider]),
         configService as unknown as ConfigService,
         emailService as any,
       );
@@ -3626,7 +3801,12 @@ describe('PaymentService, PaymentController & IyzicoPaymentProvider (C1, L5, D2)
       // E-posta henüz tamamlanmadan processVerificationResult dönmeli
       const res = await serviceWithEmail.processVerificationResult(
         verification,
-        { source: 'callback', token: 'tok-email-async-1', ip: '198.51.100.1' },
+        {
+          source: 'callback',
+          token: 'tok-email-async-1',
+          providerKey: 'iyzico',
+          ip: '198.51.100.1',
+        },
       );
 
       expect(res.status).toBe('success');
@@ -3656,7 +3836,7 @@ describe('PaymentService, PaymentController & IyzicoPaymentProvider (C1, L5, D2)
 
       const gatedService = new PaymentService(
         prisma as unknown as PrismaService,
-        provider,
+        new PaymentProviderRegistry([provider]),
         configService as unknown as ConfigService,
         undefined,
         paymentSettingsMock as unknown as PaymentSettingsService,
@@ -3884,6 +4064,7 @@ describe('PaymentService, PaymentController & IyzicoPaymentProvider (C1, L5, D2)
         where: {
           status: PaymentAttemptStatus.EXPIRED,
           token: { not: null },
+          provider: { in: ['iyzico'] },
           conversationId: { not: '' },
           expiresAt: { gte: expect.any(Date) },
           order: {
@@ -3901,7 +4082,7 @@ describe('PaymentService, PaymentController & IyzicoPaymentProvider (C1, L5, D2)
         expect.stringContaining('att-f3g-1'),
       );
       expect(provider.queryPayment).toHaveBeenCalledWith({
-        token: 'tok-f3g-1',
+        reference: 'tok-f3g-1',
         conversationId: 'order-f3g-1:att-f3g-1',
       });
       expect(prisma.paymentAttempt.updateMany).toHaveBeenCalledWith(
@@ -4457,6 +4638,7 @@ describe('PaymentService, PaymentController & IyzicoPaymentProvider (C1, L5, D2)
         where: {
           status: PaymentAttemptStatus.EXPIRED,
           token: { not: null },
+          provider: { in: ['iyzico'] },
           conversationId: { not: '' },
           expiresAt: { gte: expect.any(Date) },
           order: {

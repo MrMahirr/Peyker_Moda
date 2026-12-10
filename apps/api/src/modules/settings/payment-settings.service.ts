@@ -1,16 +1,12 @@
 import {
   BadRequestException,
-  Inject,
   Injectable,
   Logger,
   Optional,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../../prisma/prisma.service';
-import {
-  PAYMENT_PROVIDER,
-  type PaymentProvider,
-} from '../payment/providers/payment.provider.interface';
+import { PaymentProviderRegistry } from '../payment/providers/payment-provider.registry';
 
 export const PAYMENT_CARD_ENABLED_SETTING_KEY = 'payment.cardEnabled';
 export const PAYMENT_ACTIVE_PROVIDER_SETTING_KEY = 'payment.activeProvider';
@@ -77,8 +73,7 @@ export class PaymentSettingsService {
   constructor(
     private readonly prisma: PrismaService,
     @Optional()
-    @Inject(PAYMENT_PROVIDER)
-    private readonly paymentProvider?: PaymentProvider,
+    private readonly providerRegistry?: PaymentProviderRegistry,
     @Optional()
     private readonly configService?: ConfigService,
   ) {}
@@ -191,8 +186,8 @@ export class PaymentSettingsService {
   }
 
   private isProviderConfigured(providerKey: PaymentProviderKey): boolean {
-    if (this.paymentProvider && this.paymentProvider.key === providerKey) {
-      return this.paymentProvider.isConfigured();
+    if (this.providerRegistry?.has(providerKey)) {
+      return this.providerRegistry.isConfigured(providerKey);
     }
 
     if (providerKey === 'iyzico') {

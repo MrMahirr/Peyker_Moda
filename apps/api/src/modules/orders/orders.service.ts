@@ -713,6 +713,7 @@ export class OrdersService {
       amount?: any;
       providerPaymentId?: string | null;
       attemptId?: string | null;
+      provider?: string | null;
     }>;
   }) {
     const payments = order.payments ?? [];
@@ -970,6 +971,7 @@ export class OrdersService {
               orderId: preOrder.id,
               providerPaymentId: cardPayment.providerPaymentId!.trim(),
               attemptId: cardPayment.attemptId ?? null,
+              provider: cardPayment.provider ?? null,
               amount: fromCents(targetRefundCents),
               isPartial: targetRefundCents < chargeCents,
             });
@@ -979,7 +981,7 @@ export class OrdersService {
               `Admin iptalinde sağlayıcı kart iade sonucu belirsiz (orderId=${preOrder.id}, providerPaymentId=${cardPayment.providerPaymentId}): ${providerRefund.errorMessage || 'Zaman aşımı'}`,
             );
             throw new BadRequestException(
-              "İade sonucu belirsiz, iyzico panelinden kontrol edip 'iade doğrulandı' ile iptal edebilirsiniz",
+              "İade sonucu belirsiz, ödeme sağlayıcı panelinden kontrol edip 'iade doğrulandı' ile iptal edebilirsiniz",
             );
           }
 

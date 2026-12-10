@@ -61,9 +61,7 @@ export class PaymentCallbackExceptionFilter implements ExceptionFilter {
 
     const { status, message } = extractCallbackErrorDetails(exception);
 
-    this.logger.warn(
-      `Ödeme callback hatası yakalandı (${status}): ${message}`,
-    );
+    this.logger.warn(`Ödeme callback hatası yakalandı (${status}): ${message}`);
 
     const acceptHeader = String(request?.headers?.accept ?? '').toLowerCase();
     if (acceptHeader.includes('application/json')) {
